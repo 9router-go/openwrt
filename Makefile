@@ -15,17 +15,35 @@
 #
 # VERSION is the gateway release these packages name: `make ipk-bins` downloads
 # the `v$(VERSION)` release assets, so a package and a feed entry always name a
-# binary a user can actually fetch. It comes from the release tag by default, so
-# a feed built by hand still names the release it matches; the VERSION file is
-# the pinned copy for a checkout with no tag. `version.json` names the same
-# release on the stable channel and is left alone by an experimental bump
-# (scripts/bump-version.sh, scripts/release.sh).
+# binary a user can actually fetch. It comes from the VERSION file first and from
+# the release tag only as a fallback, because `git describe --tags --always`
+# degrades to a commit SHA on an untagged checkout and a SHA in that URL is a
+# 404. `version.json` names the same release on the stable channel and is left
+# alone by an experimental bump (scripts/bump-version.sh, scripts/release.sh).
 
 SHELL := /bin/sh
 
+# VERSION precedence: the VERSION file wins over `git describe`.
+#
+# This is the deliberate order. `git describe --tags --always` falls back to a
+# commit SHA when the checkout has no tag, and `make ipk-bins` turns that value
+# straight into a release URL:
+#
+#   https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-<goos>-<goarch>
+#
+# A SHA there is a 404 that names neither the wrong file nor the fetch it came
+# from ("failed to download v66b9010"). The VERSION file exists precisely to
+# pin the release a checkout names, so it is read first and `git describe` is
+# only the fallback for a tree without one. `VERSION=` on the command line still
+# overrides both, for reproducing an older release.
+VERSIONFILE := $(shell cat VERSION 2>/dev/null)
+ifneq ($(strip $(VERSIONFILE)),)
+VERSION := $(strip $(VERSIONFILE))
+else
 VERSION ?= $(shell git describe --tags --always 2>/dev/null)
 ifeq ($(VERSION),)
 VERSION := 1.0.0
+endif
 endif
 
 # changelog-merge — fold the pending .changes/ fragments into CHANGELOG.md
@@ -71,6 +89,16 @@ help:
 # packaging a stale or absent binary.
 ipk-bins:
 	@set -e; \
+	case "$(VERSION)" in \
+		''|*[!0-9A-Za-z.+-]*) echo "VERSION '$(VERSION)' is not a release version (no slashes, colons or spaces)" >&2; exit 1 ;; \
+	esac; \
+	if ! git rev-parse -q --verify "v$(VERSION)" >/dev/null 2>&1 && \
+	   [ ! -f VERSION ] ; then \
+		echo "VERSION '$(VERSION)' looks like a git sha, not a release tag:" >&2; \
+		echo "  make ipk-bins downloads v$(VERSION) from $(9ROUTER_GO_REPO), and that 404s" >&2; \
+		echo "  set VERSION=<release> or pin it in the VERSION file" >&2; \
+		exit 1; \
+	fi; \
 	for pair in $(IPK_ARCHES); do \
 		target=$${pair%%=*}; go=$${pair##*=}; \
 		out=$(IPK_BIN_DIR)/$$target; \
