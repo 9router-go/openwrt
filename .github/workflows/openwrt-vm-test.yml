@@ -225,7 +225,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: openwrt-*-x86-64-*.img
-          key: openwrt-images-18.06.9-483a38be-23.05.5-f5c77659
+          # v2: the first key cached images that QEMU had already written to
+          # (the package installed, the feed registered), so every later run
+          # booted a dirty guest and its fresh-install assertions failed. The
+          # boot now uses -snapshot; this bump drops the polluted entries.
+          key: openwrt-images-v2-18.06.9-483a38be-23.05.5-f5c77659
 
       - name: Download the official OpenWrt images
         if: steps.scope.outputs.run == 'true'

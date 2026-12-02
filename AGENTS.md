@@ -23,7 +23,7 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 | Deployment target | OpenWrt **≥ 18.06**, x86/64 and the ARM targets `IPK_ARCHES` names |
 | Minimum userspace | busybox `sh`, `uci`, `procd`, `opkg`; LuCI Lua (not JS) |
 | Test surfaces | `go test ./...`, `python3 scripts/openwrt-shell-harness.py`, `python3 scripts/openwrt-vm-test.py` (QEMU) |
-| CI | `.github/workflows/openwrt-vm-test.yml`, one job, ~25 min, required status check |
+| CI | `.github/workflows/openwrt-vm-test.yml` (one job, ~25 min, required status check); `build-ipk.yml` builds every architecture into an artifact; `release.yml` calls it on a `v*` tag and publishes the release |
 
 ### File map
 
@@ -42,7 +42,10 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 | `tools/ipkbuild/` | the ipk tarballs + `Packages` index, in pure Go | **high** — one tool owns every artifact |
 | `scripts/openwrt-vm-test.py` | QEMU install of a real image, asserts procd start, feed lifecycle, firewall, removal | high |
 | `scripts/openwrt-shell-harness.py` | runs the packaged shell scripts against stubs, no VM | medium |
-| `Makefile` | `ipk`, `ipk-bins`, `test`, `changelog-merge`, `version` | medium |
+| `.github/workflows/build-ipk.yml` | push/PR/manual: one job per OpenWrt release, builds every architecture, uploads `ipk-<release>`; the `workflow_call` target of `release.yml` | high — the only producer of published packages |
+| `.github/workflows/release.yml` | tag push: verifies the version, calls `build-ipk.yml`, merges the per-release artifacts and attaches them to the release | high — a wrong version publishes packages naming another release |
+| `scripts/openwrt-kiri-test.sh` | boots 18.06/19.07/21.02/22.03/23.05/24.10 as kiri containers, installs the built `.ipk`, asserts service/health/reinstall/removal | high — the only local test of the real procd path |
+| `Makefile` | `ipk`, `ipk-all`, `ipk-bins`, `test`, `changelog-merge`, `version`; `OPENWRT_VERSION` selects a release's arch set | medium |
 | `docs/OPENWRT.md` | operator-facing reference; user-visible behavior | medium |
 | `VERSION` | the gateway release `make ipk-bins` downloads and the packages name | **high** — one character off and a build fetches the wrong binary |
 | `version.json` | the newest **stable** release on the stable channel | high — a pre-release named here is offered to every install |
@@ -61,6 +64,7 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 - **MUST keep every shipped script runnable on an 18.06 userspace.** No `base64`, no `pgrep`, no `readlink -f`, no `local` outside a function, no bashisms, no GNU `--long` options. Use `command -v` for presence checks (as the existing helpers do).
 - **MUST verify CRLF absence.** `git config core.autocrlf` and editors silently rewrite files; `TestNoCarriageReturnsInScripts` is the gate. The `.gitattributes` (`* text=auto eol=lf`) handles tracked text; a script added without it is the failure this test exists for.
 - **MUST keep the package binary and the runtime copy coherent.** The launcher prefers `/opt/9router/bin/9router-go`; `postinst` writes `/etc/9router-go/runtime-version`; a later `opkg upgrade` compares it with `@VERSION@` and overwrites the runtime copy when the package is newer. Touch one of the three and re-read the other two.
+- **MUST keep the per-release architecture set.** 18.06 reports `arm_cortex-a9_vfpv3`; 19.07 and later report `arm_cortex-a9_vfpv3-d16`. `opkg` matches `Architecture` exactly, so `IPK_ARCHES` is derived from `OPENWRT_VERSION` in the Makefile and CI builds one job per release. A single hardcoded list silently drops one of the two.
 - **MUST keep UCI options round-tripping** from `9router-go.init` → environment variables the gateway reads. The `docs/OPENWRT.md` tables list the options; an option added to the init script and not documented is a regression.
 - **MUST keep the DB and uploads in the `sysupgrade` keep set** (`9router-go.keep.d` + `/lib/upgrade/keep.d/9router-go`). `TestSysupgradeKeepsDatabase` and `TestBackupCoversUploads` are the gates.
 - **MUST NOT open the WAN.** `open_lan` writes one LAN-input rule (`9router-go-allow-lan`) and nothing else. `TestIpkArchiveLayout` and the VM lifecycle walk assert the rule follows the option and disappears on removal.
@@ -107,6 +111,8 @@ gofmt -l .                  # must print nothing
 go vet ./...
 
 make ipk                     # every architecture into dist/ipk/ (downloads binaries)
+make ipk-all                 # every release in OPENWRT_VERSIONS into dist/ipk/<release>/
+make ipk OPENWRT_VERSION=23.05.6   # one release's arch set
 make ipk IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64'
 make test                    # shorthand for the ipkbuild unit tests
 make version                 # VERSION, the version.json value, and the derived tag
@@ -123,9 +129,10 @@ python3 scripts/openwrt-shell-harness.py --src openwrt   # no VM, seconds
 python3 scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
   --ipk-dir dist/ipk/x86_64 --version "$VERSION"        # real QEMU boot
+scripts/openwrt-kiri-test.sh                            # 18.06/21.02/23.05/24.10 via kiri
 ```
 
-The VM suite costs ~25 minutes and needs `qemu-system-x86`; run it for anything that touches the service start, the feed lifecycle, the firewall path, or the uninstall path. The shell harness is the fast gate for everything else.
+The VM suite costs ~25 minutes and needs `qemu-system-x86`; run it for anything that touches the service start, the feed lifecycle, the firewall path, or the uninstall path. The shell harness is the fast gate for everything else. `scripts/openwrt-kiri-test.sh` is the local counterpart to the VM suite: real procd as PID 1 in a container, no QEMU, but it needs `kiri` on `PATH` with its Docker context and only covers the x86_64 package.
 
 ---
 
@@ -180,6 +187,10 @@ A change is done when **all** of these hold:
 | `web/` does not exist | A `cd web` step in CI fails the whole job; upstream's workflow has one, this repo must not | CI review; `ls web` returns nothing |
 | No `VERSION` file | `cat VERSION` in a workflow, or the docs' local command, fails on a fresh clone | create it at release time, or drive `--version` from a tag |
 | 18.06 userspace floor | `base64`/`pgrep`/GNU flags absent → helper fails at runtime on old routers | shell harness + VM boot of 18.06.9 |
+| mvebu/cortexa9 renamed at 19.07 | 18.06 reports `arm_cortex-a9_vfpv3`, 19.07+ report `arm_cortex-a9_vfpv3-d16`; `opkg` matches `Architecture` exactly, so one hardcoded name leaves half the releases uninstallable | `IPK_ARCHES` derives from `OPENWRT_VERSION`; CI builds one job per release; `make ipk` with no version emits both |
+| 25.12 ships apk, not opkg | an `.ipk` cannot be installed there at all; treating that as a failure hides a real regression on the releases that can | `openwrt-kiri-test.sh` checks for `opkg` and reports `SKIP` |
+| 18.06 has no Docker Hub rootfs image | `openwrt/rootfs` starts at 21.02, so a kiri run that only pulls images silently loses the oldest target | the script imports the official `-rootfs.tar.gz` once and caches it |
+| kiri rootfs has no `luci-base` | `opkg install luci-app-9router-go` fails on the dependency, not on the package | the script forces the dependency and asserts the Lua file lands |
 | `OPKG` TLS dependencies | `libustream-*` and `ca-bundle` needed for the https feed; a minimal image has neither, and `opkg` prints `SSL support not available`, naming neither | `9router-go-feed add` checks before registering |
 | Squashfs read-only | self-update over the package binary fails or corrupts the image | launcher/runtime-copy split; `runtime-version` record |
 | `GOMEMLIMIT` parse | a malformed value is fatal at start; an oversized one is `fatal error: malformed GOMEMLIMIT` | guards in `9router-go.init` (numeric check + clamp to 1048576 MiB) |
@@ -203,7 +214,7 @@ These are reproduced facts, not speculation. Each is a divergence between what t
 | 1 | **CI fails on every run.** `Build Web SPA` runs `cd web && bun install --frozen-lockfile && bun run build`; there is no `web/` in this repo | workflow run #46780124765, `cd: web: No such file or directory`, exit 1; `ls` of the tree has no `web/` | drop the Bun steps and the SPA build from `openwrt-vm-test.yml` — they belong to upstream's copy of that workflow |
 | 2 | **`VERSION` is read but does not exist.** `docs/OPENWRT.md`'s local run command and the workflow's `VERSION="$(cat VERSION)"` both fail on a fresh clone | `git ls-tree main` has no `VERSION`; `cat VERSION` errors | create `VERSION` at release time, or drive `--version` from the tag everywhere |
 | 3 | **`openwrt/control.in` was empty** in this repo while upstream's carries `Maintainer:` and `License:` — the package shipped with `readMetadata`'s defaults, losing the "no placeholder maintainer" guarantee `tools/ipkbuild` documents | `wc -c openwrt/control.in` = 0; upstream's = 493 bytes | **fixed in this change**: identity fields restored | 
-| 4 | `docs/OPENWRT.md` documents `.github/workflows/opkg-feed.yml` and "the release workflow", which do not exist here | `ls .github/workflows` shows only `openwrt-vm-test.yml` | **fixed in this change**: doc now describes the one workflow that ships |
+| 4 | `docs/OPENWRT.md` documented `.github/workflows/opkg-feed.yml` and "the release workflow", which did not exist here | `ls .github/workflows` showed only `openwrt-vm-test.yml` | **fixed**: `build-ipk.yml` and `release.yml` ship; no feed is published (Pages was dropped on request) and the doc no longer claims one |
 
 Defect 1 is why the required status check is red on `main` today. #1, #3 and #4 are fixed in this change; #2 is now covered by `VERSION` in the tree and by the doc rewording, but the file still has to be bumped at release time — that is a release-time step, not a code change.
 

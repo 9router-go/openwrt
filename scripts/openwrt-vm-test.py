@@ -251,6 +251,12 @@ def main():
             "-device", "e1000,netdev=net0",
             "-nographic",
             "-no-reboot",
+            # Never write to the image file. The CI workflow caches these
+            # images between runs, and a mutated image — package installed,
+            # feed registered, overlay grown — makes the next run's fresh-boot
+            # assertions meaningless. QEMU keeps the writes in a temporary
+            # overlay for the life of this process, reboots included.
+            "-snapshot",
             "-machine", f"accel={accel}",
             "-smp", "2",
             # A guest with no entropy source takes minutes to seed its CSPRNG,

@@ -8,6 +8,8 @@
 # allowed — it is how a feed entry ends up naming a build nobody published.
 #
 #   make ipk                       build every architecture into dist/ipk/
+#   make ipk OPENWRT_VERSION=23.05.6   one release's arch set into dist/ipk/23.05.6/
+#   make ipk-all                   every release in OPENWRT_VERSIONS
 #   make ipk IPK_ARCHES='x86_64=…' build one, for a local check
 #   make test                      the ipkbuild unit tests
 #   make changelog-merge TAG=v1.9.11   fold .changes/ fragments into CHANGELOG.md
@@ -58,7 +60,7 @@ endif
 # version. The tag must be bracket-free: the release page's notes are extracted
 # by awk-matching `## [<tag>]`.
 
-.PHONY: all ipk ipk-bins test clean help changelog-merge version
+.PHONY: all ipk ipk-all ipk-bins test clean help changelog-merge version
 
 ## changelog-merge — file .changes/ fragments into CHANGELOG.md under TAG
 changelog-merge:
@@ -88,9 +90,24 @@ version:
 # skipping one package, so an unbuildable target cannot be advertised here.
 IPK_ARCHES ?= x86_64=linux-amd64 aarch64_generic=linux-arm64 \
               aarch64_cortex-a53=linux-arm64 aarch64_cortex-a72=linux-arm64 \
-              arm_cortex-a7_neon-vfpv4=linux-arm64 arm_cortex-a9_vfpv3=linux-arm64
+              arm_cortex-a7_neon-vfpv4=linux-arm64 \
+              $(if $(filter 18.06.%,$(OPENWRT_VERSION)), \
+                  arm_cortex-a9_vfpv3=linux-arm64, \
+                  $(if $(strip $(OPENWRT_VERSION)), \
+                      arm_cortex-a9_vfpv3-d16=linux-arm64, \
+                      arm_cortex-a9_vfpv3=linux-arm64 arm_cortex-a9_vfpv3-d16=linux-arm64))
 IPK_BIN_DIR := dist/ipk-bin
 IPK_BASE_URL ?= https://luqman-v1.github.io/9router-go/openwrt
+
+# OpenWrt renamed the mvebu/cortexa9 architecture at 19.07: 18.06 reports
+# `arm_cortex-a9_vfpv3`, 19.07 and later report `arm_cortex-a9_vfpv3-d16`.
+# `opkg` matches Architecture exactly, so a package built for one name does not
+# install on the other. With no OPENWRT_VERSION the build covers both names;
+# OPENWRT_VERSION selects the exact set that release reports and writes into
+# dist/ipk/<release>/.
+OPENWRT_VERSION ?=
+OPENWRT_VERSIONS ?= 18.06.9 19.07.10 21.02.7 22.03.7 23.05.6 24.10.8
+IPK_OUT := dist/ipk$(if $(strip $(OPENWRT_VERSION)),/$(OPENWRT_VERSION))
 
 # IPK_ARCH_ARGS is what `tools/ipkbuild` actually receives. It rewrites each
 # entry's right-hand side to the PATH ipk-bins wrote, because the cache is keyed
@@ -105,7 +122,7 @@ IPK_ARCH_ARGS = $(foreach p,$(IPK_ARCHES), \
 all: ipk
 
 help:
-	@echo "targets: ipk ipk-bins test clean help changelog-merge version"
+	@echo "targets: ipk ipk-all ipk-bins test clean help changelog-merge version"
 
 # ipk-bins downloads the release binary for every GOOS/GOARCH pair the package
 # needs. The download is cached in dist/ipk-bin so a second run does not fetch
@@ -173,9 +190,17 @@ ipk-bins:
 # failed with "read binary linux-amd64: no such file". The `-arch` list is
 # rewritten so ipkbuild's right-hand side is the real path of the file it opens.
 ipk: ipk-bins
-	go run ./tools/ipkbuild -version "$(VERSION)" \
+	go run ./tools/ipkbuild -out "$(IPK_OUT)" -version "$(VERSION)" \
 		$(foreach a,$(IPK_ARCH_ARGS),-arch $(a)) \
 		-base-url "$(IPK_BASE_URL)"
+
+# Every release in OPENWRT_VERSIONS, each into dist/ipk/<release>/. The binary
+# download is cached in dist/ipk-bin, so the second release reuses it.
+ipk-all:
+	@set -e; for v in $(OPENWRT_VERSIONS); do \
+		echo "== OpenWrt $$v =="; \
+		$(MAKE) --no-print-directory ipk OPENWRT_VERSION=$$v; \
+	done
 
 test:
 	go test ./tools/ipkbuild/

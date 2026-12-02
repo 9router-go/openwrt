@@ -1,0 +1,133 @@
+name: Build packages
+# Builds the OpenWrt packages for every architecture and every supported OpenWrt
+# release, and uploads one artifact per release. This is the workflow you
+# download from to test a package locally with scripts/openwrt-kiri-test.sh;
+# `release.yml` calls it on a tag and attaches the union of the releases to the
+# GitHub Release.
+#
+# The gateway binary is never built here: `make ipk-bins` downloads the released
+# binary for each architecture, which is the reason this repository exists
+# separately. `make ipk` is the only producer of dist/ipk/, in both callers.
+#
+# Why one job per release: OpenWrt renamed the mvebu/cortexa9 architecture at
+# 19.07 (`arm_cortex-a9_vfpv3` -> `arm_cortex-a9_vfpv3-d16`), and `opkg` matches
+# Architecture exactly. Each release therefore gets the arch set it reports,
+# written into dist/ipk/<release>/. The package bytes are identical where the
+# arch name is shared — postinst detects the LuCI generation at runtime — so the
+# release job merges the artifacts and the duplicate names collapse.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      base-url:
+        description: Prefix for the Packages Filename entries, e.g. a release download URL
+        required: false
+        type: string
+        default: ""
+permissions:
+  contents: read
+# One build per ref: a superseded run would keep downloading the same binaries
+# to artifacts nobody reads.
+concurrency:
+  group: build-ipk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # The tool that writes every artifact is the one thing worth testing before
+  # six parallel jobs each download a 20 MB binary per architecture.
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: true
+      - name: Warm the module cache (retried)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod download all; then
+              echo "module graph cached on attempt ${attempt}"
+              exit 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::go mod download failed 3 times; the proxy is unreachable."
+              exit 1
+            fi
+            echo "attempt ${attempt} failed (transient proxy error); retrying in 5s"
+            sleep 5
+          done
+      - run: go test ./tools/ipkbuild/
+  build:
+    name: OpenWrt ${{ matrix.openwrt }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        openwrt:
+          - "18.06.9"
+          - "19.07.10"
+          - "21.02.7"
+          - "22.03.7"
+          - "23.05.6"
+          - "24.10.8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: true
+      # One binary per asset name, shared by every release in the matrix. The
+      # cache is keyed on VERSION: a bump must not reuse the previous release's
+      # binary, and every job here downloads the same two assets.
+      - name: Cache the release binaries
+        uses: actions/cache@v4
+        with:
+          path: dist/ipk-bin
+          key: ipk-bin-${{ hashFiles('VERSION') }}
+      - name: Warm the module cache (retried)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod download all; then
+              echo "module graph cached on attempt ${attempt}"
+              exit 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::go mod download failed 3 times; the proxy is unreachable."
+              exit 1
+            fi
+            echo "attempt ${attempt} failed (transient proxy error); retrying in 5s"
+            sleep 5
+          done
+      # IPK_BASE_URL is empty for a plain build, which leaves relative Filename
+      # entries in the index — right for a local install. The release caller
+      # passes the tag's download URL, because a relative Filename would resolve
+      # against the repository URL and 404.
+      - name: Build OpenWrt ${{ matrix.openwrt }}
+        env:
+          IPK_BASE_URL: ${{ inputs.base-url }}
+        run: |
+          set -euo pipefail
+          if [ -n "$IPK_BASE_URL" ]; then
+            make ipk OPENWRT_VERSION="${{ matrix.openwrt }}" IPK_BASE_URL="$IPK_BASE_URL"
+          else
+            make ipk OPENWRT_VERSION="${{ matrix.openwrt }}"
+          fi
+          test "$(find "dist/ipk/${{ matrix.openwrt }}" -name '*.ipk' | wc -l)" -ge 2 || {
+            echo "::error::no OpenWrt packages were produced for ${{ matrix.openwrt }}"
+            exit 1
+          }
+          find "dist/ipk/${{ matrix.openwrt }}" -maxdepth 2 -type f -printf '%s %p\n' | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.openwrt }}
+          path: dist/ipk/${{ matrix.openwrt }}
+          if-no-files-found: error
+          retention-days: 14

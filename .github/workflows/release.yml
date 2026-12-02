@@ -1,0 +1,174 @@
+name: Release packages
+# Publishes the OpenWrt packages for a tag. The build itself is
+# `.github/workflows/build-ipk.yml`, called here so the artifact a human
+# downloads and the asset a release carries are produced by one code path.
+#
+# This is the packaging half of upstream's release workflow. The gateway binary
+# is never built here — `make ipk-bins` downloads the released binary for each
+# architecture, which is the reason this repository exists separately.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+permissions:
+  contents: write
+  # download-artifact reads this run's artifact; naming any permission turns
+  # the rest to none, so it has to be listed.
+  actions: read
+# One release per tag. A second run would overwrite assets of a release that is
+# already published.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  # VERSION and version.json are the two files that name the gateway release.
+  # `make ipk-bins` downloads v$(VERSION), so a package and a feed entry always
+  # name a binary a user can actually fetch — which only holds while the tag,
+  # VERSION and the stable manifest agree. A mismatch here would publish a
+  # release whose packages name a different release.
+  verify:
+    name: Verify the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and verify the version
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE:-branch}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            FILE_VERSION="$(cat VERSION)"
+            if [ "$FILE_VERSION" != "$VERSION" ]; then
+              echo "::error::VERSION ($FILE_VERSION) does not match tag $TAG"
+              echo "  ./scripts/release.sh $VERSION   # then re-tag"
+              exit 1
+            fi
+          else
+            VERSION="$(cat VERSION)"
+            TAG="v${VERSION}"
+          fi
+          MANIFEST="$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::could not read latestVersion out of version.json"
+            exit 1
+          fi
+          case "$VERSION" in
+            *-*)
+              # version.json is the stable channel's manifest; naming a
+              # pre-release there offers it to every existing install.
+              if [ "$MANIFEST" = "$VERSION" ]; then
+                echo "::error::version.json advertises $VERSION to every install"
+                exit 1
+              fi
+              ;;
+            *)
+              if [ "$MANIFEST" != "$VERSION" ]; then
+                echo "::error::stable VERSION $VERSION and version.json $MANIFEST are out of step"
+                exit 1
+              fi
+              ;;
+          esac
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "prerelease=$([ "${VERSION#*-}" != "$VERSION" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "version: $VERSION  tag: $TAG"
+  build:
+    name: Build every architecture
+    needs: verify
+    uses: ./.github/workflows/build-ipk.yml
+    with:
+      # The index must name this tag's assets; a relative Filename would
+      # resolve against the repository URL and 404.
+      base-url: https://github.com/${{ github.repository }}/releases/download/${{ needs.verify.outputs.tag }}
+  publish:
+    name: Publish the release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The release-notes fallback diffs against the previous tag, so the
+          # tags have to be present; the default shallow clone carries none.
+          fetch-depth: 0
+      # One artifact per OpenWrt release. Merging them collapses the arch
+      # directories the releases share: the package bytes are identical there,
+      # so the only files that survive as distinct are the arch names a release
+      # reports and another does not (18.06's arm_cortex-a9_vfpv3).
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ipk-*
+          merge-multiple: true
+          path: ipk-packages
+      - name: Collect the release assets
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p ipk-assets
+          dirs=(ipk-packages/*/)
+          [ "${#dirs[@]}" -gt 0 ] || { echo "::error::the build artifact is empty"; exit 1; }
+          for dir in "${dirs[@]}"; do
+            arch="$(basename "$dir")"
+            cp "$dir"/*.ipk ipk-assets/
+            cp "$dir/Packages" "ipk-assets/Packages.$arch"
+            cp "$dir/Packages.gz" "ipk-assets/Packages.$arch.gz"
+          done
+          find ipk-assets -maxdepth 1 -type f -printf '%s %p\n' | sort
+          test "$(find ipk-assets -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2 || {
+            echo "::error::no OpenWrt packages were produced"
+            exit 1
+          }
+      # The release page's notes come from the curated section, then the
+      # pending fragments, then the commit log. A page of bare commit subjects
+      # is the worst possible answer for the build people are asked to test.
+      - name: Build the release notes
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.verify.outputs.tag }}"
+          NOTES=""
+          if [ -f CHANGELOG.md ]; then
+            NOTES="$(awk "/^## \\[$TAG\\]/{flag=1; next} /^## \\[/{flag=0} flag" CHANGELOG.md)"
+          fi
+          if [ -z "$NOTES" ] && [ -f CHANGELOG.md ]; then
+            NOTES="$(awk '/^## \[Unreleased\]/{flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md)"
+          fi
+          if [ -z "$NOTES" ] && compgen -G ".changes/*.md" > /dev/null; then
+            ORDERED="$(for f in .changes/*.md; do
+              if [ "$(basename "$f")" = "README.md" ]; then continue; fi
+              printf '%s %s\n' "$(basename "$f" .md | cut -d- -f1)" "$f"
+            done | sort -rn | cut -d' ' -f2-)"
+            NOTES="$(while IFS= read -r f; do
+              if [ -n "$f" ]; then cat "$f"; fi
+            done <<< "$ORDERED")"
+          fi
+          if [ -z "$NOTES" ]; then
+            PREV_TAG="$(git tag --sort=-version:refname | { grep '^v' || true; } | head -2 | tail -1)"
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ]; then
+              NOTES="$(git log --pretty=format:'- %s (%h)' --no-merges "${PREV_TAG}..${TAG}" 2>/dev/null || true)"
+            fi
+          fi
+          if [ -z "$NOTES" ]; then
+            NOTES="$(git log --pretty=format:'- %s (%h)' --no-merges || true)"
+          fi
+          printf '%s\n' "$NOTES" > /tmp/notes.md
+          cat /tmp/notes.md
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: ${{ needs.verify.outputs.tag }}
+          # A prerelease stays out of /releases/latest, which is what keeps an
+          # experimental build from being offered to a stable install.
+          prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
+          body_path: /tmp/notes.md
+          generate_release_notes: false
+          files: ipk-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

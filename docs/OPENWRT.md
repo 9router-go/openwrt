@@ -25,7 +25,14 @@ names below are what 18.06 and later actually report.
 | `aarch64_cortex-a72` | bcm27xx/bcm2711, mvebu/cortexa72 |
 | `arm_cortex-a7_neon-vfpv4` | ipq40xx, mediatek/mt7623, bcm2709, sunxi |
 | `arm_cortex-a15_neon-vfpv4` | ipq806x, armvirt/32 |
-| `arm_cortex-a9_vfpv3` | mvebu/cortexa9 |
+| `arm_cortex-a9_vfpv3` | mvebu/cortexa9 on **18.06** |
+| `arm_cortex-a9_vfpv3-d16` | mvebu/cortexa9 on **19.07 and later** |
+
+The mvebu/cortexa9 name changed at 19.07: 18.06 reports
+`arm_cortex-a9_vfpv3`, 19.07 and later report `arm_cortex-a9_vfpv3-d16`. That is
+why the build is per release: `make ipk OPENWRT_VERSION=18.06.9` emits the first
+name and any later release emits the second, and a build with no
+`OPENWRT_VERSION` emits both.
 
 **32-bit MIPS is not supported** (ramips `mipsel_24kc`, ath79/ar71xx
 `mips_24kc`, lantiq). The blocker is the database driver, not this packaging:
@@ -327,10 +334,16 @@ data, and is never copied.
 make ipk                                   # local, relative feed entries
 make ipk IPK_BASE_URL=https://...          # index entries point at release assets
 IPK_ARCHES='x86_64=linux-amd64' make ipk   # one target only
+make ipk-all                               # every release in OPENWRT_VERSIONS
+make ipk OPENWRT_VERSION=23.05.6           # one release into dist/ipk/23.05.6/
 ```
 
-Output: `dist/ipk/<openwrt-arch>/`, each holding both packages plus `Packages`
-and `Packages.gz`. `tools/ipkbuild` writes the `.ipk` tarballs and the index;
+Output: `dist/ipk/<openwrt-arch>/` — or `dist/ipk/<release>/<openwrt-arch>/`
+when `OPENWRT_VERSION` is set — each holding both packages plus `Packages` and
+`Packages.gz`. `OPENWRT_VERSIONS` defaults to 18.06.9, 19.07.10, 21.02.7,
+22.03.7, 23.05.6 and 24.10.8.
+
+`tools/ipkbuild` writes the `.ipk` tarballs and the index;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped
 scripts.
@@ -338,16 +351,57 @@ scripts.
 A CI job (`.github/workflows/openwrt-vm-test.yml`) boots the official 18.06.9
 x86-64 image in QEMU on every push and PR to `main`, installs the built
 package inside it, and asserts the service starts through procd, answers
-`/health`, and the helper scripts run. It is the only test that exercises the
-service start for real: a chroot or docker rootfs can run `opkg install` but
-cannot run procd as PID 1. It also boots 23.05.5, and after the first
-install it walks the documented lifecycle instead of stopping at "it started":
+`/health`, and the helper scripts run. It is the only suite on a real kernel;
+the kiri suite exercises the same procd path inside a container. It also boots
+23.05.5, and after the first install it walks the documented lifecycle instead
+of stopping at "it started":
 register the served feed with `9router-go-feed add`, `opkg update`, reinstall
 the package through the feed, and assert the probe cron entry stays single,
 the generated JWT secret survives and the service comes back; flip `open_lan`
 on and off and assert the firewall rule follows; then `opkg remove` and assert
 no listener, no cron entry, no rule, and a database left in place.
-To run it locally, install `qemu-system-x86` and
+Two workflows build, and one suite tests the result locally:
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| `.github/workflows/build-ipk.yml` | push or PR to `main`, manual | builds every architecture and uploads `ipk-packages` as an artifact (14 days) |
+| `.github/workflows/release.yml` | push of a `v*` tag | verifies the tag, `VERSION` and `version.json` agree, calls `build-ipk.yml`, and attaches the `.ipk` files plus `Packages.<arch>` and `Packages.<arch>.gz` to the GitHub Release |
+
+Download the `ipk-packages` artifact from a run, unpack it, and install the
+`.ipk` on a router — or run the kiri suite below.
+
+## Testing the packages locally with kiri
+
+`scripts/openwrt-kiri-test.sh` boots real OpenWrt userlands as containers
+through [kiri](https://github.com/libracoder/kiri). procd is PID 1 inside the
+container, so `/etc/init.d/9router-go start` takes the same path it takes on a
+router: postinst, the service, the helper scripts and removal are all real.
+
+| Release | Image |
+| --- | --- |
+| 18.06.9, 19.07.10 | the official `-rootfs.tar.gz`, imported once (these predate the Docker Hub repository) |
+| 21.02 and later | `openwrt/rootfs:x86-64-v<release>` |
+| 25.12 and later | `SKIP`: these ship apk, not opkg, so an `.ipk` cannot install |
+
+```sh
+make ipk IPK_ARCHES='x86_64=linux-amd64'
+scripts/openwrt-kiri-test.sh                 # 18.06.9 19.07.10 21.02.7 22.03.7 23.05.6 24.10.8
+scripts/openwrt-kiri-test.sh --versions "18.06.9 19.07.10 21.02.7 22.03.7 23.05.6 24.10.8 25.12.6"
+scripts/openwrt-kiri-test.sh --keep          # leave the containers for a look
+```
+
+Each release is asserted for: `opkg install`, the service reporting `running`,
+`/health` answering `{"status":"ok"}`, exactly one healthcheck cron line, the
+`9router-go-feed status` answer, a forced reinstall that duplicates neither the
+cron line nor the listener, the LuCI Lua tree, and `opkg remove` dropping the
+init script, the listener and the cron line while keeping the database.
+
+Prerequisites: `kiri` on `PATH` with its Docker context (`kiri` is the runtime;
+the Docker CLI it ships is used only to import the 18.06 rootfs tarball). The
+suite is local only — GitHub's runners have no WSL2 — so CI keeps the QEMU job
+(`openwrt-vm-test.yml`) for the 18.06.9 and 23.05.5 images.
+
+To run the QEMU suite locally, install `qemu-system-x86` and
 `python3`, then:
 
 ```sh
