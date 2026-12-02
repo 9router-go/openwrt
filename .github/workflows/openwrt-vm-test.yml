@@ -94,7 +94,7 @@ jobs:
             if ! changed="$(git diff --name-only "$range")"; then
               run=true
             elif ! printf '%s\n' "$changed" | grep -Eq \
-                 '^(openwrt/|docs/OPENWRT\.md$|scripts/openwrt-|tools/ipkbuild/|internal/changelogfrag/|cmd/changelog-merge/|VERSION$|version\.json$|Makefile$|scripts/bump-version\.sh$|scripts/release\.sh$|\.changes/|CHANGELOG\.md$|\.github/workflows/openwrt-vm-test\.yml$)'; then
+                 '^(openwrt/|docs/OPENWRT\.md$|docs/RELEASE-ASSETS\.md$|scripts/openwrt-|tools/ipkbuild/|internal/changelogfrag/|cmd/changelog-merge/|VERSION$|version\.json$|Makefile$|scripts/bump-version\.sh$|scripts/release\.sh$|\.changes/|CHANGELOG\.md$|\.github/workflows/openwrt-vm-test\.yml$)'; then
               run=false
             fi
           fi

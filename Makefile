@@ -72,9 +72,23 @@ version:
 	@echo "tag derived:  $$(git describe --tags --always 2>/dev/null || echo '(no tag)')"
 
 9ROUTER_GO_REPO ?= https://github.com/luqman-v1/9router-go
-IPK_ARCHES ?= x86_64=linux/amd64 aarch64_generic=linux/arm64 \
-              aarch64_cortex-a53=linux/arm64 arm_cortex-a7=linux/arm \
-              arm_cortex-a9_neon=linux/arm mipsel_24kc=linux/mipsle
+# IPK_ARCHES maps "<openwrt-arch>=<release asset suffix>".
+#
+# The suffix is the **release asset name**, not a GOOS/GOARCH pair: upstream
+# publishes `9router-go-linux-amd64` and `9router-go-linux-arm64`, so a value
+# like `linux/amd64` builds a URL
+# `.../releases/download/v$(VERSION)/9router-go-linux/amd64` that 404s. `linux/amd64`
+# was the default until it was caught by the first CI run of a PR branch, whose
+# error named neither the file nor the fetch it came from.
+#
+# Only the two asset names upstream actually publishes are listed. `linux/arm`
+# and `linux/mipsle` never were: the first has no release asset at all, and the
+# second is blocked upstream by the sqlite driver (docs/OPENWRT.md, Architectures).
+# Listing a target whose asset does not exist fails the whole build rather than
+# skipping one package, so an unbuildable target cannot be advertised here.
+IPK_ARCHES ?= x86_64=linux-amd64 aarch64_generic=linux-arm64 \
+              aarch64_cortex-a53=linux-arm64 aarch64_cortex-a72=linux-arm64 \
+              arm_cortex-a7_neon-vfpv4=linux-arm64 arm_cortex-a9_vfpv3=linux-arm64
 IPK_BIN_DIR := dist/ipk-bin
 IPK_BASE_URL ?= https://luqman-v1.github.io/9router-go/openwrt
 
@@ -99,6 +113,13 @@ ipk-bins:
 		echo "  set VERSION=<release> or pin it in the VERSION file" >&2; \
 		exit 1; \
 	fi; \
+	case " $(IPK_ARCHES) " in \
+		*"=linux-amd64 "*|*"=linux-amd64"|*"=linux-arm64 "*|*"=linux-arm64"|*"=linux-amd64-noavx "*) ;; \
+		*) echo "IPK_ARCHES names a release asset upstream does not publish." >&2; \
+		   echo "Valid suffixes: linux-amd64, linux-amd64-noavx, linux-arm64" >&2; \
+		   echo "The suffix is an asset name, not a GOOS/GOARCH pair." >&2; \
+		   exit 1 ;; \
+	esac; \
 	for pair in $(IPK_ARCHES); do \
 		target=$${pair%%=*}; go=$${pair##*=}; \
 		out=$(IPK_BIN_DIR)/$$target; \

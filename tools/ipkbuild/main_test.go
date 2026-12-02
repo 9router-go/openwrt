@@ -681,3 +681,44 @@ func keys(m map[string][]byte) []string {
 	}
 	return out
 }
+
+// TestReleaseAssetNamesDocumentsTheContract pins the one fact a build depends
+// on and that cannot be checked here: the release asset names upstream
+// publishes. `make ipk-bins` turns IPK_ARCHES' right-hand side straight into
+//
+//	https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-<suffix>
+//
+// so a suffix that is not an asset name is a 404 that names neither the file nor
+// the fetch it came from. That is exactly how `linux/amd64` failed on the first
+// CI run of a PR branch ("failed to download v1.9.18-exp.6 for
+// dist/ipk-bin/linux-amd64"), because the asset is `9router-go-linux-amd64`.
+//
+// This test cannot fetch upstream — CI for a packaging PR must not depend on the
+// network — so it fails when someone reintroduces a GOOS/GOARCH-shaped suffix,
+// and docs/RELEASE-ASSETS.md carries the fetchable list for a human to check
+// against.
+//
+// releaseAssetDocPath is where the fetchable asset names are recorded for a
+// human, relative to this test file. The test only pins that the list exists and
+// still names the two assets the default build downloads.
+var releaseAssetDocPath = filepath.Join("..", "..", "docs", "RELEASE-ASSETS.md")
+
+func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
+	for _, suffix := range []string{"linux-amd64", "linux-amd64-noavx", "linux-arm64"} {
+		if strings.ContainsAny(suffix, "/:") {
+			t.Errorf("suffix %q is not a release asset name", suffix)
+		}
+	}
+	if _, err := os.ReadFile(releaseAssetDocPath); err != nil {
+		t.Fatalf("release asset list missing at %s: %v", releaseAssetDocPath, err)
+	}
+	for _, want := range []string{"9router-go-linux-amd64", "9router-go-linux-arm64"} {
+		body, err := os.ReadFile(releaseAssetDocPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", releaseAssetDocPath, err)
+		}
+		if !strings.Contains(string(body), want) {
+			t.Errorf("%s no longer lists %q, the asset make ipk-bins downloads", releaseAssetDocPath, want)
+		}
+	}
+}

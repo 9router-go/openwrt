@@ -372,7 +372,7 @@ things:
 | `VERSION` | the release the packages name, untagged checkout or not | `make ipk-bins` (downloads `v$(VERSION)` assets), the VM suite, the workflow |
 | `version.json` | the newest **stable** release on the stable channel | a feed entry, a human checking at a glance |
 
-`make ipk-bins` downloads `https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-<goos>-<goarch>`, so a package and a feed entry always name a binary a user can actually fetch — which only holds while the two files are in step.
+`make ipk-bins` downloads `https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-<suffix>`, so a package and a feed entry always name a binary a user can actually fetch — which only holds while the two files are in step. The suffix is a **release asset name**, not a `GOOS/GOARCH` pair; see [RELEASE-ASSETS.md](RELEASE-ASSETS.md) for the fetchable list.
 
 ```sh
 make version                 # show VERSION, the manifest value, and the tag
