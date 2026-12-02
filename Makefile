@@ -101,6 +101,16 @@ help:
 # needs. The download is cached in dist/ipk-bin so a second run does not fetch
 # it again, and a missing download fails the build rather than silently
 # packaging a stale or absent binary.
+#
+# No `#` comments inside the recipe itself: `make` hands every backslash-
+# continued line to the shell, so a `#` there is *executed*, not a comment — a
+# comment added that way makes the shell run the words and fails the build.
+#
+# The asset guard: the right-hand side of each IPK_ARCHES entry is a release
+# asset NAME. `linux/amd64` — a GOOS/GOARCH pair — has no asset
+# (`9router-go-linux/amd64` is a 404) and the default list carried it until a CI
+# run exposed it. A path is also accepted for a local binary, but only one of
+# `/*`, `dist/*` or `./*` — something the caller actually built.
 ipk-bins:
 	@set -e; \
 	case "$(VERSION)" in \
@@ -113,13 +123,6 @@ ipk-bins:
 		echo "  set VERSION=<release> or pin it in the VERSION file" >&2; \
 		exit 1; \
 	fi; \
-	# The right-hand side is a **release asset name**, and this loop exists to
-	# catch `linux/amd64` — a GOOS/GOARCH pair that has no asset (`9router-go-linux/amd64`
-	# is a 404) and that the default list carried until a CI run exposed it. A
-	# path is also accepted for a local binary, but only one the caller actually
-	# built: `/*`, `dist/*` or `./*`. Anything else with a slash in it names
-	# neither an asset nor a path this Makefile creates, so it fails here rather
-	# than as a 404 that names nothing.
 	for pair in $(IPK_ARCHES); do \
 		go=$${pair##*=}; \
 		case "$$go" in \
