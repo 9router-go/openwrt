@@ -10,9 +10,16 @@
 #   make ipk                       build every architecture into dist/ipk/
 #   make ipk IPK_ARCHES='x86_64=…' build one, for a local check
 #   make test                      the ipkbuild unit tests
+#   make changelog-merge TAG=v1.9.11   fold .changes/ fragments into CHANGELOG.md
+#   make version                    show the gateway release this tree targets
 #
-# VERSION comes from the release tag by default, so a feed built by hand still
-# names the release it matches. Override it to reproduce an older release.
+# VERSION is the gateway release these packages name: `make ipk-bins` downloads
+# the `v$(VERSION)` release assets, so a package and a feed entry always name a
+# binary a user can actually fetch. It comes from the release tag by default, so
+# a feed built by hand still names the release it matches; the VERSION file is
+# the pinned copy for a checkout with no tag. `version.json` names the same
+# release on the stable channel and is left alone by an experimental bump
+# (scripts/bump-version.sh, scripts/release.sh).
 
 SHELL := /bin/sh
 
@@ -21,6 +28,31 @@ ifeq ($(VERSION),)
 VERSION := 1.0.0
 endif
 
+# changelog-merge — fold the pending .changes/ fragments into CHANGELOG.md
+#
+# Per-PR fragments exist because a shared `## [Unreleased]` section is the most
+# contested hunk in any repository: two PRs landing in the same window collide
+# there, and GitHub's web merge button ignores .gitattributes merge drivers, so
+# no setting merges them automatically. A per-PR fragment is a new unique file,
+# so two concurrent PRs never share a line.
+#
+# Run it once per release, after scripts/bump-version.sh has established the
+# version. The tag must be bracket-free: the release page's notes are extracted
+# by awk-matching `## [<tag>]`.
+
+.PHONY: all ipk ipk-bins test clean help changelog-merge version
+
+## changelog-merge — file .changes/ fragments into CHANGELOG.md under TAG
+changelog-merge:
+	@test -n "$(TAG)" || { echo "TAG is required: make changelog-merge TAG=v1.9.11"; exit 1; }
+	go run ./cmd/changelog-merge --tag $(TAG)
+
+## version — the gateway release this tree targets (VERSION and version.json)
+version:
+	@echo "VERSION:      $$(cat VERSION)"
+	@echo "manifest:     $$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
+	@echo "tag derived:  $$(git describe --tags --always 2>/dev/null || echo '(no tag)')"
+
 9ROUTER_GO_REPO ?= https://github.com/luqman-v1/9router-go
 IPK_ARCHES ?= x86_64=linux/amd64 aarch64_generic=linux/arm64 \
               aarch64_cortex-a53=linux/arm64 arm_cortex-a7=linux/arm \
@@ -28,12 +60,10 @@ IPK_ARCHES ?= x86_64=linux/amd64 aarch64_generic=linux/arm64 \
 IPK_BIN_DIR := dist/ipk-bin
 IPK_BASE_URL ?= https://luqman-v1.github.io/9router-go/openwrt
 
-.PHONY: all ipk ipk-bins test clean help
-
 all: ipk
 
 help:
-	@echo "targets: ipk ipk-bins test clean"
+	@echo "targets: ipk ipk-bins test clean help changelog-merge version"
 
 # ipk-bins downloads the release binary for every GOOS/GOARCH pair the package
 # needs. The download is cached in dist/ipk-bin so a second run does not fetch

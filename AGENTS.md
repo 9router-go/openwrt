@@ -42,8 +42,14 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 | `tools/ipkbuild/` | the ipk tarballs + `Packages` index, in pure Go | **high** — one tool owns every artifact |
 | `scripts/openwrt-vm-test.py` | QEMU install of a real image, asserts procd start, feed lifecycle, firewall, removal | high |
 | `scripts/openwrt-shell-harness.py` | runs the packaged shell scripts against stubs, no VM | medium |
-| `Makefile` | `ipk`, `ipk-bins`, `test` | medium |
+| `Makefile` | `ipk`, `ipk-bins`, `test`, `changelog-merge`, `version` | medium |
 | `docs/OPENWRT.md` | operator-facing reference; user-visible behavior | medium |
+| `VERSION` | the gateway release `make ipk-bins` downloads and the packages name | **high** — one character off and a build fetches the wrong binary |
+| `version.json` | the newest **stable** release on the stable channel | high — a pre-release named here is offered to every install |
+| `scripts/bump-version.sh`, `scripts/release.sh` | the only writers of the two version files | high |
+| `internal/changelogfrag/` | assembles `CHANGELOG.md` + the per-PR fragments; the release-time merge | medium |
+| `cmd/changelog-merge/` | `make changelog-merge` CLI — the only other writer of `CHANGELOG.md` | medium |
+| `CHANGELOG.md` | written by exactly one step, at release time | medium |
 
 ---
 
@@ -67,7 +73,8 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 ### MUST NOT
 
 - **MUST NOT port upstream's dashboard/SPA rules into this repo.** There is no `web/` here, no Bun, no Vite, no Svelte. §6.F/G (client weight, first paint, icon font) and `make vet-svelte` do not apply and must not be added.
-- **MUST NOT touch `CHANGELOG.md` in a PR** if this repo adopts the fragment model (§5). `.changes/<pr>-<slug>.md` instead.
+- **MUST NOT touch `CHANGELOG.md` in a PR** — write `.changes/<pr-number>-<slug>.md` instead (§5.B). A `CHANGELOG.md` hunk in a PR diff is a violation, not a nit.
+- **MUST NOT hand-edit `VERSION` or `version.json`.** `scripts/bump-version.sh` owns which of the two move, and the prerelease guard is the whole point.
 - **MUST NOT reproduce upstream's provider-isolation rules** (`AGENTS.md` §3 at `luqman-v1/9router-go`). There are no providers, models, or aliases in this tree. What does apply is the *shape* of that rule: never let packaging logic know gateway internals it does not own.
 - **MUST NOT add a workflow file that CI cannot run.** Every step here must terminate inside the job's 40-minute budget with no secret, no browser, and no Bun. A step whose failure mode is "the file was deleted" (e.g. `cd web`) does not belong.
 - **MUST NOT weaken a test to make it pass.** A changed expectation is a question about the contract, not an answer. If the old assertion was right, the code is wrong.
@@ -95,13 +102,22 @@ Rule: when a packaging script is fixed here, the fix is **also** a candidate for
 ## 4. Commands
 
 ```sh
-go test ./...               # the unit suite (ipkbuild: layout, index, aliases, echoes)
+go test ./...               # the unit suite (ipkbuild + changelogfrag)
 gofmt -l .                  # must print nothing
 go vet ./...
 
 make ipk                     # every architecture into dist/ipk/ (downloads binaries)
 make ipk IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64'
 make test                    # shorthand for the ipkbuild unit tests
+make version                 # VERSION, the version.json value, and the derived tag
+
+make changelog-merge TAG=v1.9.11              # fold .changes/ into CHANGELOG.md
+go run ./cmd/changelog-merge --tag v1.9.11 --dry-run   # preview, writes nothing
+
+./scripts/bump-version.sh 1.9.17          # stable: moves VERSION + version.json
+./scripts/bump-version.sh 1.10.0-exp.1    # experimental: moves VERSION only
+./scripts/release.sh --dry-run 1.9.17     # preflight + plan, changes nothing
+./scripts/release.sh 1.9.17               # bump + fold + commit + tag + push
 
 python3 scripts/openwrt-shell-harness.py --src openwrt   # no VM, seconds
 python3 scripts/openwrt-vm-test.py \
@@ -113,10 +129,30 @@ The VM suite costs ~25 minutes and needs `qemu-system-x86`; run it for anything 
 
 ---
 
-## 5. Changelog & versioning
+## 5. Versioning & Changelog
 
-- Version comes from the **release tag** (`git describe --tags`), overridable with `VERSION=`. The package's `@VERSION@` and the feed's index entry both derive from it; they must agree with the binary the feed actually serves.
-- Changelog: this repo has no `CHANGELOG.md` today. If one is introduced, adopt upstream's fragment model (`.changes/<pr>-<slug>.md`, merged only at release) rather than a contested `[Unreleased]` section. That is upstream AGENTS.md §7.6, and the reason is theirs: GitHub's web merge button ignores `.gitattributes` merge drivers, so per-PR fragments are the only conflict-free shape.
+### A. Two files name the gateway release, with different jobs
+
+| File | Job | Moved by |
+| --- | --- | --- |
+| `VERSION` | the release `make ipk-bins` downloads and the packages name | every bump |
+| `version.json` | the newest **stable** release on the stable channel | **stable bumps only** |
+
+**An experimental bump must not move `version.json`.** That manifest is polled on the stable channel, so naming a pre-release there offers it to every install. CI enforces both directions: a prerelease `VERSION` must differ from the manifest value, and a stable `VERSION` must equal it.
+
+`scripts/bump-version.sh` is the only thing that decides which files move, and it is the only thing that may edit them. Never hand-edit `VERSION` or `version.json` to make a build work — a bump whose second half was skipped leaves a feed entry advertising a release whose binary `make ipk-bins` cannot fetch.
+
+`scripts/release.sh` chains bump → `changelog-merge` (when fragments are pending) → commit `chore: bump to <ver>` → tag → push, branch first and tag last. It refuses to run on uncommitted tracked changes, on an existing tag, and on a tag that does not exist upstream.
+
+### B. Changelog is written by exactly one step
+
+- **Per PR: write `.changes/<pr-number>-<slug>.md`.** Never edit `CHANGELOG.md`.
+- **`CHANGELOG.md` is written by `make changelog-merge`, at release time.** A `CHANGELOG.md` hunk in a PR diff is a violation: move the entry into a fragment and revert the hunk.
+- **The fragment model exists because a shared `## [Unreleased]` section cannot survive two concurrent PRs.** It is the most contested hunk in any repository, and GitHub's web merge button ignores `.gitattributes` merge drivers, so no setting merges them automatically. A per-PR fragment is a new unique file, so two concurrent PRs never share a line. `merge=union` is not the fix; it was tried and rejected upstream for exactly this reason.
+- `internal/changelogfrag` assembles `CHANGELOG.md` plus every fragment. Fragments render newest-first by PR number, compared **numerically** (`219` sorts above `88`; a lexicographic sort puts `1000-` first and rewrites history). The package's tests read the repository's own `.changes/` and fail on a duplicated entry, so a copy lands in CI rather than in the release notes.
+- The tag must be bracket-free: the release page's notes are extracted by awk-matching `## [<tag>]`.
+
+`make changelog-merge` is the only step that writes `CHANGELOG.md`. A hand edit there is what re-introduces the merge conflicts the fragments replaced.
 
 ---
 
@@ -124,13 +160,15 @@ The VM suite costs ~25 minutes and needs `qemu-system-x86`; run it for anything 
 
 A change is done when **all** of these hold:
 
-- [ ] `go test ./...` green after the last edit.
+- [ ] `go test ./...` green after the last edit — that includes `./internal/changelogfrag/`, whose duplicate-fragment guard reads the tree's own `.changes/`.
 - [ ] `gofmt -l .` and `go vet ./...` clean.
 - [ ] Touched an `openwrt/` package script → `python3 scripts/openwrt-shell-harness.py --src openwrt` green, and the case added/kept there.
 - [ ] Touched the service start, feed lifecycle, firewall, upgrade, or removal → VM suite run (or the reason it was skipped stated).
 - [ ] Touched `tools/ipkbuild/` → the archive layout, index/file agreement, mode-bit and no-CRLF assertions still hold, plus a new assertion for the new behavior.
 - [ ] Touched a UCI option, a path, a helper, or a user-visible behavior → `docs/OPENWRT.md` updated in the same change.
-- [ ] No `CHANGELOG.md` hunk if fragments are in use; no new `go.mod` require; no new workflow step that cannot run in this job.
+- [ ] No `CHANGELOG.md` hunk: the entry lives in `.changes/<pr>-<slug>.md`, named after this PR.
+- [ ] No new `go.mod` require; no new workflow step that cannot run in this job.
+- [ ] `VERSION` and `version.json` still satisfy the gate (stable `VERSION` == manifest; prerelease `VERSION` != manifest) — run `make version` and read both lines.
 - [ ] If the change corrects a divergence from upstream `openwrt/`, the PR says what upstream needs.
 
 ---
@@ -150,6 +188,11 @@ A change is done when **all** of these hold:
 | `status` is not a registered rc.common action on 18.06/19.07 | the probe gate must treat help text as "cannot decide" and probe anyway, or a wedged gateway goes un-restarted | gate reads `status`, skips only an explicit stopped verdict |
 | 32-bit MIPS | `modernc.org/sqlite` has no mips/mipsle port → the gateway cannot be built there at all | architecture table in `docs/OPENWRT.md` |
 | `@VERSION@` placeholder leaking | control file, index, and `postinst` all derive from it; a leaked placeholder ships in the artifact | grep `@VERSION@` before shipping; `tools/ipkbuild` replaces it in `control.in`-derived scripts |
+| `VERSION` and `version.json` drifting apart | `make ipk-bins` fetches one tag, the manifest advertises another; a feed entry can name a binary nobody published | the CI gate (stable must match, prerelease must differ); `scripts/bump-version.sh` is the only writer of both |
+| A pre-release reaching `version.json` | that manifest is polled on the stable channel, so every install is offered the experimental build | `bump-version.sh` skips the manifest for a `-`-suffixed version; CI fails if a pre-release equals it |
+| A PR editing `CHANGELOG.md` | re-creates the contested `[Unreleased]` hunk the fragments replaced, and two concurrent PRs stop merging | write `.changes/<pr>-<slug>.md`; the machine-checkable diff is `git diff --name-only | grep -x CHANGELOG.md` |
+| Two fragments carrying the same entry | rendered twice in the assembled changelog, and the duplicate sorts first because its name is unnumbered | `internal/changelogfrag/fragments_test.go` reads the tree's own `.changes/` and fails on a duplicate |
+| A tag with `[` or `]` in it | the release page's notes are extracted by awk on `/## \[<tag>\]/`, so the page silently falls back to raw commit subjects | `changelogfrag.Merge` rejects a bracketed tag |
 
 ### 7.1 Open defects found while writing this manual
 

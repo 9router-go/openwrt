@@ -1,0 +1,5 @@
+{
+  "downloadUrl": "https://github.com/luqman-v1/9router-go/releases/latest",
+  "latestVersion": "1.9.17",
+  "releaseNotes": "Packaging repository for 9router-go on OpenWrt: the .ipk packages, the opkg feed index, and the VM suite that installs them on a real 18.06.9 and 23.05.5 image. This manifest names the gateway release the packages ship, not a version of this repository."
+}
