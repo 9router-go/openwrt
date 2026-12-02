@@ -1,0 +1,38 @@
+# 9router-go-openwrt
+
+OpenWrt packaging for [9router-go](https://github.com/luqman-v1/9router-go):
+the `.ipk` packages, the opkg feed index, and the VM suite that installs them on
+a real 18.06.9 and 23.05.5 image.
+
+## What is here
+
+| | |
+|---|---|
+| `*.init` `*.config` `control.in` `postinst` `prerm` | the package itself — `procd` service, UCI defaults, install/remove logic |
+| `luci-app-9router-go/` | the LuCI page and its ACL |
+| `tools/ipkbuild/` | builds both `.ipk` files and the `Packages` index, in pure Go |
+| `scripts/openwrt-vm-test.py` | boots the images in QEMU and walks the package lifecycle |
+| `scripts/openwrt-shell-harness.py` | checks the shell logic without a VM |
+| `.github/workflows/openwrt-vm-test.yml` | runs both suites on every pull request |
+| `docs/OPENWRT.md` | packaging layout, install paths, and the support matrix |
+
+## Building
+
+```sh
+make ipk                       # every architecture into dist/ipk/
+make ipk IPK_ARCHES='x86_64=linux/amd64'
+make test
+```
+
+The Go binary is **not** built here: `make ipk-bins` downloads it from a
+`9router-go` release, so a package and a feed entry always name a binary a user
+can actually fetch. That is the whole reason this is a separate repository.
+
+## Verifying a package
+
+```sh
+python3 scripts/openwrt-vm-test.py --help
+python3 scripts/openwrt-shell-harness.py --src .
+```
+
+Both run offline except for the two official OpenWrt images the VM suite boots.
