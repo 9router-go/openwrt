@@ -94,7 +94,7 @@ jobs:
             if ! changed="$(git diff --name-only "$range")"; then
               run=true
             elif ! printf '%s\n' "$changed" | grep -Eq \
-                 '^(openwrt/|docs/OPENWRT\.md$|scripts/openwrt-|tools/ipkbuild/|VERSION$|Makefile$|\.github/workflows/openwrt-vm-test\.yml$)'; then
+                 '^(openwrt/|docs/OPENWRT\.md$|docs/RELEASE-ASSETS\.md$|scripts/openwrt-|tools/ipkbuild/|internal/changelogfrag/|cmd/changelog-merge/|VERSION$|version\.json$|Makefile$|scripts/bump-version\.sh$|scripts/release\.sh$|\.changes/|CHANGELOG\.md$|\.github/workflows/openwrt-vm-test\.yml$)'; then
               run=false
             fi
           fi
@@ -117,19 +117,11 @@ jobs:
           # not a requirement.
           if [ -e /dev/kvm ]; then echo "KVM available"; else echo "no KVM, TCG fallback"; fi
 
-      - name: Set up Bun
-        if: steps.scope.outputs.run == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-
-      - name: Build Web SPA
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          cd web
-          bun install --frozen-lockfile
-          bun run build
-
+      # No web/ tree here, so no Bun and no SPA build: upstream's copy of this
+      # workflow builds the gateway, whose dashboard is a Svelte bundle
+      # embedded in the binary. This repo packages a released binary and never
+      # compiles the gateway. Those steps failed this job on every run until
+      # they were removed (gh run 46780124765: `cd: web: No such file or directory`).
       - name: Set up Go
         if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@v5
@@ -154,14 +146,68 @@ jobs:
             sleep 5
           done
 
-      # Build only what the test installs. The Makefile compiles just the Go
-      # targets the requested architecture names need, so this is one
-      # cross-build instead of four; the release job still builds all eight.
+      # Cheap gates first. Both run in seconds and catch the class of mistake
+      # that otherwise costs a 25-minute VM boot to discover: an unformatted or
+      # non-compiling tools/ipkbuild edit never reaches the package build.
+      - name: gofmt and go vet
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt would rewrite these files: $unformatted"
+            gofmt -l .
+            exit 1
+          fi
+          go vet ./...
+          # The fragment model's whole property: a shared [Unreleased] section
+          # is the one hunk two concurrent PRs collide on. This test reads the
+          # tree's own .changes/ and fails on a duplicated entry, so a copy
+          # lands in CI instead of in the release notes.
+          go test ./internal/changelogfrag/ -v
+      # VERSION and version.json are two files naming the same gateway release.
+      # `make ipk-bins` downloads v$(VERSION), so a package and a feed entry
+      # always name a binary a user can actually fetch — which only holds while
+      # the two are in step. A stable bump moves both; an experimental one must
+      # leave version.json on the newest stable, or it advertises a pre-release
+      # to every install.
+      - name: Check VERSION and version.json agree
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          V="$(cat VERSION)"
+          STABLE="$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
+          echo "VERSION=$V  manifest=$STABLE"
+          if [[ "$V" == *-* ]]; then
+            # Prerelease: the manifest keeps advertising the stable channel.
+            if [ "$V" = "$STABLE" ]; then
+              echo "::error::a prerelease VERSION must not move version.json (§ bump-version.sh)" >&2
+              exit 1
+            fi
+            echo "experimental build; manifest still advertises $STABLE"
+          else
+            if [ "$V" != "$STABLE" ]; then
+              echo "::error::stable VERSION $V and version.json $STABLE are out of step" >&2
+              echo "        run: scripts/bump-version.sh $V" >&2
+              exit 1
+            fi
+            echo "stable build; manifest agrees"
+          fi
+      # The right-hand side is a release asset NAME, not a GOOS/GOARCH pair and
+      # not a path: `make ipk-bins` downloads
+      # https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-linux-amd64.
+      # Passing a path here (`dist/ipk-bin/linux-amd64`) names a file this job
+      # never builds — this repo packages a released binary and never compiles
+      # the gateway, which is the whole reason it is a separate repository — so
+      # the fetch 404'd.
+      #
+      # One architecture, because the VM test only ever installs the x86_64
+      # package; the release workflow builds all of them.
       - name: Build the x86_64 packages
         if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
-          make ipk IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64'
+          make ipk IPK_ARCHES='x86_64=linux-amd64'
           find dist/ipk/x86_64 -maxdepth 1 -name '*.ipk' -printf '%s %p\n' | sort
           test "$(find dist/ipk/x86_64 -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2
 

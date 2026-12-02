@@ -36,3 +36,10 @@ python3 scripts/openwrt-shell-harness.py --src .
 ```
 
 Both run offline except for the two official OpenWrt images the VM suite boots.
+
+## Working on this repo
+
+Read [AGENTS.md](AGENTS.md) before changing anything: it holds the rules that
+keep this package correct — the 18.06 userspace floor, the binary/runtime-copy
+split, the sysupgrade keep set, what must never be built here — plus the open
+defects and the review checklist.

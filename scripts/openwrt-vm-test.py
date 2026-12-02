@@ -14,7 +14,7 @@ the host; slirp delivers 10.0.2.2:<port> to the host's loopback, so the guest's
 
 Usage:
   python3 openwrt-vm-test.py --image openwrt.img --ipk-dir dist/ipk/x86_64 \
-      --version 1.9.15 --port 20130
+      --version 1.9.18-exp.6 --port 20130
 
 Exit 0 when every assertion passes; non-zero on the first failure, with the
 captured serial output so the CI log shows where it broke.

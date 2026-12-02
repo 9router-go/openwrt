@@ -326,7 +326,7 @@ data, and is never copied.
 ```sh
 make ipk                                   # local, relative feed entries
 make ipk IPK_BASE_URL=https://...          # index entries point at release assets
-IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64' make ipk   # one target only
+IPK_ARCHES='x86_64=linux-amd64' make ipk   # one target only
 ```
 
 Output: `dist/ipk/<openwrt-arch>/`, each holding both packages plus `Packages`
@@ -334,11 +334,6 @@ and `Packages.gz`. `tools/ipkbuild` writes the `.ipk` tarballs and the index;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped
 scripts.
-
-The release workflow builds the packages, uploads them as release assets, and
-`.github/workflows/opkg-feed.yml` discovers every architecture from the asset
-names and publishes each index to
-`https://luqman-v1.github.io/9router-go/openwrt/<arch>`.
 
 A CI job (`.github/workflows/openwrt-vm-test.yml`) boots the official 18.06.9
 x86-64 image in QEMU on every push and PR to `main`, installs the built
@@ -359,8 +354,59 @@ To run it locally, install `qemu-system-x86` and
 make ipk
 python3 scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
-  --ipk-dir dist/ipk/x86_64 --version "$(cat VERSION)"
+  --ipk-dir dist/ipk/x86_64 --version "$VERSION"
 ```
+
+`--version` is the gateway release the packages name, not this repo's own
+version: it must match the `v<version>` tag whose binaries `make ipk-bins`
+downloaded. Without a checkout tag, set it (`VERSION=1.9.18-exp.6 make ipk`);
+the workflow reads the `VERSION` file, which carries the same value.
+
+## Versioning
+
+Two files name the gateway release these packages ship, and they mean different
+things:
+
+| File | Means | Who reads it |
+| --- | --- | --- |
+| `VERSION` | the release the packages name, untagged checkout or not | `make ipk-bins` (downloads `v$(VERSION)` assets), the VM suite, the workflow |
+| `version.json` | the newest **stable** release on the stable channel | a feed entry, a human checking at a glance |
+
+`make ipk-bins` downloads `https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-<suffix>`, so a package and a feed entry always name a binary a user can actually fetch — which only holds while the two files are in step. The suffix is a **release asset name**, not a `GOOS/GOARCH` pair; see [RELEASE-ASSETS.md](RELEASE-ASSETS.md) for the fetchable list.
+
+```sh
+make version                 # show VERSION, the manifest value, and the tag
+./scripts/bump-version.sh 1.9.17          # stable: moves both files
+./scripts/bump-version.sh 1.10.0-exp.1   # experimental: moves VERSION only
+./scripts/release.sh 1.9.17               # bump + fold fragments + commit + tag + push
+./scripts/release.sh --dry-run 1.9.17     # preflight and plan, changes nothing
+```
+
+An experimental bump deliberately leaves `version.json` alone: that manifest is
+polled on the stable channel, so naming a pre-release there would offer it to
+every install. CI enforces the rule — a prerelease `VERSION` must not equal the
+manifest value, and a stable `VERSION` must equal it.
+
+## Changelog
+
+Entries are per-PR fragments under `.changes/`, never a hand-edited
+`CHANGELOG.md` (see [.changes/README.md](../.changes/README.md)). One file per
+PR, named `<pr-number>-<slug>.md`, higher numbers first.
+
+At release time `scripts/release.sh` folds them:
+
+```sh
+go run ./cmd/changelog-merge --tag v1.9.11 --dry-run   # preview, writes nothing
+make changelog-merge TAG=v1.9.11                       # fold and empty .changes/
+```
+
+`CHANGELOG.md` is written by exactly that one step. A `CHANGELOG.md` hunk in a
+PR diff is a violation: move the entry into a fragment and revert the hunk. The
+reason a shared `## [Unreleased]` section is forbidden is not style — it is the
+hottest hunk in any repository, and GitHub's web merge button ignores
+`.gitattributes` merge drivers, so two PRs landing in the same window cannot
+merge it automatically. A per-PR fragment is a new unique file, so two
+concurrent PRs never share a line.
 
 ## Notes and limits
 
