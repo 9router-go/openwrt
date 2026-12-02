@@ -17,3 +17,9 @@ ship apk and are reported `SKIP` rather than failed.
 No feed is published to GitHub Pages: the index is built and shipped with the
 packages, and the packaged `9router-go-feed` helper still registers the upstream
 feed.
+
+The first CI run exposed a defect in the QEMU job's image cache: `actions/cache`
+saved each image *after* the test had written to it, so the next run restored a
+guest with the package already installed and its fresh-install assertions
+failed. The boot now passes `-snapshot` (QEMU writes to a temporary overlay) and
+the cache key is bumped to drop the polluted entries.
