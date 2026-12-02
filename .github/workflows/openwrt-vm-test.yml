@@ -193,14 +193,21 @@ jobs:
             fi
             echo "stable build; manifest agrees"
           fi
-      # Build only what the test installs. The Makefile compiles just the Go
-      # targets the requested architecture names need, so this is one
-      # cross-build instead of four; the release job still builds all eight.
+      # The right-hand side is a release asset NAME, not a GOOS/GOARCH pair and
+      # not a path: `make ipk-bins` downloads
+      # https://github.com/luqman-v1/9router-go/releases/download/v$(VERSION)/9router-go-linux-amd64.
+      # Passing a path here (`dist/ipk-bin/linux-amd64`) names a file this job
+      # never builds — this repo packages a released binary and never compiles
+      # the gateway, which is the whole reason it is a separate repository — so
+      # the fetch 404'd.
+      #
+      # One architecture, because the VM test only ever installs the x86_64
+      # package; the release workflow builds all of them.
       - name: Build the x86_64 packages
         if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
-          make ipk IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64'
+          make ipk IPK_ARCHES='x86_64=linux-amd64'
           find dist/ipk/x86_64 -maxdepth 1 -name '*.ipk' -printf '%s %p\n' | sort
           test "$(find dist/ipk/x86_64 -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2
 

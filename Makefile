@@ -113,13 +113,29 @@ ipk-bins:
 		echo "  set VERSION=<release> or pin it in the VERSION file" >&2; \
 		exit 1; \
 	fi; \
-	case " $(IPK_ARCHES) " in \
-		*"=linux-amd64 "*|*"=linux-amd64"|*"=linux-arm64 "*|*"=linux-arm64"|*"=linux-amd64-noavx "*) ;; \
-		*) echo "IPK_ARCHES names a release asset upstream does not publish." >&2; \
-		   echo "Valid suffixes: linux-amd64, linux-amd64-noavx, linux-arm64" >&2; \
-		   echo "The suffix is an asset name, not a GOOS/GOARCH pair." >&2; \
-		   exit 1 ;; \
-	esac; \
+	# The right-hand side is a **release asset name**, and this loop exists to
+	# catch `linux/amd64` — a GOOS/GOARCH pair that has no asset (`9router-go-linux/amd64`
+	# is a 404) and that the default list carried until a CI run exposed it. A
+	# path is also accepted for a local binary, but only one the caller actually
+	# built: `/*`, `dist/*` or `./*`. Anything else with a slash in it names
+	# neither an asset nor a path this Makefile creates, so it fails here rather
+	# than as a 404 that names nothing.
+	for pair in $(IPK_ARCHES); do \
+		go=$${pair##*=}; \
+		case "$$go" in \
+			/*|dist/*|./*) continue ;; \
+			linux-amd64|linux-arm64|linux-amd64-noavx) ;; \
+			*/*) echo "IPK_ARCHES value '$$go' is neither a release asset name nor a path." >&2; \
+			   echo "Asset names: linux-amd64, linux-arm64, linux-amd64-noavx" >&2; \
+			   echo "Local binaries: /*, dist/* or ./ (and something must have built them)." >&2; \
+			   exit 1 ;; \
+			*) echo "IPK_ARCHES names release asset '$$go', which upstream does not publish." >&2; \
+			   echo "Valid: linux-amd64, linux-arm64, linux-amd64-noavx" >&2; \
+			   echo "The suffix is a release asset name, not a GOOS/GOARCH pair:" >&2; \
+			   echo "  9router-go-linux/amd64 does not exist; 9router-go-linux-amd64 does." >&2; \
+			   exit 1 ;; \
+		esac; \
+	done; \
 	for pair in $(IPK_ARCHES); do \
 		target=$${pair%%=*}; go=$${pair##*=}; \
 		out=$(IPK_BIN_DIR)/$$target; \
