@@ -335,11 +335,6 @@ and `Packages.gz`. `tools/ipkbuild` writes the `.ipk` tarballs and the index;
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped
 scripts.
 
-The release workflow builds the packages, uploads them as release assets, and
-`.github/workflows/opkg-feed.yml` discovers every architecture from the asset
-names and publishes each index to
-`https://luqman-v1.github.io/9router-go/openwrt/<arch>`.
-
 A CI job (`.github/workflows/openwrt-vm-test.yml`) boots the official 18.06.9
 x86-64 image in QEMU on every push and PR to `main`, installs the built
 package inside it, and asserts the service starts through procd, answers
@@ -359,8 +354,13 @@ To run it locally, install `qemu-system-x86` and
 make ipk
 python3 scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
-  --ipk-dir dist/ipk/x86_64 --version "$(cat VERSION)"
+  --ipk-dir dist/ipk/x86_64 --version "$VERSION"
 ```
+
+`--version` is the gateway release the packages name, not this repo's own
+version: it must match the `v<version>` tag whose binaries `make ipk-bins`
+downloaded. Without a checkout tag, set it (`VERSION=1.9.18-exp.6 make ipk`);
+the workflow reads the `VERSION` file, which carries the same value.
 
 ## Notes and limits
 

@@ -494,6 +494,39 @@ func TestNoCarriageReturnsInScripts(t *testing.T) {
 	}
 }
 
+// TestControlIdentityFields pins the header tools/ipkbuild reads package
+// identity from. control.in is hand-written on purpose so a release cannot
+// ship with a placeholder maintainer; it was empty once, which silently
+// dropped both packages back to readMetadata's defaults. The test reads the
+// shipped control file rather than the template, so it also proves the fields
+// survive the @VERSION@ templating and land in the package.
+func TestControlIdentityFields(t *testing.T) {
+	dist := buildOnce(t)
+	blob, err := os.ReadFile(filepath.Join(dist, "x86_64", "9router-go_1.9.14_x86_64.ipk"))
+	if err != nil {
+		t.Fatalf("read ipk: %v", err)
+	}
+	members, err := parseIpk(blob)
+	if err != nil {
+		t.Fatalf("parse ipk: %v", err)
+	}
+	if _, ok := members[0]["debian-binary"]; !ok {
+		t.Fatalf("first ipk member is %v, expected debian-binary", members[0])
+	}
+	control := untarGz(t, members[1]["control.tar.gz"])["control"]
+	if len(control) == 0 {
+		t.Fatal("package control file missing")
+	}
+	for _, want := range []string{
+		"Maintainer: luqman-v1 <https://github.com/luqman-v1/9router-go/issues>",
+		"License: MIT",
+	} {
+		if !bytes.Contains(control, []byte(want)) {
+			t.Errorf("control file no longer carries %q; openwrt/control.in lost its identity fields", want)
+		}
+	}
+}
+
 // TestBackupCoversUploads pins the part of the backup contract an operator only
 // notices after a restore onto a new router: the database is not the only state.
 // The test extracts the shipped script and greps it, because the behaviour
