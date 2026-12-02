@@ -326,7 +326,7 @@ data, and is never copied.
 ```sh
 make ipk                                   # local, relative feed entries
 make ipk IPK_BASE_URL=https://...          # index entries point at release assets
-IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64' make ipk   # one target only
+IPK_ARCHES='x86_64=linux-amd64' make ipk   # one target only
 ```
 
 Output: `dist/ipk/<openwrt-arch>/`, each holding both packages plus `Packages`

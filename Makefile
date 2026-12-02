@@ -92,6 +92,16 @@ IPK_ARCHES ?= x86_64=linux-amd64 aarch64_generic=linux-arm64 \
 IPK_BIN_DIR := dist/ipk-bin
 IPK_BASE_URL ?= https://luqman-v1.github.io/9router-go/openwrt
 
+# IPK_ARCH_ARGS is what `tools/ipkbuild` actually receives. It rewrites each
+# entry's right-hand side to the PATH ipk-bins wrote, because the cache is keyed
+# on the asset name and several OpenWrt architectures share one binary
+# (aarch64_generic, aarch64_cortex-a53 and aarch64_cortex-a72 all name
+# linux-arm64). A local path already names the file, so it is passed through.
+IPK_ARCH_ARGS = $(foreach p,$(IPK_ARCHES), \
+	$(if $(filter /% ./% dist/%,$(word 2,$(subst =, ,$(p)))), \
+		$(p), \
+		$(word 1,$(subst =, ,$(p)))=$(IPK_BIN_DIR)/$(word 2,$(subst =, ,$(p)))))
+
 all: ipk
 
 help:
@@ -141,11 +151,14 @@ ipk-bins:
 	done; \
 	for pair in $(IPK_ARCHES); do \
 		target=$${pair%%=*}; go=$${pair##*=}; \
-		out=$(IPK_BIN_DIR)/$$target; \
+		case "$$go" in \
+			/*|dist/*|./*) out="$$go" ;; \
+			*) out=$(IPK_BIN_DIR)/$$go ;; \
+		esac; \
 		if [ -x "$$out" ]; then \
-			echo "cached  $$target " ; continue; \
+			echo "cached  $$target  ($$go)" ; continue; \
 		fi; \
-		mkdir -p $(IPK_BIN_DIR); \
+		mkdir -p "$(IPK_BIN_DIR)" "$$(dirname "$$out")"; \
 		echo "fetch  $$target  ($$go, $(VERSION))"; \
 		curl -fsSL -o "$$out" \
 			"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
@@ -153,9 +166,15 @@ ipk-bins:
 		chmod +x "$$out"; \
 	done
 
+# The download cache is keyed on the ASSET name, not the OpenWrt architecture,
+# because several architecture names share one binary: aarch64_generic,
+# aarch64_cortex-a53 and aarch64_cortex-a72 all name linux-arm64. Keyed on the
+# architecture, each one overwrote the single file ipkbuild reads and the build
+# failed with "read binary linux-amd64: no such file". The `-arch` list is
+# rewritten so ipkbuild's right-hand side is the real path of the file it opens.
 ipk: ipk-bins
 	go run ./tools/ipkbuild -version "$(VERSION)" \
-		$(foreach a,$(IPK_ARCHES),-arch $(a)) \
+		$(foreach a,$(IPK_ARCH_ARGS),-arch $(a)) \
 		-base-url "$(IPK_BASE_URL)"
 
 test:
