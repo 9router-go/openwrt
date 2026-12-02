@@ -14,13 +14,17 @@ a real 18.06.9 and 23.05.5 image.
 | `scripts/openwrt-vm-test.py` | boots the images in QEMU and walks the package lifecycle |
 | `scripts/openwrt-shell-harness.py` | checks the shell logic without a VM |
 | `.github/workflows/openwrt-vm-test.yml` | runs both suites on every pull request |
+| `.github/workflows/build-ipk.yml` | builds every architecture and uploads the packages as an artifact |
+| `.github/workflows/release.yml` | on a `v*` tag, calls the build and attaches the packages to the release |
+| `scripts/openwrt-kiri-test.sh` | installs the built packages on 18.06, 21.02, 23.05 and 24.10 through kiri |
 | `docs/OPENWRT.md` | packaging layout, install paths, and the support matrix |
 
 ## Building
 
 ```sh
 make ipk                       # every architecture into dist/ipk/
-make ipk IPK_ARCHES='x86_64=linux/amd64'
+make ipk-all                   # every OpenWrt release into dist/ipk/<release>/
+make ipk IPK_ARCHES='x86_64=linux-amd64'
 make test
 ```
 
@@ -33,9 +37,12 @@ can actually fetch. That is the whole reason this is a separate repository.
 ```sh
 python3 scripts/openwrt-vm-test.py --help
 python3 scripts/openwrt-shell-harness.py --src .
+scripts/openwrt-kiri-test.sh --help
 ```
 
-Both run offline except for the two official OpenWrt images the VM suite boots.
+Both Python suites run offline except for the two official OpenWrt images the
+VM suite boots. The kiri suite needs `kiri` on `PATH` and pulls the rootfs
+images it boots.
 
 ## Working on this repo
 
