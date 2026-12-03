@@ -22,7 +22,7 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 | Binary consumed | `luqman-v1/9router-go` releases, asset `9router-go-<GOOS>-<GOARCH>` |
 | Deployment target | OpenWrt **≥ 18.06**, x86/64 and the ARM targets `IPK_ARCHES` names |
 | Minimum userspace | busybox `sh`, `uci`, `procd`, `opkg`; LuCI Lua (not JS) |
-| Test surfaces | `go test ./...`, `python3 scripts/openwrt-shell-harness.py`, `python3 scripts/openwrt-vm-test.py` (QEMU) |
+| Test surfaces | `go test ./...`, `scripts/python scripts/openwrt-shell-harness.py`, `scripts/python scripts/openwrt-vm-test.py` (QEMU) |
 | CI | `.github/workflows/openwrt-vm-test.yml` (one job, ~25 min, required status check); `build-ipk.yml` builds every architecture into an artifact; `release.yml` calls it on a `v*` tag and publishes the release |
 
 ### File map
@@ -70,7 +70,7 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 - **MUST NOT open the WAN.** `open_lan` writes one LAN-input rule (`9router-go-allow-lan`) and nothing else. `TestIpkArchiveLayout` and the VM lifecycle walk assert the rule follows the option and disappears on removal.
 - **MUST add a test for any change to `tools/ipkbuild/` behavior** — layout, index/file agreement, architecture aliasing, mode bits, Lua tree, CRLF. Table-driven, `testing.T` only. This is the rule upstream AGENTS.md §5 states and this repo's existing test file already follows.
 - **MUST keep `tools/ipkbuild` dependency-free.** Standard library only, no new `go.mod` requires. `go.mod` is `require`-empty today and must stay that way — the tool has to build on a maintainer's machine with no module downloads.
-- **MUST run the shell harness after touching any `openwrt/` script** (`python3 scripts/openwrt-shell-harness.py --src openwrt`). It is the only check that exercises idempotency (the firewall rule shipped non-idempotent once: `uci add` created an anonymous section and every start appended a rule).
+- **MUST run the shell harness after touching any `openwrt/` script** (`scripts/python scripts/openwrt-shell-harness.py --src openwrt`). It is the only check that exercises idempotency (the firewall rule shipped non-idempotent once: `uci add` created an anonymous section and every start appended a rule). Use `scripts/python`, never `python3` by name: on Windows `python3` resolves to the Microsoft Store stub, which exits non-zero without running anything.
 - **MUST add the shell-harness / VM assertion for a behavior change in a runtime path**, not a unit test of a helper. A helper test passes while the script it wraps regresses.
 - **MUST keep `docs/OPENWRT.md` true.** It is the operator's contract: install paths, UCI options, the WAL/`-wal` handling, the backup and tunnel notes, the architecture matrix. A shipped behavior change with a stale doc is a defect.
 
@@ -125,8 +125,8 @@ go run ./cmd/changelog-merge --tag v1.9.11 --dry-run   # preview, writes nothing
 ./scripts/release.sh --dry-run 1.9.17     # preflight + plan, changes nothing
 ./scripts/release.sh 1.9.17               # bump + fold + commit + tag + push
 
-python3 scripts/openwrt-shell-harness.py --src openwrt   # no VM, seconds
-python3 scripts/openwrt-vm-test.py \
+scripts/python scripts/openwrt-shell-harness.py --src openwrt   # no VM, seconds
+scripts/python scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
   --ipk-dir dist/ipk/x86_64 --version "$VERSION"        # real QEMU boot
 scripts/openwrt-kiri-test.sh                            # 18.06/21.02/23.05/24.10 via kiri
@@ -169,7 +169,7 @@ A change is done when **all** of these hold:
 
 - [ ] `go test ./...` green after the last edit — that includes `./internal/changelogfrag/`, whose duplicate-fragment guard reads the tree's own `.changes/`.
 - [ ] `gofmt -l .` and `go vet ./...` clean.
-- [ ] Touched an `openwrt/` package script → `python3 scripts/openwrt-shell-harness.py --src openwrt` green, and the case added/kept there.
+- [ ] Touched an `openwrt/` package script → `scripts/python scripts/openwrt-shell-harness.py --src openwrt` green, and the case added/kept there.
 - [ ] Touched the service start, feed lifecycle, firewall, upgrade, or removal → VM suite run (or the reason it was skipped stated).
 - [ ] Touched `tools/ipkbuild/` → the archive layout, index/file agreement, mode-bit and no-CRLF assertions still hold, plus a new assertion for the new behavior.
 - [ ] Touched a UCI option, a path, a helper, or a user-visible behavior → `docs/OPENWRT.md` updated in the same change.
@@ -234,8 +234,8 @@ Defect 1 is why the required status check is red on `main` today. #1, #3 and #4 
 ## 9. Tooling notes observed in this repo
 
 - No `make` in some local Windows environments: read the Makefile target and run the underlying command, or use `go run ./tools/ipkbuild …` / `go test ./tools/ipkbuild/` directly.
-- Python suites are stdlib-only (`argparse`, `tempfile`, `subprocess`, `shutil`); run with `python3`, no venv needed.
-- `python -m py_compile` is the cheapest syntax gate for a `scripts/` edit before running either suite.
+- Python suites are stdlib-only (`argparse`, `tempfile`, `subprocess`, `shutil`); run with `scripts/python`, no venv needed. That launcher probes `$PYTHON`, `python3`, `python`, `py` by executing `-V` and takes the first that answers, because a Store stub is on Windows PATH but runs nothing.
+- `scripts/python -m py_compile` is the cheapest syntax gate for a `scripts/` edit before running either suite.
 - The shell harness prints `SKIP` (exit 0) when no POSIX shell is on PATH; that is not a pass. Read the output.
 - `upstream` asset URLs are `https://github.com/luqman-v1/9router-go/releases/download/v<VERSION>/9router-go-<GOOS>-<GOARCH>` — note the `dist/ipk-bin/linux-amd64`-style path in the Makefile maps to the *asset name*, not to a path in this repo.
 

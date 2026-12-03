@@ -1,0 +1,33 @@
+#!/bin/sh
+# Find a Python that actually runs, then exec it.
+#
+# Why this exists: on Windows `python3` and `python` resolve to the Microsoft
+# Store app-execution stub (AppData\Local\Microsoft\WindowsApps), which is on
+# PATH but exits 9009 without running anything. So `command -v python3` succeeds
+# while every call through it fails -- the same trap that made bump-version.sh
+# use sed instead of python. Real installers still answer to `python3` on Linux
+# and macOS, so the order is: probe each candidate by running it, take the
+# first that passes.
+#
+# Put scripts/ on PATH (or call this script directly) instead of invoking
+# python3 by name:
+#     PATH="$PWD/scripts:$PATH" scripts/openwrt-shell-harness.py --src openwrt
+#     scripts/python scripts/openwrt-vm-test.py --help
+#
+# Exit codes: 127 no interpreter found (a clear "install Python" message
+# goes to stderr); anything else is what the interpreter itself returned.
+
+set -u
+
+for candidate in "${PYTHON:-}" python3 python py; do
+	[ -n "$candidate" ] || continue
+	# Running -V proves the launcher works; the Store stub exits non-zero
+	# before printing anything.
+	if "$candidate" -V >/dev/null 2>&1; then
+		exec "$candidate" "$@"
+	fi
+done
+
+echo "python: no working interpreter on PATH (tried \$PYTHON, python3, python, py)." >&2
+echo "python: install Python 3, or set PYTHON=/path/to/python3." >&2
+exit 127

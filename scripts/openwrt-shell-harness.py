@@ -18,7 +18,12 @@ use (`add` anonymous sections, `set` on `@rule[-1]` and named sections, `get`,
 `delete`, `show`, `commit`). It is a logic test, not a claim about uci fidelity.
 
 Usage:
-    python3 scripts/openwrt-shell-harness.py [--src openwrt]
+    scripts/python scripts/openwrt-shell-harness.py [--src openwrt]
+
+`scripts/python` picks a Python that actually runs: on Windows the
+`python3`/`python` on PATH can be the Microsoft Store stub, which exits
+non-zero without executing anything. Run with it, or put `scripts/` on
+PATH and call `python3` as usual.
 """
 
 import argparse

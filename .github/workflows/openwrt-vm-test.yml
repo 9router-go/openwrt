@@ -215,7 +215,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
-          python3 scripts/openwrt-shell-harness.py --src openwrt
+          scripts/python scripts/openwrt-shell-harness.py --src openwrt
 
       # Both images are identical for every run of this revision, so caching
       # them keyed on their pinned digests turns a multi-minute download into a
@@ -284,7 +284,7 @@ jobs:
           while IFS='|' read -r R IMG _; do
             [ -n "${R}" ] || continue
             echo "::group::OpenWrt ${R}"
-            if python3 scripts/openwrt-vm-test.py \
+            if scripts/python scripts/openwrt-vm-test.py \
                  --image "${IMG}" \
                  --ipk-dir dist/ipk/x86_64 \
                  --version "${VERSION}"; then
