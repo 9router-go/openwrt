@@ -83,19 +83,15 @@ version:
 # was the default until it was caught by the first CI run of a PR branch, whose
 # error named neither the file nor the fetch it came from.
 #
-# Only the two asset names upstream actually publishes are listed. `linux/arm`
-# and `linux/mipsle` never were: the first has no release asset at all, and the
-# second is blocked upstream by the sqlite driver (docs/OPENWRT.md, Architectures).
-# Listing a target whose asset does not exist fails the whole build rather than
-# skipping one package, so an unbuildable target cannot be advertised here.
+# Only architectures a published asset can serve are listed. The 32-bit ARM
+# names (`arm_cortex-*`) are deliberately absent: `9router-go-linux-arm64` is a
+# 64-bit executable, and mapping a 32-bit OpenWrt name onto it produced a
+# package opkg installed and the router could not exec. There is no `linux-arm`
+# asset to use instead; publish the name again when upstream ships one.
+# ipkbuild reads the ELF class and refuses a mismatch, so the mapping cannot
+# silently come back.
 IPK_ARCHES ?= x86_64=linux-amd64 aarch64_generic=linux-arm64 \
-              aarch64_cortex-a53=linux-arm64 aarch64_cortex-a72=linux-arm64 \
-              arm_cortex-a7_neon-vfpv4=linux-arm64 \
-              $(if $(filter 18.06.%,$(OPENWRT_VERSION)), \
-                  arm_cortex-a9_vfpv3=linux-arm64, \
-                  $(if $(strip $(OPENWRT_VERSION)), \
-                      arm_cortex-a9_vfpv3-d16=linux-arm64, \
-                      arm_cortex-a9_vfpv3=linux-arm64 arm_cortex-a9_vfpv3-d16=linux-arm64))
+              aarch64_cortex-a53=linux-arm64 aarch64_cortex-a72=linux-arm64
 IPK_BIN_DIR := dist/ipk-bin
 # Empty by default: relative Filename entries, which is what a local
 # `make ipk` serves (docs/OPENWRT.md, Build). The old default pointed at the
@@ -103,12 +99,10 @@ IPK_BIN_DIR := dist/ipk-bin
 # names 404 URLs. The release workflow passes the release download URL.
 IPK_BASE_URL ?=
 
-# OpenWrt renamed the mvebu/cortexa9 architecture at 19.07: 18.06 reports
-# `arm_cortex-a9_vfpv3`, 19.07 and later report `arm_cortex-a9_vfpv3-d16`.
-# `opkg` matches Architecture exactly, so a package built for one name does not
-# install on the other. With no OPENWRT_VERSION the build covers both names;
-# OPENWRT_VERSION selects the exact set that release reports and writes into
-# dist/ipk/<release>/.
+# OPENWRT_VERSION selects the output directory (dist/ipk/<release>/) and the CI
+# matrix. The architecture set is the same for every release now that no 32-bit
+# target is packaged: the mvebu/cortexa9 rename that used to split 18.06 from
+# later releases was a 32-bit name.
 OPENWRT_VERSION ?=
 OPENWRT_VERSIONS ?= 18.06.9 19.07.10 21.02.7 22.03.7 23.05.6 24.10.8
 IPK_OUT := dist/ipk$(if $(strip $(OPENWRT_VERSION)),/$(OPENWRT_VERSION))

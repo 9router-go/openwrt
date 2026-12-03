@@ -85,6 +85,90 @@ func (a *archList) Set(v string) error {
 	return nil
 }
 
+// elfExpect is the ELF identity an OpenWrt architecture requires. opkg checks
+// only the Architecture field, so a package labelled for a 32-bit target that
+// carries a 64-bit binary installs cleanly and then dies at exec with "Exec
+// format error": the router never gets a running gateway, and nothing in the
+// package says why. The mapping below is the asset each name must be; an
+// `-arch` name outside it is not checked.
+type elfExpect struct {
+	class   byte
+	machine uint16
+	desc    string
+}
+
+const (
+	elfClass32 = 1
+	elfClass64 = 2
+
+	emI386    = 3
+	emARM     = 40
+	emX8664   = 62
+	emAArch64 = 183
+)
+
+var archELFIdentity = map[string]elfExpect{
+	"x86_64":                    {elfClass64, emX8664, "64-bit x86 (x86-64)"},
+	"i386_pentium4":             {elfClass32, emI386, "32-bit x86 (i386)"},
+	"aarch64_generic":           {elfClass64, emAArch64, "64-bit ARM (aarch64)"},
+	"aarch64_cortex-a53":        {elfClass64, emAArch64, "64-bit ARM (aarch64)"},
+	"aarch64_cortex-a72":        {elfClass64, emAArch64, "64-bit ARM (aarch64)"},
+	"arm_cortex-a7_neon-vfpv4":  {elfClass32, emARM, "32-bit ARM (armv7)"},
+	"arm_cortex-a9_vfpv3":       {elfClass32, emARM, "32-bit ARM (armv7)"},
+	"arm_cortex-a9_vfpv3-d16":   {elfClass32, emARM, "32-bit ARM (armv7)"},
+	"arm_cortex-a15_neon-vfpv4": {elfClass32, emARM, "32-bit ARM (armv7)"},
+}
+
+// validateBinaryForArch rejects a payload the declared architecture cannot
+// execute. The ELF header is what is read, not the file name: the Makefile
+// maps OpenWrt names to upstream asset names, and that mapping is exactly
+// where a 32-bit name once picked up the 64-bit `linux-arm64` binary.
+func validateBinaryForArch(arch, bin string, data []byte) error {
+	want, ok := archELFIdentity[arch]
+	if !ok {
+		return nil
+	}
+	class, machine, ok := elfIdentity(data)
+	if !ok {
+		return fmt.Errorf("%s for %s is not an ELF executable", bin, arch)
+	}
+	if class == want.class && machine == want.machine {
+		return nil
+	}
+	return fmt.Errorf("%s for %s is %s, but %s needs %s",
+		bin, arch, elfLabel(class, machine), arch, want.desc)
+}
+
+func elfIdentity(data []byte) (class byte, machine uint16, ok bool) {
+	// e_ident is 16 bytes and e_machine follows at offset 18. Every
+	// architecture this tool packages is little-endian, so no byte swap.
+	if len(data) < 20 || !bytes.HasPrefix(data, []byte("\x7fELF")) {
+		return 0, 0, false
+	}
+	return data[4], uint16(data[18]) | uint16(data[19])<<8, true
+}
+
+func elfLabel(class byte, machine uint16) string {
+	switch {
+	case class == elfClass64 && machine == emAArch64:
+		return "a 64-bit ARM executable (aarch64)"
+	case class == elfClass32 && machine == emARM:
+		return "a 32-bit ARM executable (armv7)"
+	case class == elfClass64 && machine == emX8664:
+		return "a 64-bit x86 executable (x86-64)"
+	case class == elfClass32 && machine == emI386:
+		return "a 32-bit x86 executable (i386)"
+	}
+	if class != elfClass32 && class != elfClass64 {
+		return fmt.Sprintf("an ELF executable with an unrecognised class %d (machine %d)", class, machine)
+	}
+	bits := 32
+	if class == elfClass64 {
+		bits = 64
+	}
+	return fmt.Sprintf("a %d-bit ELF executable (machine %d)", bits, machine)
+}
+
 func main() {
 	var (
 		version = flag.String("version", "", "package version, e.g. 1.9.14 (required)")
@@ -135,6 +219,14 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 			return fmt.Errorf("binary %s is empty", t.bin)
 		}
 		binCache[t.bin] = data
+	}
+
+	// Validate every target before writing anything: a half-written dist tree
+	// is harder to reason about than a build that refused to start.
+	for _, t := range sorted {
+		if err := validateBinaryForArch(t.arch, t.bin, binCache[t.bin]); err != nil {
+			return err
+		}
 	}
 
 	luci, err := buildLuciPackage(version, assets, maintainer, license)

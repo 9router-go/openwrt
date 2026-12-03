@@ -9,12 +9,13 @@ name: Build packages
 # binary for each architecture, which is the reason this repository exists
 # separately. `make ipk` is the only producer of dist/ipk/, in both callers.
 #
-# Why one job per release: OpenWrt renamed the mvebu/cortexa9 architecture at
-# 19.07 (`arm_cortex-a9_vfpv3` -> `arm_cortex-a9_vfpv3-d16`), and `opkg` matches
-# Architecture exactly. Each release therefore gets the arch set it reports,
-# written into dist/ipk/<release>/. The package bytes are identical where the
-# arch name is shared — postinst detects the LuCI generation at runtime — so the
-# release job merges the artifacts and the duplicate names collapse.
+# Why one job per release: the package bytes do not depend on the OpenWrt
+# release — postinst detects the LuCI generation at runtime and the architecture
+# set is the same everywhere — but an install is what users experience, and
+# scripts/openwrt-kiri-test.sh boots each release against the artifact this job
+# uploads. Writing each set into dist/ipk/<release>/ keeps the artifact a human
+# downloads named after the release being tested; the release job merges them and
+# the identical directories collapse.
 on:
   push:
     branches: [main]
