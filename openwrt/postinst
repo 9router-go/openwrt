@@ -128,5 +128,7 @@ cat <<EOF
   Dashboard : http://<router-lan-ip>:${port:-20130}
   Data      : $data_dir
   Service   : /etc/init.d/9router-go {start|stop|restart|status}
-  Feed      : 9router-go-feed add    (enables "opkg upgrade")
+  Update    : download the .ipk for the new release and run:
+                opkg install ./9router-go_<version>_<arch>.ipk
+              (no public feed is published; the release page carries the packages)
 EOF

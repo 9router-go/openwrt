@@ -48,37 +48,38 @@ Check the device's architecture before installing:
 
 ## Install
 
-```sh
-# 1. Register the feed (writes /etc/opkg/customfeeds.conf)
-echo "src/gz 9router-go https://luqman-v1.github.io/9router-go/openwrt/$(. /etc/openwrt_release && echo "$DISTRIB_ARCH")" \
-	>> /etc/opkg/customfeeds.conf
+No public feed is published (the GitHub Pages feed it used to be is gone). The
+supported path is the release page:
+<https://github.com/9router-go/openwrt/releases>, which carries
+`9router-go_<version>_<arch>.ipk` and `luci-app-9router-go_<version>_all.ipk`
+for every architecture in the matrix above.
 
-# 2. Install
-opkg update
-opkg install 9router-go
-opkg install luci-app-9router-go   # optional, the router UI
+```sh
+# 1. Download the package for this device's architecture
+. /etc/openwrt_release && echo "$DISTRIB_ARCH"
+
+# 2. Install (use the file the previous step printed)
+opkg install ./9router-go_<version>_<arch>.ipk
+opkg install ./luci-app-9router-go_<version>_all.ipk   # optional, the router UI
 ```
 
-`9router-go-feed add` does the same with the architecture detected for you, and
-is idempotent:
+`9router-go-feed` manages a feed registration for operators who serve their own
+index; it never points at one for you. Passing a URL is what registers it, and
+the architecture is appended:
 
 ```sh
-9router-go-feed add          # register
+9router-go-feed add http://<host>/<feed-root>   # writes /etc/opkg/customfeeds.conf
 9router-go-feed status       # show what is registered
 9router-go-feed remove       # drop it
 ```
 
-The feed is `https`, and `opkg` needs a TLS provider plus a CA bundle to fetch
-it: `libustream-*` and `ca-bundle`. Both are present on any image with LuCI, and
-a minimal image can lack them — `opkg update` then fails with `SSL support not
-available`, which names neither. `9router-go-feed add` checks before it registers
-and prints the exact `opkg install` line when something is missing; the feed line
-is still written, because the provider has to be installable before the feed can
-be used.
-
-Manual install works too: download
-`9router-go_<version>_<arch>.ipk` from the release page and run
-`opkg install ./9router-go_<version>_<arch>.ipk`.
+A registered feed is `https`, and `opkg` needs a TLS provider plus a CA bundle
+to fetch it: `libustream-*` and `ca-bundle`. Both are present on any image with
+LuCI, and a minimal image can lack them — `opkg update` then fails with `SSL
+support not available`, which names neither. `9router-go-feed add` checks before
+it registers and prints the exact `opkg install` line when something is
+missing; the feed line is still written, because the provider has to be
+installable before the feed can be used.
 
 The postinst starts the service and prints the dashboard URL. Open
 `http://<router-lan-ip>:20130`.
@@ -183,7 +184,8 @@ world-readable by default, so do not reuse a password from anywhere else.
 
 | Path | Command | When to use |
 | --- | --- | --- |
-| opkg | `opkg update && opkg upgrade 9router-go` | default; the package owns the version |
+| package | `opkg install ./9router-go_<version>_<arch>.ipk` | default; the package owns the version |
+| feed | `opkg update && opkg upgrade 9router-go` | only with a feed you registered (`9router-go-feed add <url>`); no public one is published |
 | self-update | `9router-go update` | no feed registered, or a newer binary than the feed carries |
 
 Self-update rewrites `/opt/9router/bin/9router-go` and records the version in

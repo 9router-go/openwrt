@@ -97,7 +97,11 @@ IPK_ARCHES ?= x86_64=linux-amd64 aarch64_generic=linux-arm64 \
                       arm_cortex-a9_vfpv3-d16=linux-arm64, \
                       arm_cortex-a9_vfpv3=linux-arm64 arm_cortex-a9_vfpv3-d16=linux-arm64))
 IPK_BIN_DIR := dist/ipk-bin
-IPK_BASE_URL ?= https://luqman-v1.github.io/9router-go/openwrt
+# Empty by default: relative Filename entries, which is what a local
+# `make ipk` serves (docs/OPENWRT.md, Build). The old default pointed at the
+# GitHub Pages feed, which is no longer published — an index written with it
+# names 404 URLs. The release workflow passes the release download URL.
+IPK_BASE_URL ?=
 
 # OpenWrt renamed the mvebu/cortexa9 architecture at 19.07: 18.06 reports
 # `arm_cortex-a9_vfpv3`, 19.07 and later report `arm_cortex-a9_vfpv3-d16`.

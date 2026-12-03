@@ -739,18 +739,27 @@ def main():
         # points at the missing package.
         feed_path = os.path.join(tmp, "9router-go-feed")
         write(feed_path, retarget(open(os.path.join(src, "9router-go-feed")).read()))
+        # `add` with no URL must fail and name the release page: the public
+        # feed it used to default to is gone, and registering it anyway hands
+        # the operator a feed that 404s on the next `opkg update`.
         r = run([sh, feed_path, "add"], env, cwd=tmp)
+        case("feed add with no URL fails and names the release page",
+             r.returncode != 0 and "releases" in r.stderr
+             and not os.path.exists(feeds_conf),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               os.path.exists(feeds_conf)))
+        r = run([sh, feed_path, "add", "https://feed.invalid"], env, cwd=tmp)
         case("feed add warns when the image has no https provider",
              "libustream" in r.stderr and os.path.exists(feeds_conf),
              "stderr: %r, conf: %r" % (r.stderr[-200:], os.path.exists(feeds_conf)))
-        case("feed add registers this architecture\'s URL",
+        case("feed add registers this architecture's URL",
              "x86_64" in open(feeds_conf).read(),
              "conf: %r" % (open(feeds_conf).read()[:120],))
         # with the provider and a CA bundle present the same command is silent
         write(opkg_installed, "libustream-mbedtls\t2023-01-01\n", 0o644)
         write(ca_file, "ca\n", 0o644)
         run([sh, feed_path, "remove"], env, cwd=tmp)
-        r = run([sh, feed_path, "add"], env, cwd=tmp)
+        r = run([sh, feed_path, "add", "https://feed.invalid"], env, cwd=tmp)
         case("feed add is silent when https is available",
              "warning" not in r.stderr and "src/gz 9router-go https://" in open(feeds_conf).read(),
              "stderr: %r" % (r.stderr[-200:],))

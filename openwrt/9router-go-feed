@@ -10,11 +10,22 @@
 #
 # Default URL is the project's GitHub Pages feed. Override it with the argument
 # or with FEED_BASE=/some/mirror in the environment.
+#
+# No public feed is published, so `add` needs a URL (argument or FEED_BASE) and
+# says so when none is given: the release page carries the .ipk files and is the
+# supported install path.
+#
+# There is deliberately no FEED_BASE default: the public feed this helper used
+# to register (the GitHub Pages site) is gone, and a default that 404s is worse
+# than an error — `opkg update` then fails with a fetch error that names
+# neither the dead URL nor the working path. Operators serving their own feed
+# pass the URL (or set FEED_BASE); everyone else installs the .ipk from the
+# release page, which is what the error message below says.
 
 set -e
 
 FEED_NAME=9router-go
-FEED_BASE="${FEED_BASE:-https://luqman-v1.github.io/9router-go/openwrt}"
+FEED_BASE="${FEED_BASE:-}"
 CONF=/etc/opkg/customfeeds.conf
 
 detect_arch() {
@@ -54,6 +65,15 @@ check_https_support() {
 
 do_add() {
 	base="${1:-$FEED_BASE}"
+	if [ -z "$base" ]; then
+		echo "9router-go-feed: no public feed is published, so add needs a URL." >&2
+		echo "  Install from the release page instead:" >&2
+		echo "    https://github.com/9router-go/openwrt/releases" >&2
+		echo "    opkg install ./9router-go_<version>_<arch>.ipk" >&2
+		echo "  Serving your own feed? Register it with:" >&2
+		echo "    9router-go-feed add http://<host>/<feed-root>   (the arch is appended)" >&2
+		exit 1
+	fi
 	arch=$(detect_arch) || {
 		echo "9router-go-feed: cannot determine the OpenWrt architecture." >&2
 		echo "Set it with: 9router-go-feed add $base/<architecture>" >&2
