@@ -8,19 +8,13 @@
 #   9router-go-feed remove      drop it
 #   9router-go-feed status      show what is registered
 #
-# Default URL is the project's GitHub Pages feed. Override it with the argument
-# or with FEED_BASE=/some/mirror in the environment.
-#
-# No public feed is published, so `add` needs a URL (argument or FEED_BASE) and
-# says so when none is given: the release page carries the .ipk files and is the
-# supported install path.
-#
-# There is deliberately no FEED_BASE default: the public feed this helper used
-# to register (the GitHub Pages site) is gone, and a default that 404s is worse
-# than an error — `opkg update` then fails with a fetch error that names
-# neither the dead URL nor the working path. Operators serving their own feed
-# pass the URL (or set FEED_BASE); everyone else installs the .ipk from the
-# release page, which is what the error message below says.
+# No public feed is published, so `add` needs a URL (argument or
+# FEED_BASE=/some/mirror in the environment) and says so when none is given:
+# the release page carries the .ipk files and is the supported install path.
+# The URL used to default to the project's GitHub Pages feed; that site is
+# gone, and a default that 404s is worse than an error — `opkg update` then
+# fails with a fetch error that names neither the dead URL nor the working
+# path.
 
 set -e
 
@@ -109,7 +103,7 @@ do_status() {
 	if [ -f "$CONF" ] && grep -q "^src/gz $FEED_NAME " "$CONF"; then
 		grep "^src/gz $FEED_NAME " "$CONF"
 	else
-		echo "9router-go-feed: not registered (run '9router-go-feed add')"
+		echo "9router-go-feed: not registered (run '9router-go-feed add <url>')"
 		return 1
 	fi
 }

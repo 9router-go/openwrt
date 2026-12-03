@@ -73,13 +73,15 @@ the architecture is appended:
 9router-go-feed remove       # drop it
 ```
 
-A registered feed is `https`, and `opkg` needs a TLS provider plus a CA bundle
-to fetch it: `libustream-*` and `ca-bundle`. Both are present on any image with
+An `https` feed needs a TLS provider plus a CA bundle to fetch:
+`libustream-*` and `ca-bundle`. Both are present on any image with
 LuCI, and a minimal image can lack them — `opkg update` then fails with `SSL
-support not available`, which names neither. `9router-go-feed add` checks before
-it registers and prints the exact `opkg install` line when something is
-missing; the feed line is still written, because the provider has to be
-installable before the feed can be used.
+support not available`, which names neither. `9router-go-feed add` checks
+before it registers an `https` feed and prints the exact `opkg install` line
+when something is missing; the feed line is still written, because the
+provider has to be installable before the feed can be used. An `http` feed
+(the form the test suites use, and the usual form for a LAN mirror) needs
+neither.
 
 The postinst starts the service and prints the dashboard URL. Open
 `http://<router-lan-ip>:20130`.
@@ -357,11 +359,12 @@ package inside it, and asserts the service starts through procd, answers
 the kiri suite exercises the same procd path inside a container. It also boots
 23.05.5, and after the first install it walks the documented lifecycle instead
 of stopping at "it started":
-register the served feed with `9router-go-feed add`, `opkg update`, reinstall
-the package through the feed, and assert the probe cron entry stays single,
-the generated JWT secret survives and the service comes back; flip `open_lan`
-on and off and assert the firewall rule follows; then `opkg remove` and assert
-no listener, no cron entry, no rule, and a database left in place.
+register the served feed with `9router-go-feed add http://<host>:<port>`,
+`opkg update`, reinstall the package through the feed, and assert the probe
+cron entry stays single, the generated JWT secret survives and the service
+comes back; flip `open_lan` on and off and assert the firewall rule follows;
+then `opkg remove` and assert no listener, no cron entry, no rule, and a
+database left in place.
 Two workflows build, and one suite tests the result locally:
 
 | Workflow | Trigger | What it does |
