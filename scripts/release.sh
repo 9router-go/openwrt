@@ -169,4 +169,4 @@ git push origin "$TAG"
 
 echo ""
 echo "Done. $TAG pushed."
-echo "  release:  https://github.com/helmiau/9router-go-openwrt/releases/tag/$TAG"
+echo "  release:  https://github.com/9router-go/openwrt/releases/tag/$TAG"
