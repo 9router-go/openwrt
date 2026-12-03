@@ -1,3 +1,5 @@
 ipkbuild.exe
 *.ipk
 dist/
+__pycache__/
+*.pyc

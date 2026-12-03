@@ -35,10 +35,15 @@ can actually fetch. That is the whole reason this is a separate repository.
 ## Verifying a package
 
 ```sh
-python3 scripts/openwrt-vm-test.py --help
-python3 scripts/openwrt-shell-harness.py --src .
+scripts/python scripts/openwrt-vm-test.py --help
+scripts/python scripts/openwrt-shell-harness.py --src .
 scripts/openwrt-kiri-test.sh --help
 ```
+
+`scripts/python` picks a Python that actually runs. On Windows `python3` and
+`python` on PATH may be Microsoft Store stubs, which exit non-zero without
+executing anything; the launcher runs `-V` on each candidate first and uses the
+first one that answers, or exits 127 with a clear message.
 
 Both Python suites run offline except for the two official OpenWrt images the
 VM suite boots. The kiri suite needs `kiri` on `PATH` and pulls the rootfs

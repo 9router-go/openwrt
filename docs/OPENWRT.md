@@ -401,15 +401,20 @@ the Docker CLI it ships is used only to import the 18.06 rootfs tarball). The
 suite is local only — GitHub's runners have no WSL2 — so CI keeps the QEMU job
 (`openwrt-vm-test.yml`) for the 18.06.9 and 23.05.5 images.
 
-To run the QEMU suite locally, install `qemu-system-x86` and
-`python3`, then:
+To run the QEMU suite locally, install `qemu-system-x86` and a working
+Python 3, then:
 
 ```sh
 make ipk
-python3 scripts/openwrt-vm-test.py \
+scripts/python scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
   --ipk-dir dist/ipk/x86_64 --version "$VERSION"
 ```
+
+`scripts/python` is the interpreter picker: it runs `-V` on `$PYTHON`,
+`python3`, `python` and `py` and uses the first that actually executes,
+because on Windows `python3` and `python` on PATH can be Microsoft Store
+stubs that exit non-zero without running anything.
 
 `--version` is the gateway release the packages name, not this repo's own
 version: it must match the `v<version>` tag whose binaries `make ipk-bins`

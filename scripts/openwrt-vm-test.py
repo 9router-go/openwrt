@@ -13,8 +13,12 @@ the host; slirp delivers 10.0.2.2:<port> to the host's loopback, so the guest's
 `wget` pulls the package with no ssh keys or shared folders.
 
 Usage:
-  python3 openwrt-vm-test.py --image openwrt.img --ipk-dir dist/ipk/x86_64 \
+  scripts/python openwrt-vm-test.py --image openwrt.img --ipk-dir dist/ipk/x86_64 \
       --version 1.9.18-exp.6 --port 20130
+
+`scripts/python` is the portable interpreter picker: on Windows `python3`
+and `python` on PATH may be the Microsoft Store stub, which exits
+non-zero without running anything. See scripts/python for the full reason.
 
 Exit 0 when every assertion passes; non-zero on the first failure, with the
 captured serial output so the CI log shows where it broke.
