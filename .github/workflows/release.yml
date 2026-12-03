@@ -98,10 +98,10 @@ jobs:
           # The release-notes fallback diffs against the previous tag, so the
           # tags have to be present; the default shallow clone carries none.
           fetch-depth: 0
-      # One artifact per OpenWrt release. Merging them collapses the arch
-      # directories the releases share: the package bytes are identical there,
-      # so the only files that survive as distinct are the arch names a release
-      # reports and another does not (18.06's arm_cortex-a9_vfpv3).
+      # One artifact per OpenWrt release. Every release now reports the same
+      # architecture set and the package bytes do not depend on the release, so
+      # merging the artifacts collapses each directory onto its duplicate and
+      # the release carries one copy of every package.
       - uses: actions/download-artifact@v4
         with:
           pattern: ipk-*

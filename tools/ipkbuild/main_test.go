@@ -15,14 +15,27 @@ import (
 	"testing"
 )
 
-// fakeBinary is the smallest thing that proves a binary member survives the
-// round trip byte for byte. A real cross-compiled binary is 40 MB and would
-// make this test the slowest thing in `go test ./...` for no extra coverage.
-var fakeBinary = []byte("\x7fELF\x02\x01\x01\x00fake-router-binary\n")
+// fakeELF is the smallest payload that survives the round trip byte for byte
+// while still carrying a readable ELF identity. A real cross-compiled binary is
+// 40 MB and would make this test the slowest thing in `go test ./...` for no
+// extra coverage; the header is what ipkbuild reads, so it is the part that has
+// to be real.
+func fakeELF(class byte, machine uint16, payload string) []byte {
+	hdr := make([]byte, 64)
+	copy(hdr, "\x7fELF")
+	hdr[4] = class // EI_CLASS
+	hdr[5] = 1     // EI_DATA: little-endian
+	hdr[6] = 1     // EI_VERSION: EV_CURRENT
+	hdr[18] = byte(machine)
+	hdr[19] = byte(machine >> 8)
+	return append(hdr, []byte(payload)...)
+}
+
+var fakeBinary = fakeELF(elfClass64, emX8664, "fake-router-binary\n")
 
 // fakeArmBinary is a second, distinguishable payload: the alias tests need to
 // prove that one binary is packed under several architecture names unchanged.
-var fakeArmBinary = []byte("\x7fELF\x02\x01\x01\x00fake-arm-binary-different\n")
+var fakeArmBinary = fakeELF(elfClass64, emAArch64, "fake-arm-binary-different\n")
 
 // assetsDir resolves the packaging directory from the test's own location, so
 // the test does not depend on the working directory the runner picks.
@@ -161,7 +174,7 @@ func TestPackagesIndexMatchesFiles(t *testing.T) {
 
 // TestOneBinaryManyArchNames is the reason the -arch flag exists: the same file
 // must be packaged under every OpenWrt name it is valid for, byte for byte, so
-// an 18.06 ipq40xx device and a 19.07 armvirt device can both install it.
+// an armvirt/64 image and a mediatek/mt7622 one can both install it.
 func TestOneBinaryManyArchNames(t *testing.T) {
 	dist := buildOnce(t)
 
@@ -200,6 +213,44 @@ func TestOneBinaryManyArchNames(t *testing.T) {
 	bin := untarGz(t, members[2]["data.tar.gz"])["usr/libexec/9router-go/9router-go"]
 	if !bytes.Equal(bin, fakeBinary) {
 		t.Error("x86_64 package carries the wrong binary")
+	}
+}
+
+// TestRefusesPayloadForTheWrongArchitecture pins the failure that shipped: the
+// Makefile mapped the 32-bit OpenWrt names (arm_cortex-*) onto the 64-bit
+// linux-arm64 asset, so opkg accepted the package and the router failed at exec
+// with "Exec format error". The ELF header, not the file name, decides.
+func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o755); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	arm64 := write("linux-arm64", fakeELF(elfClass64, emAArch64, "arm64\n"))
+	arm32 := write("linux-arm", fakeELF(elfClass32, emARM, "arm32\n"))
+	cases := []struct {
+		name string
+		arch string
+		bin  string
+		want string
+	}{
+		{"64-bit binary under a 32-bit name", "arm_cortex-a9_vfpv3", arm64, "32-bit ARM (armv7)"},
+		{"32-bit binary under a 64-bit name", "aarch64_generic", arm32, "64-bit ARM (aarch64)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := t.TempDir()
+			err := run("1.9.14", out, assetsDir(t), "", []archTarget{{arch: c.arch, bin: c.bin}})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("run(%s, %s) = %v, want an error naming %q", c.arch, c.bin, err, c.want)
+			}
+			if entries, _ := os.ReadDir(out); len(entries) != 0 {
+				t.Errorf("a refused build wrote %d entries; the output dir must stay empty", len(entries))
+			}
+		})
 	}
 }
 

@@ -13,26 +13,29 @@ itself reports.
 ## Architectures
 
 `opkg` installs a package only when its `Architecture` field matches the
-device's `DISTRIB_ARCH` exactly, so one package is published per name. The
-names below are what 18.06 and later actually report.
+device's `DISTRIB_ARCH` exactly, so one package is published per name. Only the
+64-bit names below are built: the two binaries upstream publishes are
+`linux-amd64` and `linux-arm64`, and every name in this table is served by one
+of them.
 
 | OpenWrt architecture | Typical devices |
 | --- | --- |
 | `x86_64` | x86/64, PC-based routers, VMs |
-| `i386_pentium4` | x86/legacy |
 | `aarch64_generic` | armvirt/64, generic arm64 images |
 | `aarch64_cortex-a53` | mediatek/mt7622, bcm2710, mvebu/cortexa53 |
 | `aarch64_cortex-a72` | bcm27xx/bcm2711, mvebu/cortexa72 |
-| `arm_cortex-a7_neon-vfpv4` | ipq40xx, mediatek/mt7623, bcm2709, sunxi |
-| `arm_cortex-a15_neon-vfpv4` | ipq806x, armvirt/32 |
-| `arm_cortex-a9_vfpv3` | mvebu/cortexa9 on **18.06** |
-| `arm_cortex-a9_vfpv3-d16` | mvebu/cortexa9 on **19.07 and later** |
 
-The mvebu/cortexa9 name changed at 19.07: 18.06 reports
-`arm_cortex-a9_vfpv3`, 19.07 and later report `arm_cortex-a9_vfpv3-d16`. That is
-why the build is per release: `make ipk OPENWRT_VERSION=18.06.9` emits the first
-name and any later release emits the second, and a build with no
-`OPENWRT_VERSION` emits both.
+**32-bit ARM is not packaged**: `arm_cortex-a7_neon-vfpv4`,
+`arm_cortex-a9_vfpv3`, `arm_cortex-a9_vfpv3-d16` and
+`arm_cortex-a15_neon-vfpv4` each need a 32-bit ARM binary, and upstream
+publishes only `9router-go-linux-arm64`. Packing that file under a 32-bit name
+is what this tree used to do — `opkg` accepted it, because only `Architecture`
+is compared, and the router then failed at exec with `Exec format error`.
+`tools/ipkbuild` now reads the ELF header and refuses the pair. There is no
+install path for those targets until upstream publishes a 32-bit ARM asset.
+
+**32-bit x86 (`i386_pentium4`) is not packaged** for the same reason: there is
+no `linux-386` asset.
 
 **32-bit MIPS is not supported** (ramips `mipsel_24kc`, ath79/ar71xx
 `mips_24kc`, lantiq). The blocker is the database driver, not this packaging:
@@ -484,6 +487,6 @@ concurrent PRs never share a line.
   the WAN, and it is removed again when the option is turned off or the package
   is uninstalled. Do not forward 20130 from WAN.
 - The 32-bit MIPS router families are not built (see Architectures).
-- `arm_cortex-a7_neon-vfpv4` and the other suffixed names are the ones 18.06
-  reports. A package whose Architecture reads `arm_cortex-a7` is refused on
-  those devices, which is why the suffix is in the directory name.
+- The 32-bit ARM families (`arm_cortex-*`) and 32-bit x86 have no package:
+  upstream publishes no 32-bit binary for them (see Architectures). A device
+  reporting one of those `DISTRIB_ARCH` names has no install path yet.
