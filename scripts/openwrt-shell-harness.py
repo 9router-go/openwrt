@@ -22,8 +22,9 @@ Usage:
 
 `scripts/python` picks a Python that actually runs: on Windows the
 `python3`/`python` on PATH can be the Microsoft Store stub, which exits
-non-zero without executing anything. Run with it, or put `scripts/` on
-PATH and call `python3` as usual.
+non-zero without executing anything. Run the suite through it, or put
+`scripts/` on PATH and invoke the launcher as `python` -- it skips a
+candidate that resolves back to itself, so that form terminates.
 """
 
 import argparse

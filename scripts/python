@@ -9,25 +9,43 @@
 # and macOS, so the order is: probe each candidate by running it, take the
 # first that passes.
 #
-# Put scripts/ on PATH (or call this script directly) instead of invoking
-# python3 by name:
-#     PATH="$PWD/scripts:$PATH" scripts/openwrt-shell-harness.py --src openwrt
+# Call it directly:
+#     scripts/python scripts/openwrt-shell-harness.py --src openwrt
 #     scripts/python scripts/openwrt-vm-test.py --help
 #
 # Exit codes: 127 no interpreter found (a clear "install Python" message
 # goes to stderr); anything else is what the interpreter itself returned.
-
 set -u
+
+# This file is named `python`, and `python` is one of the candidates, so a
+# candidate can resolve back to this script -- `scripts/` on PATH makes that the
+# normal case. Exec'ing it there re-enters the launcher and the probe never
+# terminates, so the self-match below is load-bearing, not defensive noise.
+# `pwd -P` and `dirname` are POSIX; `readlink -f` is absent on 18.06.
+case $0 in
+*/*) self_path=$0 ;;
+*) self_path=$(command -v -- "$0" 2>/dev/null) || self_path=$0 ;;
+esac
+self_dir=$(CDPATH= cd -- "$(dirname -- "$self_path")" 2>/dev/null && pwd -P) || self_dir=
+
+is_self() {
+	[ -n "$self_dir" ] || return 1
+	[ "${1##*/}" = "${self_path##*/}" ] || return 1
+	dir=$(CDPATH= cd -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
+	[ "$dir" = "$self_dir" ]
+}
 
 for candidate in "${PYTHON:-}" python3 python py; do
 	[ -n "$candidate" ] || continue
+	if resolved=$(command -v -- "$candidate" 2>/dev/null); then
+		is_self "$resolved" && continue
+	fi
 	# Running -V proves the launcher works; the Store stub exits non-zero
 	# before printing anything.
 	if "$candidate" -V >/dev/null 2>&1; then
 		exec "$candidate" "$@"
 	fi
 done
-
 echo "python: no working interpreter on PATH (tried \$PYTHON, python3, python, py)." >&2
 echo "python: install Python 3, or set PYTHON=/path/to/python3." >&2
 exit 127
