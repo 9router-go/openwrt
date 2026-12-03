@@ -14,5 +14,7 @@ installed the package on those routers and the gateway then died at exec with
   class/machine mismatch with the architecture it is packaged under, so a
   32-bit name can never silently pick up a 64-bit binary again.
   `TestRefusesPayloadForTheWrongArchitecture` pins both directions.
-- `docs/OPENWRT.md` and `docs/RELEASE-ASSETS.md` drop the names that were
-  advertised but never runnable (`arm_cortex-*`, `i386_pentium4`).
+- `docs/OPENWRT.md` and `docs/RELEASE-ASSETS.md` stop advertising the names
+  this tree cannot build (`arm_cortex-*`, `i386_pentium4`), and point those
+  devices at upstream's release page, which carries native 32-bit `.ipk` files
+  packaged by upstream itself.

@@ -25,17 +25,26 @@ of them.
 | `aarch64_cortex-a53` | mediatek/mt7622, bcm2710, mvebu/cortexa53 |
 | `aarch64_cortex-a72` | bcm27xx/bcm2711, mvebu/cortexa72 |
 
-**32-bit ARM is not packaged**: `arm_cortex-a7_neon-vfpv4`,
+**32-bit ARM is not packaged by this repository**: `arm_cortex-a7_neon-vfpv4`,
 `arm_cortex-a9_vfpv3`, `arm_cortex-a9_vfpv3-d16` and
 `arm_cortex-a15_neon-vfpv4` each need a 32-bit ARM binary, and upstream
-publishes only `9router-go-linux-arm64`. Packing that file under a 32-bit name
-is what this tree used to do — `opkg` accepted it, because only `Architecture`
-is compared, and the router then failed at exec with `Exec format error`.
-`tools/ipkbuild` now reads the ELF header and refuses the pair. There is no
-install path for those targets until upstream publishes a 32-bit ARM asset.
+publishes no `linux-arm` **binary asset** for `make ipk-bins` to download.
+Packing `linux-arm64` under those names is what this tree used to do — `opkg`
+accepted it, because only `Architecture` is compared, and the router then failed
+at exec with `Exec format error`; `tools/ipkbuild` now reads the ELF header and
+refuses the pair.
 
-**32-bit x86 (`i386_pentium4`) is not packaged** for the same reason: there is
-no `linux-386` asset.
+Those devices are not without a package. Upstream's own release page carries
+native 32-bit `.ipk` files built by upstream's packaging (not from a published
+binary asset), for example
+`9router-go_<version>_arm_cortex-a9_vfpv3.ipk`; fetch it from
+<https://github.com/luqman-v1/9router-go/releases> and install the file with
+`opkg install`. It is a separate build from this repository's packages, with the
+same service layout.
+
+**32-bit x86 (`i386_pentium4`) is likewise not packaged here**: there is no
+`linux-386` binary asset. Upstream's release carries
+`9router-go_<version>_i386_pentium4.ipk` for those devices.
 
 **32-bit MIPS is not supported** (ramips `mipsel_24kc`, ath79/ar71xx
 `mips_24kc`, lantiq). The blocker is the database driver, not this packaging:
@@ -487,6 +496,7 @@ concurrent PRs never share a line.
   the WAN, and it is removed again when the option is turned off or the package
   is uninstalled. Do not forward 20130 from WAN.
 - The 32-bit MIPS router families are not built (see Architectures).
-- The 32-bit ARM families (`arm_cortex-*`) and 32-bit x86 have no package:
-  upstream publishes no 32-bit binary for them (see Architectures). A device
-  reporting one of those `DISTRIB_ARCH` names has no install path yet.
+- The 32-bit ARM families (`arm_cortex-*`) and 32-bit x86 are not packaged by
+  this repository: no 32-bit binary asset exists for `make ipk-bins` (see
+  Architectures). Upstream's release page carries native `.ipk` files for those
+  names, so the device is installable — just not from this feed or release.

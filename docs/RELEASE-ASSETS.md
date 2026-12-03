@@ -20,10 +20,12 @@ v1.9.18-exp.6:
 | `9router-go-linux-amd64-noavx` | not packaged here; for x86-64 CPUs without AVX |
 
 No `linux-arm` asset exists, so the 32-bit OpenWrt names (`arm_cortex-*`) are
-absent from `IPK_ARCHES`: listing one would fail the asset guard, and
-`tools/ipkbuild` additionally refuses a 32-bit architecture name carrying a
-64-bit payload. The `.ipk` files for those names on upstream's own release are
-built outside this tree; do not map them to `linux-arm64`.
+absent from `IPK_ARCHES`. Mapping one to `linux-arm64` still passes the asset
+guard — that name is published — and is caught by `tools/ipkbuild`, which
+refuses a 64-bit payload under a 32-bit architecture; mapping it to `linux-arm`
+fails the guard because the asset does not exist. Upstream's own release carries
+native 32-bit `.ipk` files for those names, built outside this tree; do not map
+them to `linux-arm64`.
 
 No `linux-mipsle`/`linux-mips` asset exists either, and none can: the database
 driver is pure Go and ships no mips/mipsle port (see

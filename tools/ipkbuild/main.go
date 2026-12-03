@@ -159,6 +159,9 @@ func elfLabel(class byte, machine uint16) string {
 	case class == elfClass32 && machine == emI386:
 		return "a 32-bit x86 executable (i386)"
 	}
+	if class != elfClass32 && class != elfClass64 {
+		return fmt.Sprintf("an ELF executable with an unrecognised class %d (machine %d)", class, machine)
+	}
 	bits := 32
 	if class == elfClass64 {
 		bits = 64
