@@ -1,4 +1,4 @@
-# 9router-go-openwrt
+# 9router-go/openwrt
 
 OpenWrt packaging for [9router-go](https://github.com/luqman-v1/9router-go):
 the `.ipk` packages, the opkg feed index, and the VM suite that installs them on

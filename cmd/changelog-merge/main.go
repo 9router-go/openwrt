@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helmiau/9router-go-openwrt/internal/changelogfrag"
+	"github.com/9router-go/openwrt/internal/changelogfrag"
 )
 
 func main() {

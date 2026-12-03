@@ -1,4 +1,4 @@
-# 9router-go-openwrt — Agent Operating Manual
+# 9router-go/openwrt — Agent Operating Manual
 
 > Scope of this repository, in one line: it **packages** [9router-go](https://github.com/luqman-v1/9router-go) for OpenWrt. It does not contain, build, or modify the gateway source tree.
 
@@ -17,8 +17,8 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 
 | | |
 |---|---|
-| Repository | `github.com/helmiau/9router-go-openwrt` |
-| Module | `github.com/helmiau/9router-go-openwrt` (Go 1.27.4) |
+| Repository | `github.com/9router-go/openwrt` |
+| Module | `github.com/9router-go/openwrt` (Go 1.27.4) |
 | Binary consumed | `luqman-v1/9router-go` releases, asset `9router-go-<GOOS>-<GOARCH>` |
 | Deployment target | OpenWrt **≥ 18.06**, x86/64 and the ARM targets `IPK_ARCHES` names |
 | Minimum userspace | busybox `sh`, `uci`, `procd`, `opkg`; LuCI Lua (not JS) |
