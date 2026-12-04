@@ -86,6 +86,14 @@ the architecture is appended:
 9router-go-feed remove       # drop it
 ```
 
+The base must start with `http://` or `https://`. opkg fetches the `src/gz`
+URL itself, so a base with no scheme (`github.com/x/y`) or a different scheme
+(`ftp://`) is refused before the line is written, instead of failing the
+operator's next `opkg update` with an error that names neither the bad line
+nor the expected form. The scheme is matched case-insensitively — URLs are
+usually pasted out of a browser, so `HTTPS://<host>/<feed-root>` registers
+the same feed — and the error names the expected form with an example.
+
 An `https` feed needs a TLS provider plus a CA bundle to fetch:
 `libustream-*` and `ca-bundle`. Both are present on any image with
 LuCI, and a minimal image can lack them — `opkg update` then fails with `SSL

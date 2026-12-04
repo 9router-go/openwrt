@@ -764,6 +764,25 @@ def main():
              and not os.path.exists(feeds_conf),
              "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
                                                os.path.exists(feeds_conf)))
+        # opkg fetches the `src/gz` URL itself, so a base with no scheme is
+        # written verbatim today and the operator's next `opkg update` fails
+        # with a fetch error that names neither the bad line nor the expected
+        # form.
+        r = run([sh, feed_path, "add", "feed.example.com/9router"], env, cwd=tmp)
+        case("feed add with no scheme fails and writes nothing",
+             r.returncode != 0 and "http://" in r.stderr
+             and not os.path.exists(feeds_conf),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               os.path.exists(feeds_conf)))
+        # The scheme is matched case-insensitively because operators paste
+        # URLs out of browsers; the https preflight fires for the uppercase
+        # scheme too, and the line is registered as given.
+        r = run([sh, feed_path, "add", "HTTPS://feed.invalid"], env, cwd=tmp)
+        case("feed add accepts an uppercase scheme",
+             r.returncode == 0 and "libustream" in r.stderr
+             and "HTTPS://feed.invalid/x86_64" in open(feeds_conf).read(),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               open(feeds_conf).read()[:120]))
         r = run([sh, feed_path, "add", "https://feed.invalid"], env, cwd=tmp)
         case("feed add warns when the image has no https provider",
              "libustream" in r.stderr and os.path.exists(feeds_conf),
