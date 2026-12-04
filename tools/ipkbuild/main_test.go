@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeELF is the smallest payload that survives the round trip byte for byte
@@ -869,5 +870,242 @@ func TestVerifyReleaseChecksums(t *testing.T) {
 	// call is diagnosable from the exit code alone.
 	if code, out = runChecksumScript(t, good, asset); code != 2 {
 		t.Errorf("wrong argument count: exit %d, output %q; want exit 2", code, out)
+	}
+}
+
+// ------------------------------------------------- reproducibility
+
+// buildDistAt writes the fake binaries with mtime set to unixTime and builds a
+// full feed tree, so a determinism case can make two runs differ in exactly
+// one dimension: the clock on the input. The mtime a downloaded binary carries
+// is whatever the release upload left on it, which is the one build input a
+// maintainer cannot control.
+func buildDistAt(t *testing.T, unixTime int64) string {
+	t.Helper()
+	dir := t.TempDir()
+	amd := filepath.Join(dir, "linux-amd64")
+	arm := filepath.Join(dir, "linux-arm64")
+	if err := os.WriteFile(amd, fakeBinary, 0o755); err != nil {
+		t.Fatalf("write amd binary: %v", err)
+	}
+	if err := os.WriteFile(arm, fakeArmBinary, 0o755); err != nil {
+		t.Fatalf("write arm binary: %v", err)
+	}
+	when := time.Unix(unixTime, 0)
+	for _, p := range []string{amd, arm} {
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatalf("set mtime on %s: %v", p, err)
+		}
+	}
+	dist := t.TempDir()
+	if err := run("1.9.14", dist, assetsDir(t), "", []archTarget{
+		{arch: "x86_64", bin: amd},
+		{arch: "aarch64_generic", bin: arm},
+	}); err != nil {
+		t.Fatalf("ipkbuild run: %v", err)
+	}
+	return dist
+}
+
+// ipkAt reads one built package out of a feed tree.
+func ipkAt(t *testing.T, dist, arch string) []byte {
+	t.Helper()
+	blob, err := os.ReadFile(filepath.Join(dist, arch, "9router-go_1.9.14_"+arch+".ipk"))
+	if err != nil {
+		t.Fatalf("read %s package: %v", arch, err)
+	}
+	return blob
+}
+
+// feedFiles reads every file of a build tree, so the index is compared too and
+// not only the archives it describes.
+func feedFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	out := make(map[string][]byte)
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = b
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", dir, err)
+	}
+	return out
+}
+
+// assertPinnedHeaders fails if any tar member of the ipk carries state from
+// the machine that built it: an mtime other than the pinned epoch, a uid or
+// gid, or a user and group name. Each of those is a byte string that differs
+// between a CI run and a maintainer's laptop.
+func assertPinnedHeaders(t *testing.T, blob []byte, want time.Time) {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(blob))
+	if err != nil {
+		t.Fatalf("open ipk: %v", err)
+	}
+	tr := tar.NewReader(zr)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("read ipk member: %v", err)
+		}
+		if !h.ModTime.Equal(want) {
+			t.Errorf("member %s: ModTime %v, want %v", h.Name, h.ModTime, want)
+		}
+		if h.Uid != 0 || h.Gid != 0 {
+			t.Errorf("member %s: uid %d gid %d, want 0 0", h.Name, h.Uid, h.Gid)
+		}
+		if h.Uname != "" || h.Gname != "" {
+			t.Errorf("member %s: uname %q gname %q, want empty", h.Name, h.Uname, h.Gname)
+		}
+	}
+}
+
+// TestIpkIsReproducible is the gate on the published artifact: the same
+// package, built twice from the same inputs, must be the same bytes. Without
+// it a release asset cannot be re-verified against a local rebuild of the same
+// tag, a feed consumer cannot cache, and `diff` between a CI build and a local
+// build is noise about the build host rather than about the package.
+//
+// The header assertions live inside each case because the mtime that differs
+// per case is the whole point.
+func TestIpkIsReproducible(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// same is whether the two streams must be byte-identical.
+		same bool
+		// pair builds the two streams the case is about.
+		pair func(t *testing.T) (first, second []byte)
+	}{
+		{
+			// The one input nobody controls: the download left whatever
+			// mtime it liked on the binary, so the archive must not carry
+			// it.
+			name: "the inputs' on-disk mtimes differ",
+			same: true,
+			pair: func(t *testing.T) ([]byte, []byte) {
+				a := buildDistAt(t, 981173106)
+				b := buildDistAt(t, 1731417255)
+				// The whole tree, not just the archive: Packages embeds
+				// each package's Size and SHA256sum, so a non-deterministic
+				// archive surfaces there too.
+				fa, fb := feedFiles(t, a), feedFiles(t, b)
+				if len(fa) != len(fb) {
+					t.Fatalf("build trees differ in file count: %d vs %d", len(fa), len(fb))
+				}
+				for name, body := range fa {
+					if !bytes.Equal(body, fb[name]) {
+						t.Errorf("%s differs between the two builds", name)
+					}
+				}
+				first, second := ipkAt(t, a, "x86_64"), ipkAt(t, b, "x86_64")
+				assertPinnedHeaders(t, first, tarEpoch)
+				assertPinnedHeaders(t, second, tarEpoch)
+				return first, second
+			},
+		},
+		{
+			// Entry order is archive bytes: a refactor that reorders the
+			// member list must not republish every package.
+			name: "the member list is written in a different order",
+			same: true,
+			pair: func(t *testing.T) ([]byte, []byte) {
+				entries := []tarEntry{
+					{name: "./usr/bin/9router-go", mode: 0o755, data: []byte("wrapper\n")},
+					{name: "./etc/config/9router-go", mode: 0o644, data: []byte("config\n")},
+					{name: "./usr/libexec/9router-go/9router-go", mode: 0o755, data: fakeBinary},
+				}
+				reordered := []tarEntry{entries[2], entries[0], entries[1]}
+				first, _, err := tarGz(entries)
+				if err != nil {
+					t.Fatalf("tarGz: %v", err)
+				}
+				second, _, err := tarGz(reordered)
+				if err != nil {
+					t.Fatalf("tarGz reordered: %v", err)
+				}
+				return first, second
+			},
+		},
+		{
+			// The epoch is a caller's choice, not a constant the tool
+			// ignores: a build under a pinned SOURCE_DATE_EPOCH must agree
+			// with a rebuild under the same pin, which only works if the
+			// variable is read at all.
+			name: "SOURCE_DATE_EPOCH differs",
+			same: false,
+			pair: func(t *testing.T) ([]byte, []byte) {
+				// Read before the second build: run() reassigns tarEpoch,
+				// and the first stream must be checked against the epoch it
+				// was actually built with.
+				wantDefault := tarEpoch
+				first := ipkAt(t, buildDistAt(t, 981173106), "x86_64")
+				t.Setenv("SOURCE_DATE_EPOCH", "1500000000")
+				second := ipkAt(t, buildDistAt(t, 981173106), "x86_64")
+				assertPinnedHeaders(t, first, wantDefault)
+				assertPinnedHeaders(t, second, time.Unix(1500000000, 0))
+				return first, second
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := tc.pair(t)
+			if tc.same && !bytes.Equal(first, second) {
+				t.Errorf("two builds of the same package differ (%d vs %d bytes)", len(first), len(second))
+			}
+			if !tc.same && bytes.Equal(first, second) {
+				t.Error("SOURCE_DATE_EPOCH did not reach the archive")
+			}
+		})
+	}
+}
+
+// TestTarHeaderCarriesNoBuildHostState pins the normalised header in one
+// place: the properties every member of every archive shares, so a caller
+// cannot opt out of them by building a header of its own.
+func TestTarHeaderCarriesNoBuildHostState(t *testing.T) {
+	h := tarHeader("./usr/bin/9router-go", tar.TypeReg, 0o755, 7)
+	if h.ModTime != tarEpoch {
+		t.Errorf("ModTime = %v, want %v", h.ModTime, tarEpoch)
+	}
+	if h.Uid != 0 || h.Gid != 0 {
+		t.Errorf("owner %d:%d, want 0:0", h.Uid, h.Gid)
+	}
+	if h.Uname != "" || h.Gname != "" {
+		t.Errorf("uname %q gname %q, want empty", h.Uname, h.Gname)
+	}
+}
+
+func TestResolveTarEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+	}{
+		{"", 0},
+		{"0", 0},
+		{"1500000000", 1500000000},
+		{"  1731417255  ", 1731417255},
+		{"-1", 0},
+		{"not-a-number", 0},
+	} {
+		if got := resolveTarEpoch(tc.in).Unix(); got != tc.want {
+			t.Errorf("resolveTarEpoch(%q).Unix() = %d, want %d", tc.in, got, tc.want)
+		}
 	}
 }
