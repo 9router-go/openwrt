@@ -373,7 +373,7 @@ def main():
             text = text.replace("/etc/init.d/9router-go", sh_path(initd_stub))
             return text
 
-        def _injected(port, open_lan, mem_limit=0, nofile_limit=4096):
+        def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info'):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
@@ -381,15 +381,16 @@ def main():
                 "CFG_data_dir=%s\n"
                 "CFG_auto_update=0\n"
                 "CFG_jwt_secret=''\n"
-                "CFG_log_level=info\n"
+                "CFG_log_level=%s\n"
                 "CFG_healthcheck=1\n"
                 "CFG_open_lan=%s\n"
                 "CFG_mem_limit=%s\n"
-                "CFG_nofile_limit=%s\n" % (port, data_dir, open_lan, mem_limit, nofile_limit)
+                "CFG_nofile_limit=%s\n" % (port, data_dir, shquote(log_level),
+                                           open_lan, mem_limit, nofile_limit)
             )
 
-        def start(open_lan, port, mem_limit=0, nofile_limit=4096):
-            injected = _injected(port, open_lan, mem_limit, nofile_limit)
+        def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info'):
+            injected = _injected(port, open_lan, mem_limit, nofile_limit, log_level)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -474,6 +475,21 @@ def main():
         case("nofile_limit at the ceiling passes through unchanged",
              "limits nofile=1048576 1048576" in r.procd and "GOMEMLIMIT=64MiB" in r.procd,
              "procd params: %r" % (r.procd,))
+        # 4c. log_level round-trips from UCI into the gateway's environment.
+        # The option ships in 9router-go.config, docs/OPENWRT.md and the LuCI
+        # form, and the init script declared the variable and exported it, but
+        # never read the option: every start exported an empty LOG_LEVEL and
+        # the gateway fell back to its built-in default, so setting the level
+        # did nothing. An empty option must export nothing (the gateway's own
+        # default then applies), which is what the second case pins.
+        r = start(0, "20131", log_level='debug')
+        case("log_level becomes LOG_LEVEL", "env LOG_LEVEL=debug" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", log_level='')
+        case("empty log_level exports nothing", "LOG_LEVEL" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty log_level does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())

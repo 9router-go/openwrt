@@ -40,6 +40,7 @@ start_service() {
 	config_get jwt_secret main jwt_secret ''
 	config_get_bool healthcheck main healthcheck 1
 	config_get_bool open_lan main open_lan 0
+	config_get log_level main log_level ''
 	config_get mem_limit main mem_limit '0'
 	config_get nofile_limit main nofile_limit '4096'
 
@@ -70,7 +71,14 @@ start_service() {
 	fi
 	procd_set_param env DATA_DIR="$data_dir"
 	procd_set_param env PORT="$port"
-	procd_set_param env LOG_LEVEL="$log_level"
+	# The LuCI page and 9router-go.config both ship this option, but the read
+	# was missing: every start exported an empty LOG_LEVEL and the gateway
+	# kept its built-in default, so the setting did nothing. Guarded like
+	# host/jwt_secret above, because an empty LOG_LEVEL in the environment is
+	# not the same contract as an unset one.
+	if [ -n "$log_level" ]; then
+		procd_set_param env LOG_LEVEL="$log_level"
+	fi
 	if [ "$auto_update" -eq 1 ]; then
 		procd_set_param env AUTO_UPDATE="true"
 	else
