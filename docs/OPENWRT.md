@@ -360,6 +360,15 @@ when `OPENWRT_VERSION` is set — each holding both packages plus `Packages` and
 `Packages.gz`. `OPENWRT_VERSIONS` defaults to 18.06.9, 19.07.10, 21.02.7,
 22.03.7, 23.05.6 and 24.10.8.
 
+Every binary the build downloads is verified against the release's published
+`SHA256SUMS.txt` before it is packaged (`make ipk-bins` calls
+`scripts/verify-release-checksums.sh` per asset). A truncated download fails
+the build instead of shipping a broken binary, and a cached copy left over
+from another `VERSION` is refetched once and then fails loudly — the cache is
+keyed on the asset name only, so without the check a version bump silently
+repackaged the previous release's binary. A local path (`/*`, `dist/*`,
+`./*` in `IPK_ARCHES`) is your own build and is not verified.
+
 A daily workflow (`.github/workflows/watch-upstream.yml`) keeps one issue while
 this repository is behind on either channel: the newest **stable** upstream
 release compared with `version.json`, and the newest **pre-release** compared
