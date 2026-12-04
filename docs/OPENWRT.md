@@ -338,6 +338,34 @@ When `open_lan` is `1` the init script creates one `uci-firewall` rule
 name, as does removing the package. Nothing is opened automatically and nothing
 is forwarded from WAN; the rule is LAN input only.
 
+## Trusted proxies
+
+```sh
+uci set 9router-go.main.trust_proxy='1'                      # default 0
+uci set 9router-go.main.trusted_proxies='192.168.1.0/24'     # optional CIDR list
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway takes the client IP from `X-Forwarded-For` / `X-Real-IP` only when
+`TRUST_PROXY` or `TRUSTED_PROXIES` is in its environment, so an operator putting
+the dashboard behind a LAN reverse proxy needs one of these: without it every
+request looks like it came from the proxy, and the login rate limiter sees the
+proxy's address as the client.
+
+`trust_proxy='1'` exports `TRUST_PROXY=true` and trusts the proxy ranges the
+gateway already knows. `trusted_proxies` is a comma-separated CIDR list for a
+proxy outside those ranges (a bare address is read as a `/32` or `/128`) and it
+wins when both are set. Each option is exported only when set, so an empty one
+exports nothing and the gateway keeps its own default.
+
+This one is a security decision, not a convenience. With the headers trusted,
+anyone who can reach the port can claim any client IP — that is how the login
+attempt bucket and the client-IP log get spoofed. The default is off, and
+turning it on is for a proxy you control that sets the header: enable
+`trust_proxy` only with a reverse proxy in front of the gateway, and prefer
+naming that proxy's address in `trusted_proxies`.
+
 ## Backup before a flash
 
 ```sh

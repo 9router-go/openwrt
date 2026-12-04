@@ -35,6 +35,7 @@ start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
 	local mem_limit nofile_limit
 	local backup_schedule backup_time
+	local trust_proxy trusted_proxies
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -45,6 +46,8 @@ start_service() {
 	config_get jwt_secret main jwt_secret ''
 	config_get_bool healthcheck main healthcheck 1
 	config_get_bool open_lan main open_lan 0
+	config_get_bool trust_proxy main trust_proxy 0
+	config_get trusted_proxies main trusted_proxies ''
 	config_get log_level main log_level ''
 	# A log file the gateway writes itself, next to the database. procd already
 	# pipes the process's stdout into logd through `stdout 1`, so this is for
@@ -113,6 +116,19 @@ start_service() {
 	fi
 	if [ -n "$jwt_secret" ]; then
 		procd_set_param env JWT_SECRET="$jwt_secret"
+	fi
+	# X-Forwarded-For / X-Real-IP are otherwise ignored, so a proxy in front
+	# of the gateway cannot tell it who the client was. Trusting those
+	# headers also means anyone able to reach the port can claim any client
+	# IP, which is how login rate limiting and the client-IP log get
+	# spoofed — so the default is off and turning it on is an operator
+	# decision. trusted_proxies is a CIDR list and wins when set;
+	# trust_proxy=1 means "trust the proxy ranges the gateway knows".
+	if [ "$trust_proxy" -eq 1 ]; then
+		procd_set_param env TRUST_PROXY="true"
+	fi
+	if [ -n "$trusted_proxies" ]; then
+		procd_set_param env TRUSTED_PROXIES="$trusted_proxies"
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
