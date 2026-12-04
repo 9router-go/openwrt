@@ -6,7 +6,9 @@
 --
 -- Lifecycle actions go through /etc/init.d/9router-go rather than the gateway's
 -- HTTP API so they still work when the gateway is wedged: the init script talks
--- to procd, which does not depend on the process it is asked about.
+-- to procd, which does not depend on the process it is asked about. The backup
+-- action is the one exception: it runs the packaged 9router-go-backup helper,
+-- which stops the gateway itself before copying the database.
 
 module("luci.controller.9router-go", package.seeall)
 
@@ -29,9 +31,40 @@ function index()
 	page.acl_depends = { "luci-app-9router-go" }
 end
 
--- Every action name is checked against a fixed table before it reaches the
+-- Every action name is checked against a fixed table before it reaches
 -- shell, so nothing from the request is interpolated into a command.
-local ACTIONS = { start = true, stop = true, restart = true }
+local ACTIONS = { start = true, stop = true, restart = true, backup = true }
+
+local BACKUP_OUT = "/tmp/9router-go-backup.out"
+
+local function json_escape(s)
+	-- Hand-rolled because the Lua LuCI tree is 5.1, which has no JSON library
+	-- and no string.gmatch slot for control characters.
+	return (s:gsub('[%z\1-\31"\\]', function(c)
+		if c == '"' then return '\\"' end
+		if c == "\\" then return "\\\\" end
+		if c == "\n" then return "\\n" end
+		if c == "\r" then return "\\r" end
+		if c == "\t" then return "\\t" end
+		return ""
+	end))
+end
+
+local function trim(s)
+	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Runs /usr/bin/9router-go-backup save and answers with what it printed: the
+-- saved path on success, the failure message otherwise. The output is fixed
+-- text from a fixed command, captured verbatim, never request data.
+local function run_backup()
+	-- Lua 5.1's os.execute returns the raw system() status (0 on success);
+	-- 5.2+ returns true. The same test the pid probe below uses.
+	local rc = os.execute("/usr/bin/9router-go-backup save >" .. BACKUP_OUT .. " 2>&1")
+	local out = trim(fs.readfile(BACKUP_OUT) or "")
+	fs.unlink(BACKUP_OUT)
+	return (rc == 0 or rc == true), out
+end
 
 local function read_state()
 	local pid = nil
@@ -55,6 +88,24 @@ function service_action()
 		luci.http.status(400, "bad action")
 		luci.http.prepare_content("application/json")
 		luci.http.write('{"ok":false,"error":"bad action"}')
+		return
+	end
+
+	-- backup answers with the helper's own output (the saved path, or the
+	-- failure message) instead of the pid: that is the part an operator who
+	-- never opens a shell needs to see.
+	if action == "backup" then
+		local ok, out = run_backup()
+		local body
+		if ok then
+			body = string.format('{"ok":true,"action":"backup","message":"%s"}',
+				json_escape(out))
+		else
+			body = string.format('{"ok":false,"action":"backup","error":"%s"}',
+				json_escape(out))
+		end
+		luci.http.prepare_content("application/json")
+		luci.http.write(body)
 		return
 	end
 

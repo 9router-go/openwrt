@@ -10,7 +10,8 @@
 		"write": {
 			"uci": [ "9router-go" ],
 			"file": {
-				"/etc/init.d/9router-go": [ "exec" ]
+				"/etc/init.d/9router-go": [ "exec" ],
+				"/usr/bin/9router-go-backup": [ "exec" ]
 			}
 		}
 	}

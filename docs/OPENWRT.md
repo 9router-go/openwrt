@@ -8,7 +8,7 @@ itself reports.
 | Package | Contents | Architecture |
 | --- | --- | --- |
 | `9router-go` | the binary, the procd service, the UCI config, the helper scripts | per target, see below |
-| `luci-app-9router-go` | the LuCI page (status, start/stop/restart, settings) | `all` |
+| `luci-app-9router-go` | the LuCI page (status, backup, start/stop/restart, settings) | `all` |
 
 ## Architectures
 
@@ -172,7 +172,10 @@ The same settings appear in LuCI under **Services → 9router-go**, plus a statu
 badge, a dashboard link that uses the router's own hostname, and
 Start/Stop/Restart buttons. Those buttons call `/etc/init.d/9router-go` through
 a small LuCI endpoint, so they still work when the gateway's own HTTP listener
-is wedged.
+is wedged. **Backup now** lives on the same row: it runs
+`/usr/bin/9router-go-backup save` (the same command as below) through that
+endpoint and prints the saved path — or the failure message — next to the
+status badge, so a device never opened from a shell still gets a backup.
 
 ### LuCI variants
 

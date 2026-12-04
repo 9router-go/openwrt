@@ -50,17 +50,26 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 	function nineRouterGoAction(action) {
 		var el = document.getElementById('nine-router-go-badge');
 		XHR.post('<%=action_url%>', {
-			timeout: 15000,
-			content: 'action=' + encodeURIComponent(action)
-		}).addCallback(function (res) {
-			var data = null;
-			try { data = JSON.parse(res.responseText); } catch (e) {}
-			if (!data || !data.ok) {
-				el.innerHTML = '<%:action failed%>';
-				el.style.color = '#b00';
-				return;
-			}
-			if (data.running) {
+				// A backup stops the gateway, copies the database and archives the
+				// uploads, which on a slow router is longer than a lifecycle call.
+				timeout: (action === 'backup' ? 60000 : 15000),
+				content: 'action=' + encodeURIComponent(action)
+			}).addCallback(function (res) {
+				var data = null;
+				try { data = JSON.parse(res.responseText); } catch (e) {}
+				if (!data || !data.ok) {
+					el.textContent = data.error || '<%:action failed%>';
+					el.style.color = '#b00';
+					return;
+				}
+				// The backup action answers with what the helper printed: the saved
+				// path, or the failure message.
+				if (data.message) {
+					el.textContent = data.message;
+					el.style.color = '#1a7f37';
+					return;
+				}
+				if (data.running) {
 				el.innerHTML = '<%:running%>';
 				el.style.color = '#1a7f37';
 			} else {
@@ -99,6 +108,8 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 <div class="cbi-value">
 	<label class="cbi-value-title"><%:Service%></label>
 	<div class="cbi-value-field">
+		<button type="button" class="cbi-button cbi-button-apply"
+			onclick="nineRouterGoAction('backup')"><%:Backup now%></button>
 		<button type="button" class="cbi-button cbi-button-apply"
 			onclick="nineRouterGoAction('restart')"><%:Restart%></button>
 		<button type="button" class="cbi-button cbi-button-reset"
