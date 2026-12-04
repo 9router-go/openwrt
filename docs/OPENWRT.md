@@ -232,6 +232,23 @@ Set `auto_update='1'` to let the gateway check GitHub on its own. It is off by
 default: on a router, an uncontrolled binary replacement is both a surprise and a
 flash write.
 
+How often it checks is its own setting:
+
+```sh
+uci set 9router-go.main.auto_update='1'
+uci set 9router-go.main.auto_update_interval_hours='24'   # 0 = gateway default
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+`auto_update_interval_hours` is exported as `AUTO_UPDATE_INTERVAL_HOURS` only
+when it is a positive number. `0` (the default) exports nothing and leaves the
+gateway's own interval in place, and a value that is not a whole number —
+`daily`, `1.5`, an empty option — is ignored the same way, so an operator typo
+never reaches the runtime. A shorter interval means more GitHub requests and
+more chances to pull a build you have not reviewed; the check only runs when
+`auto_update` is `1`.
+
 ## Service control
 
 ```sh
