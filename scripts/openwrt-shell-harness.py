@@ -413,11 +413,6 @@ def main():
                                  log_level, log_file, log_format,
                                  trust_proxy, trusted_proxies)
 
-        def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
-                  trust_proxy='0', trusted_proxies=''):
-            injected = _injected(port, open_lan, mem_limit, nofile_limit, log_level,
-                                 log_file, log_format,
-                                 trust_proxy, trusted_proxies)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
