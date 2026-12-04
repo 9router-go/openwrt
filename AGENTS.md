@@ -6,7 +6,7 @@ The gateway lives in `luqman-v1/9router-go`. This repo consumes its **release ar
 
 The behavioral contract this repo must satisfy has two faces:
 
-1. **With the gateway** — package layout, paths, UCI options, the procd service, the launcher/runtime-copy split, the helpers, the LuCI page. These mirror `openwrt/` upstream and must stay in step.
+1. **With the gateway** — package layout, paths, UCI options, the procd service, the launcher/runtime-copy split, the helpers, the LuCI page. The gateway consumes these on the device, so they track the gateway's actual behaviour — which is read from the gateway's source and handlers, not from a mirror (see §3).
 2. **With OpenWrt itself** — `opkg`, `procd`, `uci`, busybox shell, LuCI Lua, `sysupgrade`. Everything must run on an **18.06 userspace** (no base64, no pgrep, no GNU tools) because that is the floor this package advertises.
 
 Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGENTS.md) governs the gateway. Read it when a bug here turns out to be gateway behavior. The sections that apply to this repo are §4 (Go engineering), §4.F (dependencies/portability), §4.G (small hardware), §7 (sync workflow) and §8 (commands). The rest — §1 upstream references, §3 provider isolation, §6 dashboard/SPA, §5 BDD-style Svelte — are about a tree that is not here; see the mapping in §3 of this file.
@@ -92,17 +92,28 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 
 ## 3. Architecture Boundary: what comes from upstream, what lives here
 
-The packaging assets under `openwrt/` mirror upstream's `luqman-v1/9router-go/openwrt/`. They are not copies to diverge silently from — but the *consumer* of them is this repo, so a divergence is only correct when it is deliberate and documented.
+The packaging assets under `openwrt/` were once mirror copies of upstream's
+`luqman-v1/9router-go/openwrt/`. Upstream deleted that tree
+(`chore(openwrt): drop the OpenWrt package, LuCI app and opkg feed`, #1776), so
+this repository is now the **sole owner** of every packaged script. There is
+nothing left to drift from, and nothing to upstream — a fix here ships here.
+Two scripts deliberately diverge from the last upstream state
+(`a44b7164^`) and the divergence is documented in the repo itself:
+`9router-go-feed` no longer defaults to the dead GitHub-Pages feed
+(`.changes/7-feed-default-dead-url.md`), and `postinst` errors to the release
+page when `add` is given no URL.
 
 | Concern | Lives in | Notes |
 |---|---|---|
-| procd service, UCI defaults, helpers, init/prerm, keep.d | here, mirrors upstream `openwrt/` | as of this manual: `9router-go.init`, `postinst`, `prerm`, `9router-go.config`, `9router-go.wrapper`, `9router-go-healthcheck`, `9router-go-feed`, `9router-go-backup`, `9router-go.keep.d` are **byte-identical** to upstream `main` |
+| procd service, UCI defaults, helpers, init/prerm, keep.d | **only here** | sole owner since upstream #1776 removed its `openwrt/` tree; the two deliberate divergences from `a44b7164^` are named above |
 | ipk/luci packaging, feed index | **only here** | `tools/ipkbuild/`, the Makefile |
 | VM + shell test suites | **only here** | `scripts/` |
 | LuCI page + ACL | **only here** | `openwrt/luci-app-9router-go/` |
 | The gateway binary, its DB, its dashboard | upstream | consumed as a release artifact |
 
-Rule: when a packaging script is fixed here, the fix is **also** a candidate for upstream. Say so in the PR body; do not silently fork. Upstream's §7 (branch from clean `origin/main`, PR targets `main`, changelog fragment per PR) applies to that upstreaming work.
+Rule: there is no upstreaming step any more. Say in the PR body which packaging
+script changed and why, so a reviewer can diff it against `a44b7164^` when they
+need the historical comparison.
 
 ---
 
@@ -232,7 +243,7 @@ Defect 1 is why the required status check is red on `main` today. #1, #3 and #4 
 - [ ] Every shipped script has LF endings and a 0755/0644 mode asserted by the ipkbuild table.
 - [ ] A UCI option, a path, or a helper changed → `docs/OPENWRT.md` diff in the same PR.
 - [ ] A behavior change has its assertion in `tools/ipkbuild/main_test.go`, the shell harness, or the VM walkthrough — whichever is the cheapest that can actually fail on the regression.
-- [ ] The diff names whether the change needs to be upstreamed to `luqman-v1/9router-go/openwrt/`.
+- [ ] The diff names which packaging script changed and why (§3: this repo is the sole owner since upstream #1776 removed its `openwrt/` tree — there is no upstreaming step).
 
 ---
 
