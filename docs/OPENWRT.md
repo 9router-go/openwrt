@@ -360,6 +360,14 @@ when `OPENWRT_VERSION` is set — each holding both packages plus `Packages` and
 `Packages.gz`. `OPENWRT_VERSIONS` defaults to 18.06.9, 19.07.10, 21.02.7,
 22.03.7, 23.05.6 and 24.10.8.
 
+A daily workflow (`.github/workflows/watch-upstream.yml`) keeps one issue while
+this repository is behind on either channel: the newest **stable** upstream
+release compared with `version.json`, and the newest **pre-release** compared
+with `VERSION`. It never bumps, tags or publishes. Publish by hand from a clean
+`main`: `./scripts/release.sh <version>` (a stable bump also moves
+`version.json`; an experimental bump leaves it alone). Run the check locally
+with `bash scripts/upstream-release-check.sh --dry-run`.
+
 `tools/ipkbuild` writes the `.ipk` tarballs and the index;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped

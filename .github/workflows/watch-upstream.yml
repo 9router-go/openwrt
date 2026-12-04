@@ -1,0 +1,36 @@
+name: Watch upstream releases
+# Tracks upstream's newest stable release and newest pre-release, and keeps one
+# open issue while this repository is behind on either channel. It never writes
+# VERSION or version.json and never creates a tag or a release:
+# ./scripts/release.sh is the only release path, and a human runs it.
+#
+# Daily rather than on upstream pushes: the gateway publishes several `-exp.N`
+# builds a week, and one tracker issue that is edited in place is the whole
+# notification. Stable is compared with version.json (the stable channel — CI
+# refuses a prerelease there); experimental is compared with VERSION, which may
+# name a prerelease. The job needs no secret beyond the workflow token: it reads
+# releases and writes one issue.
+on:
+  schedule:
+    # 06:23 UTC — off the hour, where GitHub's scheduler is least contended.
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+# One tracker at a time: two runs editing one issue would race on the title.
+concurrency:
+  group: watch-upstream
+  cancel-in-progress: false
+jobs:
+  track:
+    name: Track the newest stable release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check upstream and maintain the tracker issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash scripts/upstream-release-check.sh
