@@ -382,7 +382,8 @@ def main():
             return text
 
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
-                      log_file='', log_format='text'):
+                      log_file='', log_format='text',
+                      trust_proxy='0', trusted_proxies=''):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
@@ -395,16 +396,28 @@ def main():
                 "CFG_log_format=%s\n"
                 "CFG_healthcheck=1\n"
                 "CFG_open_lan=%s\n"
+                "CFG_trust_proxy=%s\n"
+                "CFG_trusted_proxies=%s\n"
                 "CFG_mem_limit=%s\n"
                 "CFG_nofile_limit=%s\n" % (port, data_dir, shquote(log_level),
                                            shquote(log_file), shquote(log_format),
-                                           open_lan, mem_limit, nofile_limit)
+                                           open_lan, trust_proxy,
+                                           shquote(trusted_proxies),
+                                           mem_limit, nofile_limit)
             )
 
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
-                  log_file='', log_format='text'):
+                  log_file='', log_format='text',
+                  trust_proxy='0', trusted_proxies=''):
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
-                                 log_level, log_file, log_format)
+                                 log_level, log_file, log_format,
+                                 trust_proxy, trusted_proxies)
+
+        def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
+                  trust_proxy='0', trusted_proxies=''):
+            injected = _injected(port, open_lan, mem_limit, nofile_limit, log_level,
+                                 log_file, log_format,
+                                 trust_proxy, trusted_proxies)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -529,6 +542,43 @@ def main():
         # is present and empty. On a router `config_get log_format main
         # log_format 'text'` with an empty option returns empty, and the case
         # gate above then exports nothing — the same path the xml case pins.
+        # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
+        # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
+        # of the two is present, and trusting those headers is what lets a
+        # caller claim any client IP — so a config that never asked for proxy
+        # trust must export nothing at all, exactly like host and jwt_secret.
+        # TRUST_PROXY is exported as the string the gateway compares against
+        # (`true`), because it parses the value rather than testing presence.
+        r = start(0, "20131", trust_proxy=1)
+        case("trust_proxy=1 becomes TRUST_PROXY", "env TRUST_PROXY=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("trust_proxy=1 alone exports no TRUSTED_PROXIES",
+             "TRUSTED_PROXIES" not in r.procd, "procd params: %r" % (r.procd,))
+        r = start(0, "20131", trust_proxy=0)
+        case("trust_proxy=0 exports nothing",
+             "TRUST_PROXY" not in r.procd and "TRUSTED_PROXIES" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("trust_proxy=0 does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # A list is only honoured when it is set: the gateway reads
+        # TRUSTED_PROXIES first and falls back to TRUST_PROXY, so an empty
+        # list must not shadow it either.
+        r = start(0, "20131", trusted_proxies='192.168.1.0/24,10.0.0.0/8')
+        case("trusted_proxies becomes TRUSTED_PROXIES",
+             "env TRUSTED_PROXIES=192.168.1.0/24,10.0.0.0/8" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a CIDR list alone exports no TRUST_PROXY",
+             "TRUST_PROXY" not in r.procd, "procd params: %r" % (r.procd,))
+        r = start(0, "20131", trusted_proxies='')
+        case("empty trusted_proxies exports nothing", "TRUSTED_PROXIES" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        # Both options set: each reaches the environment and the gateway's own
+        # precedence (the list wins) decides which ranges are trusted.
+        r = start(0, "20131", trust_proxy=1, trusted_proxies='10.0.0.0/8')
+        case("trust_proxy and a CIDR list both export",
+             "env TRUST_PROXY=true" in r.procd
+             and "env TRUSTED_PROXIES=10.0.0.0/8" in r.procd,
+             "procd params: %r" % (r.procd,))
 
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())
