@@ -32,7 +32,10 @@
 //
 // Keeping the package binary separate from the runtime copy is what lets
 // self-update work on a read-only squashfs: postinst copies the package binary
-// to /opt/9router-go/bin, and the updater rewrites that copy in place.
+// to $data_dir/bin (the launcher's preferred path, /opt/9router/bin by
+// default), and the updater rewrites that copy in place. The path is the
+// operator's data_dir, never a fixed /opt/9router-go: see openwrt/postinst and
+// openwrt/9router-go.wrapper.
 package main
 
 import (
