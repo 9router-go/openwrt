@@ -10,8 +10,12 @@ another rule.
 
 This harness copies the packaged scripts into a temp dir, points their `uci` and
 `wget` calls at stubs by absolute path, and drives them through the settings a
-router would supply. Running the real script text is the point: a rewrite would
-test a second implementation nobody ships.
+router would supply. `postinst` and `prerm` are driven the same way, with their
+absolute paths retargeted into the temp dir, because the install-time runtime
+copy, the version gate that replaces it and the sysupgrade.conf append are the
+package's riskiest lines and nothing but a router can see them. Running the real
+script text is the point: a rewrite would test a second implementation nobody
+ships.
 
 The stub `uci` keeps a real config file and mimics the parts of uci the scripts
 use (`add` anonymous sections, `set` on `@rule[-1]` and named sections, `get`,
@@ -911,6 +915,213 @@ def main():
         case("feed add is silent when https is available",
              "warning" not in r.stderr and "src/gz 9router-go https://" in open(feeds_conf).read(),
              "stderr: %r" % (r.stderr[-200:],))
+        # 10. postinst and prerm — the two scripts only the VM suite reached.
+        #
+        # The install-time runtime copy, the version gate that decides when to
+        # replace it, and the /etc/sysupgrade.conf append are the package's
+        # riskiest lines, and none of them is visible without a router: the
+        # failure is a silently stale binary or a wiped database after a
+        # firmware flash, so until now only the ~25-minute VM/kiri suites
+        # proved them. These cases drive the packaged text of both scripts with
+        # every absolute path retargeted into the temp dir, the way the init
+        # body above is driven.
+        #
+        # `@VERSION@` stays unreplaced: tools/ipkbuild substitutes the release
+        # at build time, so the harness compares against the placeholder the
+        # packaged text carries, which is the only value available here.
+        pkg_state = os.path.join(tmp, "etc-9router-go")
+        pkg_sysupgrade = os.path.join(tmp, "sysupgrade.conf")
+        pkg_bin = os.path.join(tmp, "usr-libexec-9router-go")
+        pkg_calls = os.path.join(tmp, "initd-pkg-calls.log")
+        # The stub both scripts reach through `/etc/init.d/9router-go`: it
+        # records the call and answers 0 for stop/start/enable/disable, and
+        # dispatches sync_cron into the real init body above. The cron entry is
+        # owned by that script, so implementing it here would test a second
+        # copy of logic nobody ships.
+        initd_pkg = os.path.join(tmp, "initd-pkg")
+        initd_pkg_real = os.path.join(tmp, "initd-pkg-real.sh")
+        write(initd_pkg_real, prelude + _injected("20130", 1) + retarget(body)
+              + '\ninitscript="$1"\naction="$2"\nshift 2\n"$action" "$@"\n')
+        write(initd_pkg,
+              "#!/bin/sh\n"
+              'printf "%s\\n" "$*" >> "' + sh_path(pkg_calls) + '"\n'
+              'case "$1" in\n'
+              '  sync_cron)\n'
+              '    exec "' + sh_path(sh) + '" "' + sh_path(initd_pkg_real)
+              + '" 9router-go "$@" ;;\n'
+              "esac\n"
+              "exit 0\n")
+
+        def retarget_pkg(text):
+            text = retarget(text)
+            text = text.replace("/usr/libexec/9router-go/9router-go", sh_path(pkg_bin))
+            text = text.replace("/etc/9router-go", sh_path(pkg_state))
+            text = text.replace("/etc/sysupgrade.conf", sh_path(pkg_sysupgrade))
+            # postinst and prerm talk to the init script; the init cases above
+            # keep the plain recording stub.
+            text = text.replace(sh_path(initd_stub), sh_path(initd_pkg))
+            return text
+
+        def text_of(path):
+            return open(path).read() if os.path.exists(path) else None
+
+        postinst_text = retarget_pkg(open(os.path.join(src, "postinst")).read())
+        prerm_text = retarget_pkg(open(os.path.join(src, "prerm")).read())
+        write(pkg_bin, "package binary payload\n", 0o755)
+
+        def fresh_pkg(name):
+            """A clean data dir, state dir and sysupgrade.conf for one case."""
+            d = os.path.join(tmp, name)
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d, exist_ok=True)
+            shutil.rmtree(pkg_state, ignore_errors=True)
+            os.makedirs(pkg_state, exist_ok=True)
+            write(pkg_sysupgrade, "# files sysupgrade must keep\n", 0o644)
+            open(pkg_calls, "w").close()
+            return d
+
+        def pkg_rows(d, extra=()):
+            # The stub resolves `9router-go.main.<opt>` through a section named
+            # `main`, which is the shape it can store (see resolve() in
+            # UCI_STUB).
+            return ["main.data_dir=" + sh_path(d),
+                    "main.port=20130",
+                    "main.healthcheck=1"] + list(extra)
+
+        def run_pkg(text, args, d, extra=(), instroot=None):
+            write(db, "".join("%s\n" % r for r in pkg_rows(d, extra)), 0o644)
+            path = os.path.join(tmp, "pkg-step.sh")
+            write(path, text)
+            e = dict(env)
+            if instroot:
+                e["IPKG_INSTROOT"] = instroot
+            return run([sh, path] + list(args), e, cwd=tmp)
+
+        def runtime_of(d):
+            return os.path.join(d, "bin", "9router-go")
+
+        version_file = os.path.join(pkg_state, "runtime-version")
+        crontab = os.path.join(crontab_dir, "root")
+
+        # 1-3. the runtime copy and its version gate.
+        d = fresh_pkg("pkg-data-copy")
+        r = run_pkg(postinst_text, [], d)
+        case("first postinst installs the runtime copy",
+             os.path.isfile(runtime_of(d)) and os.access(runtime_of(d), os.X_OK)
+             and text_of(runtime_of(d)) == "package binary payload\n",
+             "exit %d, runtime exists=%r payload=%r" % (
+                 r.returncode, os.path.isfile(runtime_of(d)),
+                 text_of(runtime_of(d))))
+        recorded = text_of(version_file)
+        case("first postinst records the runtime version",
+             recorded is not None and recorded.strip() == "@VERSION@",
+             "recorded: %r" % (recorded,))
+        # A self-update rewrites the runtime copy in place (`9router-go
+        # update`), so a postinst that cannot tell an up-to-date copy from a
+        # stale one would restore the package binary over it: silent flash wear
+        # on every upgrade, and a downgraded binary after a self-update.
+        with open(runtime_of(d), "a") as fh:
+            fh.write("self-updated build\n")
+        stamp = os.stat(runtime_of(d)).st_mtime_ns
+        run_pkg(postinst_text, [], d)
+        case("a second postinst with the same version does not rewrite the copy",
+             "self-updated build\n" in open(runtime_of(d)).read()
+             and os.stat(runtime_of(d)).st_mtime_ns == stamp,
+             "mtime %d -> %d" % (stamp, os.stat(runtime_of(d)).st_mtime_ns))
+        write(version_file, "1.0.0-recorded\n", 0o644)
+        r = run_pkg(postinst_text, [], d)
+        case("a differing recorded version replaces the runtime copy",
+             text_of(runtime_of(d)) == "package binary payload\n"
+             and (text_of(version_file) or "").strip() == "@VERSION@",
+             "exit %d, runtime: %r" % (r.returncode, text_of(runtime_of(d))))
+
+        # 4. a custom data_dir has to be named to sysupgrade, once.
+        d = fresh_pkg("pkg-data-sysupgrade")
+        run_pkg(postinst_text, [], d)
+        keep_db, keep_uploads = sh_path(d) + "/db", sh_path(d) + "/uploads"
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a non-default data_dir is appended to sysupgrade.conf",
+             lines.count(keep_db) == 1 and lines.count(keep_uploads) == 1
+             and "# files sysupgrade must keep" in lines,
+             "lines: %r" % (lines,))
+        before = text_of(pkg_sysupgrade) or ""
+        run_pkg(postinst_text, [], d)
+        case("a second postinst adds no duplicate sysupgrade.conf line",
+             text_of(pkg_sysupgrade) == before,
+             "file grew from %d to %d lines" % (
+                 len(before.splitlines()),
+                 len((text_of(pkg_sysupgrade) or "").splitlines())))
+
+        # 5. `opkg upgrade` keeps the old service running until the new one
+        # starts; prerm must not stop it, and must not start removing things
+        # postinst is about to rewrite.
+        d = fresh_pkg("pkg-data-prerm")
+        run_pkg(postinst_text, [], d)
+        installed_calls = text_of(pkg_calls)
+        r = run_pkg(prerm_text, ["upgrade"], d)
+        case("prerm upgrade exits 0 without touching anything",
+             r.returncode == 0 and text_of(pkg_calls) == installed_calls,
+             "exit %d, init calls: %r" % (r.returncode, text_of(pkg_calls)))
+        case("prerm upgrade leaves the runtime copy and the cron entry in place",
+             os.path.isfile(runtime_of(d))
+             and "9router-go-healthcheck" in (text_of(crontab) or "")
+             and "operator-job" in (text_of(crontab) or ""),
+             "runtime=%r, cron=%r" % (os.path.isfile(runtime_of(d)), text_of(crontab)))
+
+        # 6. a real removal: stop, disable, cron and firewall rule out through
+        # the init script's path, the program artifacts out of data_dir, and
+        # the user's database, uploads and secret untouched.
+        d = fresh_pkg("pkg-data-prerm-full")
+        run_pkg(postinst_text, [], d)
+        write(os.path.join(d, "bin", "cloudflared"), "tunnel helper\n", 0o755)
+        write(os.path.join(d, "db", "data.sqlite"), "user database\n", 0o644)
+        open(pkg_calls, "w").close()
+        r = run_pkg(prerm_text, [], d,
+                    extra=["cfg0001.name=9router-go-allow-lan",
+                           "cfg0001.dest_port=20130"])
+        calls = text_of(pkg_calls) or ""
+        case("prerm stops and disables the service through the init script",
+             "stop" in calls and "disable" in calls, "calls: %r" % (calls,))
+        case("prerm removes the healthcheck cron entry through the init script",
+             "sync_cron 0" in calls
+             and "9router-go-healthcheck" not in (text_of(crontab) or "")
+             and "operator-job" in (text_of(crontab) or ""),
+             "calls: %r, cron: %r" % (calls, text_of(crontab)))
+        case("prerm removes the LAN firewall rule",
+             rules_named(db, "9router-go-allow-lan") == 0,
+             "rules left: %d" % rules_named(db, "9router-go-allow-lan"))
+        case("prerm removes the runtime copy and the tunnel helper",
+             not os.path.exists(runtime_of(d))
+             and not os.path.exists(os.path.join(d, "bin", "cloudflared"))
+             and not os.path.isdir(os.path.join(d, "bin")),
+             "bin: %r" % (sorted(os.listdir(os.path.join(d, "bin")))
+                          if os.path.isdir(os.path.join(d, "bin")) else None,))
+        case("prerm keeps the user's database and the version record",
+             text_of(os.path.join(d, "db", "data.sqlite")) == "user database\n"
+             and os.path.exists(version_file),
+             "db: %r, record: %r" % (text_of(os.path.join(d, "db", "data.sqlite")),
+                                     os.path.exists(version_file)))
+        case("prerm exits 0", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 7-8. the IPKG_INSTROOT guard: opkg runs the script against the
+        # staging root of the image being built, where none of these paths
+        # exist, so the early exit is what keeps a package build from touching
+        # the build host.
+        d = fresh_pkg("pkg-data-instroot")
+        r = run_pkg(postinst_text, [], d, instroot="/tmp/staging-root")
+        case("postinst exits early under IPKG_INSTROOT",
+             r.returncode == 0 and not os.path.exists(runtime_of(d))
+             and not os.path.exists(version_file) and text_of(pkg_calls) == "",
+             "exit %d, init calls: %r" % (r.returncode, text_of(pkg_calls)))
+        run_pkg(postinst_text, [], d)
+        installed_calls = text_of(pkg_calls)
+        r = run_pkg(prerm_text, [], d, instroot="/tmp/staging-root")
+        case("prerm exits early under IPKG_INSTROOT",
+             r.returncode == 0 and text_of(pkg_calls) == installed_calls
+             and os.path.isfile(runtime_of(d))
+             and "9router-go-healthcheck" in (text_of(crontab) or ""),
+             "exit %d, init calls: %r" % (r.returncode, text_of(pkg_calls)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
