@@ -68,6 +68,21 @@ do_add() {
 		echo "    9router-go-feed add http://<host>/<feed-root>   (the arch is appended)" >&2
 		exit 1
 	fi
+	# opkg fetches the `src/gz` URL itself, so only an http(s) base can work: a
+	# base with no scheme (`github.com/x/y`) is written verbatim today, and the
+	# operator's next `opkg update` then fails with a fetch error that names
+	# neither the bad line nor the form the line needs. The scheme is matched
+	# case-insensitively because operators paste URLs out of browsers.
+	case "$base" in
+	[Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*) ;;
+	*)
+		echo "9router-go-feed: '$base' is not a feed URL." >&2
+		echo "  Expected an http:// or https:// base, with the architecture" >&2
+		echo "  appended, for example:" >&2
+		echo "    9router-go-feed add http://192.168.1.10/9router-go" >&2
+		exit 1
+		;;
+	esac
 	arch=$(detect_arch) || {
 		echo "9router-go-feed: cannot determine the OpenWrt architecture." >&2
 		echo "Set it with: 9router-go-feed add $base/<architecture>" >&2
@@ -75,7 +90,7 @@ do_add() {
 	}
 	url="$base/$arch"
 	case "$url" in
-	https://*) check_https_support ;;
+	[Hh][Tt][Tt][Pp][Ss]://*) check_https_support ;;
 	esac
 
 	mkdir -p "$(dirname "$CONF")"
