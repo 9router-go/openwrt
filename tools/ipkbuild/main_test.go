@@ -4,11 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -771,5 +774,100 @@ func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("%s no longer lists %q, the asset make ipk-bins downloads", releaseAssetDocPath, want)
 		}
+	}
+}
+
+// runChecksumScript invokes the release-checksum helper the ipk-bins recipe
+// calls. The helper is shell because it runs between `curl` and `go run
+// ./tools/ipkbuild` in the Makefile; the test drives the same script text a
+// build does and skips when no POSIX shell exists, like the shell harness.
+var checksumScriptPath = filepath.Join("..", "..", "scripts", "verify-release-checksums.sh")
+
+func runChecksumScript(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	sh := "/bin/sh"
+	if _, err := os.Stat(sh); err != nil {
+		if p, err := exec.LookPath("sh"); err == nil {
+			sh = p
+		} else {
+			t.Skip("no POSIX shell on PATH")
+		}
+	}
+	cmd := exec.Command(sh, append([]string{checksumScriptPath}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode(), string(out)
+		}
+		t.Fatalf("run %s: %v", checksumScriptPath, err)
+	}
+	return 0, string(out)
+}
+
+// sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
+// writes a sums file the same shape upstream publishes.
+func sha256Hex(t *testing.T, body []byte) string {
+	t.Helper()
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestVerifyReleaseChecksums(t *testing.T) {
+	dir := t.TempDir()
+	asset := "9router-go-linux-amd64"
+	body := []byte("release-binary-bytes\n")
+	file := filepath.Join(dir, asset)
+	if err := os.WriteFile(file, body, 0o755); err != nil {
+		t.Fatalf("write %s: %v", file, err)
+	}
+	good := filepath.Join(dir, "SHA256SUMS.txt")
+	goodBody := sha256Hex(t, body) + "  " + asset + "\n" +
+		"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  9router-go-linux-arm64\n"
+	if err := os.WriteFile(good, []byte(goodBody), 0o644); err != nil {
+		t.Fatalf("write %s: %v", good, err)
+	}
+
+	code, out := runChecksumScript(t, good, asset, file)
+	if code != 0 {
+		t.Fatalf("matching checksum refused: exit %d, output %q", code, out)
+	}
+
+	// A truncated or corrupted download must fail naming both sums: this is
+	// the case that used to pass silently and ship a broken binary.
+	torn := filepath.Join(dir, "torn")
+	if err := os.WriteFile(torn, body[:len(body)-4], 0o755); err != nil {
+		t.Fatalf("write %s: %v", torn, err)
+	}
+	code, out = runChecksumScript(t, good, asset, torn)
+	if code != 1 || !strings.Contains(out, "checksum mismatch") {
+		t.Errorf("torn download: exit %d, output %q; want exit 1 naming the mismatch", code, out)
+	}
+
+	// A sums file that names no such asset fails rather than skipping: an
+	// asset upstream stopped publishing must not pass unverified.
+	empty := filepath.Join(dir, "other-sums.txt")
+	if err := os.WriteFile(empty, []byte("deadbeef  some-other-asset\n"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", empty, err)
+	}
+	if code, out = runChecksumScript(t, empty, asset, file); code != 1 ||
+		!strings.Contains(out, "names no asset") {
+		t.Errorf("sums without the asset: exit %d, output %q; want exit 1 naming the asset", code, out)
+	}
+
+	// A missing file fails the same way, so a failed download cannot be
+	// mistaken for a verified one.
+	missing := filepath.Join(dir, "absent.txt")
+	if _, err := os.Stat(missing); err == nil {
+		os.Remove(missing)
+	}
+	if code, out = runChecksumScript(t, missing, asset, file); code != 1 {
+		t.Errorf("missing sums file: exit %d, output %q; want exit 1", code, out)
+	}
+
+	// Usage errors are distinct from a failed check, so a mis-wired recipe
+	// call is diagnosable from the exit code alone.
+	if code, out = runChecksumScript(t, good, asset); code != 2 {
+		t.Errorf("wrong argument count: exit %d, output %q; want exit 2", code, out)
 	}
 }

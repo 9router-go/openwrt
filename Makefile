@@ -125,7 +125,10 @@ help:
 # ipk-bins downloads the release binary for every GOOS/GOARCH pair the package
 # needs. The download is cached in dist/ipk-bin so a second run does not fetch
 # it again, and a missing download fails the build rather than silently
-# packaging a stale or absent binary.
+# packaging a stale or absent binary. Every downloaded asset is verified
+# against the release's published SHA256SUMS.txt: `curl -fsSL` fails on an
+# HTTP error but not on a truncated body, and a cache left over from another
+# VERSION used to be repackaged under the new version's name.
 #
 # No `#` comments inside the recipe itself: `make` hands every backslash-
 # continued line to the shell, so a `#` there is *executed*, not a comment — a
@@ -164,21 +167,38 @@ ipk-bins:
 			   exit 1 ;; \
 		esac; \
 	done; \
+	mkdir -p "$(IPK_BIN_DIR)"; \
+	sums=$(IPK_BIN_DIR)/SHA256SUMS.txt; \
+	curl -fsSL -o "$$sums" \
+		"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/SHA256SUMS.txt" \
+		|| { echo "failed to download SHA256SUMS.txt for v$(VERSION) from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
 	for pair in $(IPK_ARCHES); do \
 		target=$${pair%%=*}; go=$${pair##*=}; \
 		case "$$go" in \
-			/*|dist/*|./*) out="$$go" ;; \
-			*) out=$(IPK_BIN_DIR)/$$go ;; \
+			/*|dist/*|./*) out="$$go"; fetched=no ;; \
+			*) out=$(IPK_BIN_DIR)/$$go; fetched=yes ;; \
 		esac; \
 		if [ -x "$$out" ]; then \
-			echo "cached  $$target  ($$go)" ; continue; \
+			echo "cached  $$target  ($$go)"; \
+		else \
+			mkdir -p "$(IPK_BIN_DIR)" "$$(dirname "$$out")"; \
+			echo "fetch  $$target  ($$go, $(VERSION))"; \
+			curl -fsSL -o "$$out" \
+				"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
+				|| { echo "failed to download v$(VERSION) for $$go from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
+			chmod +x "$$out"; \
 		fi; \
-		mkdir -p "$(IPK_BIN_DIR)" "$$(dirname "$$out")"; \
-		echo "fetch  $$target  ($$go, $(VERSION))"; \
-		curl -fsSL -o "$$out" \
-			"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
-			|| { echo "failed to download v$(VERSION) for $$go from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
-		chmod +x "$$out"; \
+		if [ "$$fetched" = yes ]; then \
+			if ! scripts/verify-release-checksums.sh "$$sums" "9router-go-$$go" "$$out"; then \
+				echo "refetch $$target: the cached copy is from another release or the download was truncated" >&2; \
+				rm -f "$$out"; \
+				curl -fsSL -o "$$out" \
+					"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
+					|| { echo "failed to download v$(VERSION) for $$go from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
+				chmod +x "$$out"; \
+				scripts/verify-release-checksums.sh "$$sums" "9router-go-$$go" "$$out"; \
+			fi; \
+		fi; \
 	done
 
 # The download cache is keyed on the ASSET name, not the OpenWrt architecture,
