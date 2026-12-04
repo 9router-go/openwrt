@@ -19,10 +19,30 @@ set -e
 
 RUN_DIR=/var/run
 FAIL_FILE="$RUN_DIR/9router-go-healthcheck.failures"
+# After a watchdog restart the probe stays out of the way until this epoch.
+BACKOFF_FILE="$RUN_DIR/9router-go-healthcheck.backoff"
 THRESHOLD=$(uci -q get 9router-go.main.healthcheck_threshold 2>/dev/null || echo 3)
 TIMEOUT=$(uci -q get 9router-go.main.healthcheck_timeout 2>/dev/null || echo 5)
+BACKOFF=$(uci -q get 9router-go.main.healthcheck_backoff 2>/dev/null || echo 0)
 case "$THRESHOLD" in ''|*[!0-9]*) THRESHOLD=3 ;; esac
 case "$TIMEOUT" in ''|*[!0-9]*) TIMEOUT=5 ;; esac
+case "$BACKOFF" in ''|*[!0-9]*) BACKOFF=0 ;; esac
+
+# A restart is not a recovery. A gateway replaying a large database, or one
+# whose provider stalls on start, needs minutes to answer /health: probing
+# one minute later counts THRESHOLD more failures and restarts it again,
+# every THRESHOLD minutes forever — the restart churn the threshold exists to
+# prevent, with the gateway never given the time to come up. With a backoff
+# set, the restart records the epoch the quiet window ends at and the runs
+# inside it exit 0 without probing; a healthy probe clears it.
+if [ "$BACKOFF" -gt 0 ]; then
+	now=$(date +%s)
+	expiry=$(cat "$BACKOFF_FILE" 2>/dev/null || echo 0)
+	case "$expiry" in ''|*[!0-9]*) expiry=0 ;; esac
+	if [ "$now" -lt "$expiry" ]; then
+		exit 0
+	fi
+fi
 
 healthcheck=$(uci -q get 9router-go.main.healthcheck 2>/dev/null || echo 1)
 [ "$healthcheck" = "0" ] && exit 0
@@ -76,7 +96,7 @@ command -v wget >/dev/null 2>&1 || exit 0
 mkdir -p "$RUN_DIR"
 
 if wget -q -T "$TIMEOUT" -O /dev/null "http://$host:$port/health" 2>/dev/null; then
-	rm -f "$FAIL_FILE"
+	rm -f "$FAIL_FILE" "$BACKOFF_FILE"
 	exit 0
 fi
 
@@ -96,4 +116,7 @@ if [ "$fails" -ge "$THRESHOLD" ]; then
 	logger -t 9router-go "restarting after $fails failed probes"
 	/etc/init.d/9router-go restart >/dev/null 2>&1 || true
 	rm -f "$FAIL_FILE"
+	if [ "$BACKOFF" -gt 0 ]; then
+		printf '%s\n' "$(( $(date +%s) + BACKOFF * 60 ))" > "$BACKOFF_FILE"
+	fi
 fi
