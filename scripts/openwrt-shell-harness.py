@@ -383,7 +383,8 @@ def main():
 
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
                       log_file='', log_format='text',
-                      trust_proxy='0', trusted_proxies=''):
+                      trust_proxy='0', trusted_proxies='',
+                      auto_update_interval_hours='0'):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
@@ -398,21 +399,24 @@ def main():
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
                 "CFG_trusted_proxies=%s\n"
+                "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
                 "CFG_nofile_limit=%s\n" % (port, data_dir, shquote(log_level),
                                            shquote(log_file), shquote(log_format),
                                            open_lan, trust_proxy,
                                            shquote(trusted_proxies),
+                                           shquote(auto_update_interval_hours),
                                            mem_limit, nofile_limit)
             )
 
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
                   log_file='', log_format='text',
-                  trust_proxy='0', trusted_proxies=''):
+                  trust_proxy='0', trusted_proxies='',
+                  auto_update_interval_hours='0'):
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
-                                 trust_proxy, trusted_proxies)
-
+                                 trust_proxy, trusted_proxies,
+                                 auto_update_interval_hours)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -574,6 +578,46 @@ def main():
              "env TRUST_PROXY=true" in r.procd
              and "env TRUSTED_PROXIES=10.0.0.0/8" in r.procd,
              "procd params: %r" % (r.procd,))
+        # 4e. AUTO_UPDATE_INTERVAL_HOURS is the operator-set check cadence,
+        # and its default is the gateway's own interval. The gateway parses
+        # the value with a plain integer parse and applies that default when
+        # the value is absent, zero or not a number, so the same numeric
+        # guard as mem_limit/nofile_limit keeps an operator typo out of the
+        # environment: a zero, empty or malformed option exports nothing, and
+        # 0 means "the gateway's own interval" rather than no interval at all.
+        # The interval only rides along with auto_update=1 on a router, but
+        # the export is independent of it, so the case below pins the value
+        # rather than the switch.
+        r = start(0, "20131", auto_update_interval_hours='24')
+        case("auto_update_interval_hours becomes AUTO_UPDATE_INTERVAL_HOURS",
+             "env AUTO_UPDATE_INTERVAL_HOURS=24" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("the interval leaves AUTO_UPDATE to its own option",
+             "env AUTO_UPDATE=false" in r.procd,
+             "procd params: %r" % (r.procd,))
+        # Zero is the packaged default and the gateway's own fallback, so it
+        # must not be exported as a variable that would then be ignored.
+        r = start(0, "20131", auto_update_interval_hours='0')
+        case("zero interval exports nothing",
+             "AUTO_UPDATE_INTERVAL_HOURS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        # An empty option is a present-but-empty value, which the config stub
+        # does express: `config_get` then returns empty and the numeric guard
+        # turns it into 0, so nothing is exported.
+        r = start(0, "20131", auto_update_interval_hours='')
+        case("empty interval exports nothing",
+             "AUTO_UPDATE_INTERVAL_HOURS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", auto_update_interval_hours='daily')
+        case("malformed interval exports nothing",
+             "AUTO_UPDATE_INTERVAL_HOURS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", auto_update_interval_hours='1.5')
+        case("a fractional interval exports nothing",
+             "AUTO_UPDATE_INTERVAL_HOURS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("malformed interval does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())
