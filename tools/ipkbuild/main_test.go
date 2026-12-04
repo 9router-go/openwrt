@@ -478,6 +478,27 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !bytes.Contains(data["usr/lib/lua/luci/model/cbi/9router-go/main.lua"], []byte("Map(")) {
 		t.Error("CBI model does not build a Map")
 	}
+
+	// The "Backup now" action's wiring: the controller must register the name
+	// (otherwise the button gets a 400), it must run the packaged helper (or
+	// clicking does nothing on the router), and the ACL must grant exec on it
+	// (otherwise rpcd refuses the command). A rename of any of the three
+	// breaks the page silently, so each link is pinned to the shipped bytes.
+	if !bytes.Contains(data["usr/lib/lua/luci/controller/9router-go.lua"], []byte("backup = true")) {
+		t.Error("controller does not register the backup action")
+	}
+	if !bytes.Contains(data["usr/lib/lua/luci/controller/9router-go.lua"], []byte("/usr/bin/9router-go-backup save")) {
+		t.Error("controller does not run /usr/bin/9router-go-backup save")
+	}
+	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("nineRouterGoAction('backup')")) {
+		t.Error("overview.htm has no button posting the backup action")
+	}
+	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("<%:Backup now%>")) {
+		t.Error("overview.htm has no Backup now label")
+	}
+	if !strings.Contains(string(acl), `"/usr/bin/9router-go-backup"`) {
+		t.Errorf("acl does not grant exec on /usr/bin/9router-go-backup:\n%s", acl)
+	}
 }
 
 // TestAbsoluteBaseURL feeds the release layout: the index lives on Pages while
