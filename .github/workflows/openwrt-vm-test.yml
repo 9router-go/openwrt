@@ -284,10 +284,14 @@ jobs:
           while IFS='|' read -r R IMG _; do
             [ -n "${R}" ] || continue
             echo "::group::OpenWrt ${R}"
+            # Tee the suite's output to a file per image so the upload step
+            # below has something to attach. `set -euo pipefail` above is what
+            # makes this safe: the pipeline reports the suite's exit status,
+            # and without pipefail tee's zero would mask every failed image.
             if scripts/python scripts/openwrt-vm-test.py \
                  --image "${IMG}" \
                  --ipk-dir dist/ipk/x86_64 \
-                 --version "${VERSION}"; then
+                 --version "${VERSION}" 2>&1 | tee "vm-test-${R}.log"; then
               echo "OpenWrt ${R}: PASS"
             else
               echo "OpenWrt ${R}: FAIL"
@@ -300,3 +304,26 @@ jobs:
             exit 1
           fi
         timeout-minutes: 40
+      # A run that fails on a boot or lifecycle assertion prints a serial tail
+      # to the job log and stops there. That alone never answers the questions
+      # a red VM run raises: which failure, what did procd/opkg do, was the
+      # guest still alive? This uploads what the boot step already persisted —
+      # the serial log and the QEMU stderr, one set per image — so the run
+      # page carries them after the job ends.
+      # if-no-files-found: warn, not error: this step runs on every failed
+      # job, including builds that died before the VM boot, where no log
+      # exists; it must not turn those failures redder.
+      - name: Upload VM diagnostics on failure
+        if: failure() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-test-diagnostics
+          # Both paths are written by this job's own steps, never invented:
+          # the boot step tees the suite's console — serial log included —
+          # into vm-test-<release>.log, and openwrt-vm-test.py writes QEMU's
+          # stderr (device errors, KVM failures) to /tmp/vm-9router-go/.
+          path: |
+            vm-test-*.log
+            /tmp/vm-9router-go/qemu-*.stderr
+          if-no-files-found: warn
+          retention-days: 14
