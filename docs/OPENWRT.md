@@ -219,6 +219,14 @@ session, so a local reader has an equivalent secret either way; the option does
 not widen the exposure, it just makes the file worth protecting. It is
 world-readable by default, so do not reuse a password from anywhere else.
 
+`jwt_secret` signs every dashboard session. postinst fills it once from
+`/dev/urandom` at install time, and the LuCI page now carries a masked field for
+it: replacing it signs out every open session, which is the point — an operator
+who believes the secret leaked no longer needs a shell to replace it. Leave the
+field empty and the gateway generates its own at each start. The same goes for
+every other UCI option: the LuCI page is the shell-free surface, and the ipkbuild
+test suite fails when a config option has no field on it.
+
 ## Updates: two paths, one version
 
 | Path | Command | When to use |

@@ -478,7 +478,6 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !bytes.Contains(data["usr/lib/lua/luci/model/cbi/9router-go/main.lua"], []byte("Map(")) {
 		t.Error("CBI model does not build a Map")
 	}
-
 	// The "Backup now" action's wiring: the controller must register the name
 	// (otherwise the button gets a 400), it must run the packaged helper (or
 	// clicking does nothing on the router), and the ACL must grant exec on it
@@ -498,6 +497,43 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	}
 	if !strings.Contains(string(acl), `"/usr/bin/9router-go-backup"`) {
 		t.Errorf("acl does not grant exec on /usr/bin/9router-go-backup:\n%s", acl)
+	}
+	// The LuCI form is the only surface an operator who never opens a shell
+	// has, so every option the config ships must have a field in it. The
+	// option list is read from the config the *gateway* package carries
+	// (/etc/config/9router-go, a conffile of the 9router-go package, not of
+	// the luci-app one) rather than hardcoded, so an option added without a
+	// form field fails here — jwt_secret was exactly that gap: postinst fills
+	// it and the gateway signs every dashboard session with it, and the page
+	// offered no way to rotate one that might have leaked.
+	mainBlob, err := os.ReadFile(filepath.Join(dist, "x86_64", "9router-go_1.9.14_x86_64.ipk"))
+	if err != nil {
+		t.Fatalf("read main ipk: %v", err)
+	}
+	mainMembers, err := parseIpk(mainBlob)
+	if err != nil {
+		t.Fatalf("parse main ipk: %v", err)
+	}
+	mainData := untarGz(t, mainMembers[2]["data.tar.gz"])
+	config, ok := mainData["etc/config/9router-go"]
+	if !ok {
+		t.Fatal("gateway package does not ship /etc/config/9router-go")
+	}
+	cbi := string(data["usr/lib/lua/luci/model/cbi/9router-go/main.lua"])
+	for _, line := range strings.Split(string(config), "\n") {
+		opt, found := strings.CutPrefix(strings.TrimSpace(line), "option ")
+		if !found {
+			continue
+		}
+		name, _, _ := strings.Cut(opt, " ")
+		if !strings.Contains(cbi, "\""+name+"\"") {
+			t.Errorf("config option %q has no LuCI form field", name)
+		}
+	}
+	// The secret is a credential and /etc/config is world-readable, so the
+	// field must mask it the way initial_password's does.
+	if !strings.Contains(cbi, "o.password = true") {
+		t.Error("no masked field: the shipped secrets must render as password fields")
 	}
 }
 
