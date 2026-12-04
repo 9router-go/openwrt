@@ -50,6 +50,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -57,7 +58,27 @@ import (
 // tarEpoch pins every member's mtime so two builds of the same input produce
 // identical bytes. An identical repackage then has an identical digest, which
 // makes feed diffs meaningful.
-var tarEpoch = time.Unix(0, 0)
+//
+// It is re-resolved from SOURCE_DATE_EPOCH at the start of run(), so the tool
+// participates in reproducible-builds tooling that already exports it instead
+// of inventing a second, conflicting clock.
+var tarEpoch = time.Unix(defaultTarEpoch, 0)
+
+// defaultTarEpoch is the mtime stamped on every member when nothing names one.
+// Unix epoch 0 is the same constant Debian and OpenWrt use, so a build under a
+// pinned epoch and one without agree.
+const defaultTarEpoch int64 = 0
+
+// resolveTarEpoch maps a SOURCE_DATE_EPOCH value onto the mtime every archive
+// member carries. An empty or malformed value falls back to the default: a
+// packaging run must not fail because a variable it does not own is set oddly.
+func resolveTarEpoch(v string) time.Time {
+	secs, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || secs < 0 {
+		return time.Unix(defaultTarEpoch, 0)
+	}
+	return time.Unix(secs, 0)
+}
 
 // archTarget is one OpenWrt architecture name and the binary that serves it.
 type archTarget struct {
@@ -196,6 +217,10 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 	if len(targets) == 0 {
 		return fmt.Errorf("no -arch given")
 	}
+	// Resolved once per run rather than at package init: the release
+	// environment (and a test) can name the epoch, and a stale init order
+	// would silently ignore it.
+	tarEpoch = resolveTarEpoch(os.Getenv("SOURCE_DATE_EPOCH"))
 	assets, err := loadAssets(srcDir)
 	if err != nil {
 		return err
@@ -597,17 +622,44 @@ type tarEntry struct {
 	data []byte
 }
 
+// tarHeader builds the one header shape every archive this tool writes uses.
+// Nothing the build host knows reaches it: ownership is root, user and group
+// names are empty, and the mtime is tarEpoch. A header carrying a build-user's
+// uid, or the mtime of the downloaded binary, is what makes two builds of the
+// same tag differ byte for byte — and what makes a release asset impossible
+// to re-verify against a local rebuild.
+func tarHeader(name string, typeflag byte, mode, size int64) *tar.Header {
+	return &tar.Header{
+		Name:     name,
+		Typeflag: typeflag,
+		Mode:     mode,
+		Size:     size,
+		ModTime:  tarEpoch,
+		Uid:      0,
+		Gid:      0,
+		Uname:    "",
+		Gname:    "",
+	}
+}
+
 // tarGz builds a gzipped tar and reports the uncompressed size in KiB, which is
 // what Installed-Size means. Directory members are synthesised so the archive
 // also extracts with a plain `tar -xf`, not only through opkg.
 func tarGz(entries []tarEntry) ([]byte, int, error) {
+	// Written in name order, never in the order the caller built the list:
+	// entry order is archive bytes, and a list reordered by a refactor must
+	// not change the artifact.
+	sorted := make([]tarEntry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
+
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
 
-	seen := make(map[string]bool, len(entries))
+	seen := make(map[string]bool, len(sorted))
 	memorySize := 0
-	for _, e := range entries {
+	for _, e := range sorted {
 		for _, dir := range missingParents(e.name, seen) {
 			// Directory members carry the same "./" prefix as the files: an
 			// archive that mixes "usr/" and "./usr/bin/x" extracts correctly
@@ -617,16 +669,12 @@ func tarGz(entries []tarEntry) ([]byte, int, error) {
 			if strings.HasPrefix(e.name, "./") {
 				name = "./" + name
 			}
-			if err := tw.WriteHeader(&tar.Header{
-				Name: name, Typeflag: tar.TypeDir, Mode: 0o755, ModTime: tarEpoch,
-			}); err != nil {
+			if err := tw.WriteHeader(tarHeader(name, tar.TypeDir, 0o755, 0)); err != nil {
 				return nil, 0, fmt.Errorf("tar dir %s: %w", dir, err)
 			}
 			seen[dir] = true
 		}
-		if err := tw.WriteHeader(&tar.Header{
-			Name: e.name, Typeflag: tar.TypeReg, Mode: e.mode, Size: int64(len(e.data)), ModTime: tarEpoch,
-		}); err != nil {
+		if err := tw.WriteHeader(tarHeader(e.name, tar.TypeReg, e.mode, int64(len(e.data)))); err != nil {
 			return nil, 0, fmt.Errorf("tar header %s: %w", e.name, err)
 		}
 		if _, err := tw.Write(e.data); err != nil {
@@ -670,13 +718,7 @@ func writeIpk(members []ipkMember) ([]byte, error) {
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
 	for _, m := range members {
-		hdr := &tar.Header{
-			Name:     "./" + m.name,
-			Mode:     0o644,
-			Size:     int64(len(m.data)),
-			ModTime:  tarEpoch,
-			Typeflag: tar.TypeReg,
-		}
+		hdr := tarHeader("./"+m.name, tar.TypeReg, 0o644, int64(len(m.data)))
 		if err := tw.WriteHeader(hdr); err != nil {
 			return nil, fmt.Errorf("ipk header %s: %w", m.name, err)
 		}
