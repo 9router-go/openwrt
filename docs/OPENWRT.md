@@ -146,6 +146,8 @@ UCI, `/etc/config/9router-go`:
 
 ```sh
 uci set 9router-go.main.port='20130'      # dashboard is served here too
+# a non-numeric or out-of-range port falls back to 20130 with a logd line:
+# procd's respawn turns an unbindable port into a restart loop nobody reads
 uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = LAN-off
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'

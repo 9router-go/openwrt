@@ -41,6 +41,20 @@ start_service() {
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
 	config_get port main port '20130'
+	# A port the gateway cannot bind is a respawn loop: procd restarts, the
+	# process exits, and the only trace is a logd line nobody reads. The health
+	# check already clamps its own copy of the option for the probe URL; this is
+	# the same guard for the service, so the two can never disagree. Clamped
+	# like mem_limit and nofile_limit below, with a line naming the change.
+	case "$port" in
+		''|*[!0-9]*)
+			logger -t "$NAME" "port '$port' is not a number, using 20130"
+			port=20130 ;;
+		esac
+	if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+		logger -t "$NAME" "port $port is outside 1-65535, using 20130"
+		port=20130
+	fi
 	config_get host main host ''
 	config_get data_dir main data_dir '/opt/9router'
 	config_get_bool auto_update main auto_update 0

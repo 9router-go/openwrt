@@ -619,6 +619,29 @@ def main():
         case("malformed interval does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
+        # 4e. the port must be one the gateway can bind. procd's respawn turns
+        # an unbindable port into a restart loop whose only trace is a logd
+        # line nobody reads, and the health check already clamps its own copy
+        # of the option for the probe URL — so the service clamps the same
+        # way and the two can never disagree.
+        r = start(0, "99999")
+        case("an out-of-range port falls back to 20130", "env PORT=20130" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "0")
+        case("port zero falls back to 20130", "env PORT=20130" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "not-a-port")
+        case("a non-numeric port falls back to 20130", "env PORT=20130" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("the port fallback does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start(0, "65535")
+        case("the port ceiling passes through unchanged", "env PORT=65535" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131")
+        case("a valid port passes through unchanged", "env PORT=20131" in r.procd,
+             "procd params: %r" % (r.procd,))
+
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())
         run_dir = os.path.join(tmp, "run")
