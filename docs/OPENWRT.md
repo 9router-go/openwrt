@@ -230,6 +230,7 @@ stops answering is caught by the health check, which is installed automatically:
 uci get 9router-go.main.healthcheck          # 1 (default) or 0
 uci get 9router-go.main.healthcheck_threshold # failures before restart, 3
 uci get 9router-go.main.healthcheck_timeout   # seconds per probe, 5
+uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart, 0
 ```
 
 `sync_cron` is the only thing that writes the once-a-minute probe into
@@ -248,6 +249,19 @@ every `healthcheck_threshold` minutes, bypassing the backoff. It also keeps the
 probe quiet while `9router-go-backup` stops the gateway to copy the database,
 which otherwise counts a deliberate stop as a failure and can restart the service
 mid-copy.
+
+A restart is not a recovery either. A gateway replaying a large database, or one
+whose provider stalls during start, needs minutes to answer `/health`; probing
+one minute after the restart counts `healthcheck_threshold` more failures and
+restarts it again, every `healthcheck_threshold` minutes, forever — the restart
+churn the threshold exists to prevent, with the gateway never given the time to
+come up. `healthcheck_backoff` (minutes, `0` = off, the default) buys that time:
+the restart that reaches the threshold writes the expiry epoch
+(`now + minutes × 60`) into `/var/run/9router-go-healthcheck.backoff`, beside the
+failure counter, and every run before it exits `0` quietly without probing. A
+probe that succeeds clears the marker, so a gateway that came up early is
+monitored again from the next minute. A non-numeric value is ignored, exactly as
+`healthcheck_threshold` and `healthcheck_timeout` already are.
 
 The gate reads `/etc/init.d/9router-go status` and skips only on a verdict that
 names the service stopped (`not running` or `stopped`). Anything else — including

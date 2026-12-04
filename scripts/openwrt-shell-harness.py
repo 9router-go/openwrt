@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 UCI_STUB = r'''import os, re, sys
 
@@ -175,10 +176,13 @@ sys.exit(main(sys.argv))
 UCI_WRAPPER = '''#!/bin/sh
 # A test can force one option value without teaching the stub every
 # config shape: UCI_PORT answers the gateway port lookup, so the health
-# probe can be run against a value uci would never store.
+# probe can be run against a value uci would never store. UCI_BACKOFF answers
+# healthcheck_backoff the same way.
 case "$*" in
   *9router-go.main.port*)
     if [ -n "$UCI_PORT" ]; then printf '%s\n' "$UCI_PORT"; exit 0; fi ;;
+*9router-go.main.healthcheck_backoff*)
+    if [ -n "$UCI_BACKOFF" ]; then printf '%s\n' "$UCI_BACKOFF"; exit 0; fi ;;
 esac
 exec "{python}" "{stub}" "$@"
 '''
@@ -630,6 +634,115 @@ def main():
         probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
         case("a non-numeric port falls back to the default URL",
              probed.endswith(":20130/health"), "probed: %r" % (probed,))
+        # 7d. healthcheck_backoff: a watchdog restart buys the gateway minutes
+        # of quiet. Without it, the probe runs one minute after the restart,
+        # counts healthcheck_threshold more failures, and restarts the gateway
+        # again — every threshold minutes forever, on a box that was never
+        # given the time to become healthy. The option is minutes; the marker
+        # holds the epoch the window ends at, written beside the failure
+        # counter. UCI_BACKOFF answers the option lookup (as UCI_PORT does for
+        # the port) so the value reaches the real script text.
+        backoff_file = os.path.join(run_dir, "9router-go-healthcheck.backoff")
+        wget_args = status + ".args"
+
+        def backoff_state():
+            for path in (backoff_file, counter, wget_args):
+                if os.path.exists(path):
+                    os.remove(path)
+
+        def arm_backoff(seconds_from_now):
+            # The marker is an epoch, exactly as the script writes it.
+            write(backoff_file, str(int(time.time()) + seconds_from_now), 0o644)
+
+        # (a) inside the window the probe does not fire: no wget is recorded
+        # and the failure counter is untouched, so the restart that just
+        # happened is not counted against the gateway a second time.
+        backoff_state()
+        env5 = dict(env2)
+        env5["UCI_BACKOFF"] = "10"
+        arm_backoff(600)
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], env5)
+        case("a live backoff window suppresses the probe",
+             r.returncode == 0 and not os.path.exists(wget_args)
+             and not os.path.exists(counter),
+             "rc %d, wget %r, counter %r" % (
+                 r.returncode, os.path.exists(wget_args),
+                 open(counter).read() if os.path.exists(counter) else None))
+        # (b) the probe resumes once the window passes. The window here is two
+        # seconds rather than a minute so the wait stays inside a fast gate;
+        # the marker the script compares against is the same one a real
+        # restart leaves behind.
+        backoff_state()
+        arm_backoff(2)
+        write(status, "1\n", 0o644)
+        run([sh, hc_path], env5)
+        suppressed = not os.path.exists(wget_args) and not os.path.exists(counter)
+        time.sleep(3)
+        r = run([sh, hc_path], env5)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("the probe resumes once the window passes",
+             r.returncode == 0 and suppressed and got == "1"
+             and os.path.exists(wget_args),
+             "rc %d, suppressed %r, counter %r, wget %r" % (
+                 r.returncode, suppressed, got, os.path.exists(wget_args)))
+        # (c) a probe that succeeds clears the marker, so a gateway that came
+        # up early is monitored again from the next minute instead of staying
+        # quiet until a window it no longer needs. The window elapses first,
+        # as in (b), so the probe that succeeds is one the script actually ran.
+        backoff_state()
+        arm_backoff(2)
+        write(status, "1\n", 0o644)
+        run([sh, hc_path], env5)
+        time.sleep(3)
+        write(status, "0\n", 0o644)
+        r = run([sh, hc_path], env5)
+        case("a successful probe clears the backoff marker",
+             r.returncode == 0 and os.path.exists(wget_args)
+             and not os.path.exists(backoff_file) and not os.path.exists(counter),
+             "rc %d, wget %r, marker %r, counter %r" % (
+                 r.returncode, os.path.exists(wget_args),
+                 open(backoff_file).read() if os.path.exists(backoff_file) else None,
+                 open(counter).read() if os.path.exists(counter) else None))
+        # (d) a malformed value is ignored like threshold and timeout: the
+        # numeric guard has to run before the comparison, both because
+        # `set -e` would abort the probe on the first run and because a value
+        # that does not parse must not read as a live window.
+        backoff_state()
+        env6 = dict(env2)
+        env6["UCI_BACKOFF"] = "ten"
+        arm_backoff(600)
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], env6)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("a non-numeric backoff is ignored",
+             r.returncode == 0 and got == "1" and os.path.exists(wget_args),
+             "rc %d, counter %r, wget %r" % (
+                 r.returncode, got, os.path.exists(wget_args)))
+        # (e) the path a real box takes: three failures, the restart, and then
+        # a window of quiet. This pins the marker the script itself writes, so
+        # the arithmetic and the printf are covered rather than only the read.
+        backoff_state()
+        env7 = dict(env2)
+        env7["UCI_BACKOFF"] = "10"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(3):
+            run([sh, hc_path], env7)
+        armed = open(backoff_file).read().strip() if os.path.exists(backoff_file) else ""
+        # Drop what the three failing probes recorded, so the next case can
+        # tell "no probe" from "a probe that ran a second ago".
+        for path in (wget_args, counter):
+            if os.path.exists(path):
+                os.remove(path)
+        r = run([sh, hc_path], env7)
+        case("a watchdog restart arms the backoff window",
+             r.returncode == 0 and "x" in open(restart_log).read()
+             and armed.isdigit() and int(armed) > int(time.time())
+             and not os.path.exists(wget_args) and not os.path.exists(counter),
+             "rc %d, marker %r, restarted %r, wget %r, counter %r" % (
+                 r.returncode, armed, open(restart_log).read().strip(),
+                 os.path.exists(wget_args), os.path.exists(counter)))
         # 8. 9router-go-backup and the SQLite WAL.
         #
         # The gateway sets `journal_mode = WAL` (internal/db/client.go), which is

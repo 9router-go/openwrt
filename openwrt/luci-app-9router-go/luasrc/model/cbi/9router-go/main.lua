@@ -66,6 +66,12 @@ o.datatype = "uinteger"
 o.placeholder = "5"
 o:depends("healthcheck", "1")
 
+o = s:option(Value, "healthcheck_backoff", translate("Back off after a restart (minutes)"),
+	translate("Minutes the probe stays quiet after it has restarted the gateway, so one that needs minutes to become healthy is not restarted again while it comes up. 0 probes from the next minute, as before."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+o:depends("healthcheck", "1")
+
 o = s:option(Flag, "open_lan", translate("Open LAN firewall"),
 	translate("Allow the dashboard to be reached from the LAN. Disable this to keep it accessible only from the router itself."))
 o.default = "0"
