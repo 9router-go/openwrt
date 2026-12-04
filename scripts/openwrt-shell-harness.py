@@ -373,7 +373,8 @@ def main():
             text = text.replace("/etc/init.d/9router-go", sh_path(initd_stub))
             return text
 
-        def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info'):
+        def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
+                      log_file='', log_format='text'):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
@@ -382,15 +383,20 @@ def main():
                 "CFG_auto_update=0\n"
                 "CFG_jwt_secret=''\n"
                 "CFG_log_level=%s\n"
+                "CFG_log_file=%s\n"
+                "CFG_log_format=%s\n"
                 "CFG_healthcheck=1\n"
                 "CFG_open_lan=%s\n"
                 "CFG_mem_limit=%s\n"
                 "CFG_nofile_limit=%s\n" % (port, data_dir, shquote(log_level),
+                                           shquote(log_file), shquote(log_format),
                                            open_lan, mem_limit, nofile_limit)
             )
 
-        def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info'):
-            injected = _injected(port, open_lan, mem_limit, nofile_limit, log_level)
+        def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
+                  log_file='', log_format='text'):
+            injected = _injected(port, open_lan, mem_limit, nofile_limit,
+                                 log_level, log_file, log_format)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -490,6 +496,31 @@ def main():
              "procd params: %r" % (r.procd,))
         case("empty log_level does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 4d. LOG_FILE and LOG_FORMAT are opt-in: the default is stdout, which
+        # procd pipes into logd, so a config that never asked for a file must
+        # not get one. LOG_FORMAT is only passed through when it names a
+        # format the gateway has — a typo reads like an absent option rather
+        # than an unknown value the gateway has to reject.
+        r = start(0, "20131", log_file='/tmp/9router.log')
+        case("log_file becomes LOG_FILE", "env LOG_FILE=/tmp/9router.log" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", log_file='')
+        case("empty log_file exports nothing", "LOG_FILE" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", log_format='json')
+        case("log_format json becomes LOG_FORMAT", "env LOG_FORMAT=json" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", log_format='text')
+        case("log_format text becomes LOG_FORMAT", "env LOG_FORMAT=text" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", log_format='xml')
+        case("an unknown log_format exports nothing", "LOG_FORMAT" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        # No "empty log_format" case: the harness's config_get stub reads an
+        # option through ${CFG_x:-default}, which cannot express a value that
+        # is present and empty. On a router `config_get log_format main
+        # log_format 'text'` with an empty option returns empty, and the case
+        # gate above then exports nothing — the same path the xml case pins.
 
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())

@@ -142,10 +142,21 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
+uci set 9router-go.main.log_format='text'   # text or json, empty keeps the default
+uci set 9router-go.main.log_file=''         # empty = stdout, which procd pipes into logd
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
+
+The log options are opt-in on purpose. The default keeps the process's stdout,
+which procd pipes into logd, so `logread` sees the gateway with no extra file
+anywhere. `log_file` is for operators who want the gateway's own file
+(`tail -f`, logrotate habits, a shared mount); prefer `/tmp` — it is tmpfs, and
+a path on flash is a wear decision the operator should make knowingly.
+`log_format` is `text` (what logd and the LuCI log view read) or `json` (for
+shipping the file into a collector); any other value is ignored, so a typo reads
+like an absent option rather than an unknown value at the gateway.
 
 The same settings appear in LuCI under **Services → 9router-go**, plus a status
 badge, a dashboard link that uses the router's own hostname, and

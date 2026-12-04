@@ -41,6 +41,15 @@ start_service() {
 	config_get_bool healthcheck main healthcheck 1
 	config_get_bool open_lan main open_lan 0
 	config_get log_level main log_level ''
+	# A log file the gateway writes itself, next to the database. procd already
+	# pipes the process's stdout into logd through `stdout 1`, so this is for
+	# operators who want the gateway's own file (logrotate habits, tail -f on a
+	# shared mount). Empty leaves the default: stdout only. A path on flash is
+	# a wear decision, so the comment says so and the docs name /tmp first.
+	config_get log_file main log_file ''
+	# text (the gateway default) or json. JSON is for an operator shipping the
+	# file into a collector; text is what logd and the LuCI log view read.
+	config_get log_format main log_format 'text'
 	config_get mem_limit main mem_limit '0'
 	config_get nofile_limit main nofile_limit '4096'
 
@@ -78,6 +87,16 @@ start_service() {
 	# not the same contract as an unset one.
 	if [ -n "$log_level" ]; then
 		procd_set_param env LOG_LEVEL="$log_level"
+	fi
+	# Both are opt-in on purpose: the default is stdout, which procd hands to
+	# logd, and an operator who never asked for a file must not get one. LOG_FORMAT
+	# is passed through only when it names a format the gateway has, so a typo
+	# reads like an absent option instead of an unknown value at the gateway.
+	case "$log_format" in
+		text|json) procd_set_param env LOG_FORMAT="$log_format" ;;
+	esac
+	if [ -n "$log_file" ]; then
+		procd_set_param env LOG_FILE="$log_file"
 	fi
 	if [ "$auto_update" -eq 1 ]; then
 		procd_set_param env AUTO_UPDATE="true"
