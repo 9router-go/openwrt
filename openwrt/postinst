@@ -102,6 +102,11 @@ want=1
 [ "$healthcheck" = "0" ] && want=0
 /etc/init.d/9router-go sync_cron "$want" >/dev/null 2>&1 || true
 
+# Scheduled backup: the same shape, the other entry. The init script reads
+# backup_schedule and backup_time itself, so install passes 1 (which installs
+# nothing when the schedule is off) and removal passes 0.
+/etc/init.d/9router-go sync_backup_cron 1 >/dev/null 2>&1 || true
+
 # Start the service through the init script rather than invoking the binary
 # directly: start_service reads open_lan and other UCI settings, and applies
 # the LAN firewall rule when the option is set.

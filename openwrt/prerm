@@ -19,6 +19,12 @@
 # for other purposes survive.
 /etc/init.d/9router-go sync_cron 0 >/dev/null 2>&1 || true
 
+# The scheduled backup's entry goes the same way. A leftover backup job on a
+# box with the package removed writes into /etc/9router-go/backup, which
+# prerm keeps, so the copies pile up forever with nothing left running to
+# prune them.
+/etc/init.d/9router-go sync_backup_cron 0 >/dev/null 2>&1 || true
+
 # Remove the LAN firewall rule the init script installed. All matches are
 # deleted, not just the first: a config carrying duplicates from an older
 # package must not be left reachable from the LAN after removal.

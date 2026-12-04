@@ -570,6 +570,80 @@ def main():
         case("sync_cron is declared in EXTRA_COMMANDS",
              "EXTRA_COMMANDS" in body and "sync_cron" in body.split("EXTRA_COMMANDS")[1][:80],
              "rc.common would drop sync_cron to help")
+        # 7a'. the scheduled backup's entry, owned by the init script the same
+        # way: one line carrying the helper's path, rewritten not appended,
+        # removed when the schedule is off or the package is removed.
+        case("sync_backup_cron is declared in EXTRA_COMMANDS",
+             "EXTRA_COMMANDS" in body and "sync_backup_cron" in body.split("EXTRA_COMMANDS")[1][:120],
+             "rc.common would drop sync_backup_cron to help")
+
+        def backup_cron_command(action, *args, **overrides):
+            # Same dispatch shape as init_command: rc.common shifts the command
+            # name away, so the requested state lands in $1.
+            injected = dict(
+                schedule="daily",
+                btime="03:30",
+                healthcheck=0,
+            )
+            injected.update(overrides)
+            path = os.path.join(tmp, "cmd_backup_cron.sh")
+            write(path, prelude
+                  + _injected("20130", 0)
+                  + "CFG_healthcheck=%s\n" % injected["healthcheck"]
+                  + "CFG_backup_schedule=%s\n" % shquote(injected["schedule"])
+                  + "CFG_backup_time=%s\n" % shquote(injected["btime"])
+                  + retarget(body)
+                  + '\ninitscript="$1"\naction="$2"\nshift 2\n"$action" "$@"\n')
+            return run([sh, path, "9router-go", action] + list(args), env, cwd=tmp)
+
+        backup_cron_command("sync_backup_cron", "1")
+        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        case("sync_backup_cron installs the daily entry",
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             "lines: %r" % (lines,))
+        backup_cron_command("sync_backup_cron", "1")
+        lines = [l for l in open(crontab) if "9router-go-backup" in l]
+        case("sync_backup_cron is idempotent", len(lines) == 1,
+             "lines: %r" % (lines,))
+        case("sync_backup_cron keeps the operator's own cron jobs",
+             "operator-job" in open(crontab).read(), "operator job lost")
+        # weekly moves the day-of-week field, and the time is taken from
+        # backup_time: a schedule an operator can read is one they can type.
+        backup_cron_command("sync_backup_cron", "1", schedule="weekly", btime="23:05")
+        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        case("a weekly schedule runs on Sunday",
+             lines == ["5 23 * * 0 /usr/bin/9router-go-backup scheduled"],
+             "lines: %r" % (lines,))
+        # off installs nothing, and any other value is treated as off rather
+        # than as a schedule nobody defined.
+        backup_cron_command("sync_backup_cron", "1", schedule="hourly")
+        case("an unknown schedule installs no entry",
+             "9router-go-backup" not in open(crontab).read(),
+             "crontab: %r" % (open(crontab).read(),))
+        # A malformed time falls back to 03:30 instead of disabling the
+        # schedule, and a missing colon falls back the same way.
+        backup_cron_command("sync_backup_cron", "1", btime="2500")
+        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        case("a malformed backup_time falls back to 03:30",
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             "lines: %r" % (lines,))
+        backup_cron_command("sync_backup_cron", "1", btime="aa:bb")
+        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        case("a non-numeric backup_time falls back to 03:30",
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             "lines: %r" % (lines,))
+        backup_cron_command("sync_backup_cron", "0")
+        case("sync_backup_cron 0 removes the entry",
+             "9router-go-backup" not in open(crontab).read(),
+             "crontab: %r" % (open(crontab).read(),))
+        # The default schedule installs nothing on a config that predates the
+        # options: an upgrade must not start writing backups nobody asked for.
+        write(crontab, "*/5 * * * * /usr/bin/operator-job\n", 0o644)
+        backup_cron_command("sync_backup_cron", "1", schedule="", btime="")
+        case("an absent schedule installs nothing",
+             "9router-go-backup" not in open(crontab).read(),
+             "crontab: %r" % (open(crontab).read(),))
+        write(crontab, "*/5 * * * * /usr/bin/operator-job\n", 0o644)
         # 7b. a deliberately stopped service is not a failure. backup stops
         # the gateway to copy the database; counting that as a failed probe
         # could reach the threshold and restart it mid-copy.
@@ -816,6 +890,106 @@ def main():
              os.path.exists(db_file + "-wal")
              and open(db_file + "-wal").read() == "frames-from-the-backup\n",
              "wal: %r" % (os.path.exists(db_file + "-wal"),))
+        # 8e. the scheduled path: one timestamped copy per cron run, then the
+        # prune. The copy must be identical in behaviour to `save` (stop, WAL,
+        # uploads), because a backup nobody verified restoring is a story, not
+        # a backup. The prune must keep the NEWEST copies — a rotation that
+        # deletes the wrong end destroys the only recent copy.
+        write(db_file, "checkpointed\n", 0o644)
+        if os.path.exists(db_file + "-wal"):
+            os.remove(db_file + "-wal")
+        backup_dir = os.path.dirname(out)
+
+        def set_uci_option(name, value):
+            # Rewrite one option in the stub's db without duplicating the row:
+            # the stub answers a get with the FIRST match, so an append-based
+            # override would leave the earlier value winning.
+            rows = [l.rstrip("\n") for l in open(db) if l.strip()]
+            rows = [l for l in rows if not l.startswith("main.%s=" % name)]
+            rows.append("main.%s=%s" % (name, value))
+            with open(db, "w") as fh:
+                for l in rows:
+                    fh.write(l + "\n")
+
+        run([sh, bk_path, "scheduled"], helper_env, cwd=tmp)
+        scheduled = sorted(
+            p for p in os.listdir(backup_dir)
+            if p.startswith("data-") and p.endswith(".sqlite")
+        )
+        case("scheduled writes a timestamped copy",
+             len(scheduled) == 1
+             and open(os.path.join(backup_dir, scheduled[0])).read() == "checkpointed\n",
+             "files: %r" % (scheduled,))
+        # The timestamp is minute-resolution, so a second run inside the same
+        # minute overwrites the same file rather than stacking a duplicate.
+        run([sh, bk_path, "scheduled"], helper_env, cwd=tmp)
+        scheduled = sorted(
+            p for p in os.listdir(backup_dir)
+            if p.startswith("data-") and p.endswith(".sqlite")
+        )
+        case("a second scheduled run in the same minute keeps one copy",
+             len(scheduled) == 1, "files: %r" % (scheduled,))
+        # The prune cases below own the directory from here: the live copy is
+        # removed so the rotation is asserted against a known set of names,
+        # and the stub db carries no backup_keep yet, which is the default-7
+        # path an upgraded config takes. Guarded, so a script without the
+        # `scheduled` subcommand fails the cases below instead of aborting
+        # the run here.
+        if scheduled:
+            os.remove(os.path.join(backup_dir, scheduled[0]))
+        # prune with the keep option absent keeps the default 7, and with it
+        # set keeps exactly the newest N, deleting the -wal and uploads
+        # siblings of every copy it removes. The manual `save` target must
+        # never be touched: the glob cannot match it, and that is the only
+        # thing keeping the operator's own named copy alive across a rotation.
+        write(out, "manual-save-target\n", 0o644)
+        for day in range(1, 10):
+            stem = os.path.join(backup_dir, "data-2020010%d-0300.sqlite" % day)
+            write(stem, "copy-%d\n" % day, 0o644)
+            write(stem + "-wal", "wal-%d\n" % day, 0o644)
+            write(stem + ".uploads.tar", "", 0o644)
+        run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        case("prune with no keep option keeps the default 7",
+             left == sorted(
+                 "data-2020010%d-0300.sqlite%s" % (d, suffix)
+                 for d in range(3, 10)
+                 for suffix in ("", "-wal", ".uploads.tar")
+             ),
+             "left: %r" % (left,))
+        case("prune never touches the manual save target",
+             os.path.exists(out) and open(out).read() == "manual-save-target\n",
+             "manual target: %r" % (open(out).read() if os.path.exists(out) else None,))
+        set_uci_option("backup_keep", "2")
+        run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        case("prune keeps exactly backup_keep newest copies",
+             left == sorted(
+                 "data-2020010%d-0300.sqlite%s" % (d, suffix)
+                 for d in (8, 9)
+                 for suffix in ("", "-wal", ".uploads.tar")
+             ),
+             "left: %r" % (left,))
+        # A malformed keep value is ignored like every other numeric guard in
+        # the package: rotation must not stop, and it must not delete
+        # everything either.
+        set_uci_option("backup_keep", "lots")
+        r = run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        case("a malformed backup_keep falls back to the default",
+             r.returncode == 0 and len(left) == 6,
+             "exit %d, left %d" % (r.returncode, len(left)))
+        # A keep of zero would delete every copy, so it is clamped to one:
+        # the operator asked for a rotation, not for no backups at all.
+        set_uci_option("backup_keep", "0")
+        run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        case("a zero backup_keep is clamped to one",
+             left == sorted(
+                 "data-20200109-0300.sqlite%s" % suffix
+                 for suffix in ("", "-wal", ".uploads.tar")
+             ),
+             "left: %r" % (left,))
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is

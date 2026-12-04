@@ -7,8 +7,14 @@
 # capture a half-written page, and `sqlite3` is not installed on most images.
 #
 #   9router-go-backup save [file]     default: /etc/9router-go/backup/data.sqlite
+#   9router-go-backup scheduled       timestamped save + prune (run by cron)
+#   9router-go-backup prune           keep only the newest N scheduled copies
 #   9router-go-backup restore [file]
 #   9router-go-backup list
+#
+# `scheduled` is what the cron entry the init script installs calls: it writes
+# $BACKUP_DIR/data-<YYYYMMDD-HHMM>.sqlite and then prunes to the
+# `backup_keep` newest copies. `restore` reads any of them.
 #
 # /etc/9router-go is listed in this package's keep.d drop-in, so the default
 # backup location survives a firmware upgrade that keeps settings.
@@ -51,6 +57,14 @@ file_size() {
 
 do_save() {
 	out="${1:-$DEFAULT_FILE}"
+	copy_state "$out"
+}
+
+# copy_state writes the database, its uncheckpointed -wal, and the uploads
+# archive to one target. Both the manual `save` and the cron-driven
+# `scheduled` go through this, so the WAL and media handling exists once.
+copy_state() {
+	out="$1"
 	mkdir -p "$(dirname "$out")"
 	if [ ! -f "$db" ]; then
 		echo "9router-go-backup: no database at $db" >&2
@@ -108,6 +122,53 @@ do_save() {
 	fi
 	[ "$was_running" -eq 1 ] && start_service
 	echo "9router-go-backup: saved $(file_size "$out") to $out"
+}
+
+# do_scheduled is what the cron entry runs: a timestamped copy, then the
+# prune. The timestamp is minute-resolution (`date +%Y%m%d-%H%M`), which is
+# the coarsest a cron job can be asked for anyway; two runs inside the same
+# minute overwrite the same file, which is the correct outcome.
+do_scheduled() {
+	mkdir -p "$BACKUP_DIR"
+	stamp=$(date +%Y%m%d-%H%M 2>/dev/null) || stamp=""
+	if [ -z "$stamp" ]; then
+		echo "9router-go-backup: date +%Y%m%d-%H%M is not available" >&2
+		exit 1
+	fi
+	out="$BACKUP_DIR/data-$stamp.sqlite"
+	copy_state "$out"
+	do_prune
+}
+
+# do_prune keeps the newest `backup_keep` scheduled copies. The glob names a
+# fixed-width timestamp, so the shell's lexicographic order is the
+# chronological one in any locale; the manual `save` target (data.sqlite)
+# and the .before-restore copies deliberately do not match the glob.
+do_prune() {
+	keep=$(uci -q get 9router-go.main.backup_keep 2>/dev/null || echo 7)
+	case "$keep" in ''|*[!0-9]*) keep=7 ;; esac
+	if [ "$keep" -lt 1 ]; then keep=1; fi
+	total=0
+	for f in "$BACKUP_DIR"/data-*.sqlite; do
+		[ -f "$f" ] || continue
+		total=$((total + 1))
+	done
+	extra=$((total - keep))
+	if [ "$extra" -le 0 ]; then
+		echo "9router-go-backup: $total scheduled copies in $BACKUP_DIR, keeping $keep"
+		return 0
+	fi
+	i=0
+	removed=0
+	for f in "$BACKUP_DIR"/data-*.sqlite; do
+		[ -f "$f" ] || continue
+		i=$((i + 1))
+		if [ "$i" -le "$extra" ]; then
+			rm -f "$f" "$f-wal" "$f.uploads.tar"
+			removed=$((removed + 1))
+		fi
+	done
+	echo "9router-go-backup: pruned $removed, kept the newest $keep in $BACKUP_DIR"
 }
 
 do_restore() {
@@ -169,10 +230,12 @@ do_list() {
 
 case "$1" in
 	save) shift; do_save "$@" ;;
+	scheduled) do_scheduled ;;
+	prune) do_prune ;;
 	restore) shift; do_restore "$@" ;;
 	list) do_list ;;
 	*)
-		echo "usage: 9router-go-backup {save [file] | restore [file] | list}" >&2
+		echo "usage: 9router-go-backup {save [file] | scheduled | prune | restore [file] | list}" >&2
 		exit 1
 		;;
 esac
