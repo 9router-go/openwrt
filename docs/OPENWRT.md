@@ -320,6 +320,30 @@ archived to `<file>.uploads.tar` beside it and restored from the same path by
 `tar` is absent the media is skipped with a message and the database backup still
 succeeds.
 
+### Scheduled backups
+
+Backups also run themselves, off by default:
+
+```sh
+uci set 9router-go.main.backup_schedule='daily'   # off (default) | daily | weekly
+uci set 9router-go.main.backup_time='03:30'       # HH:MM; a bad value falls back to 03:30
+uci set 9router-go.main.backup_keep='7'           # how many copies to keep
+uci commit 9router-go
+/etc/init.d/9router-go sync_backup_cron 1         # or just restart; install runs it too
+```
+
+The init script owns one cron entry, the same way it owns the health-check one:
+it writes `MM HH * * * /usr/bin/9router-go-backup scheduled` (`* * 0` for
+weekly), compares before writing, and `prerm` removes it. Each run writes
+`/etc/9router-go/backup/data-<YYYYMMDD-HHMM>.sqlite` — stopping the gateway and
+carrying the `-wal` and the uploads archive exactly like `save` does — and then
+prunes to the newest `backup_keep` copies. `9router-go-backup prune` does the
+pruning on its own, and `restore` reads any timestamped copy. The manual
+`save <file>` target is never pruned.
+
+The schedule is off by default because a router's flash is finite: one database
+copy per day is a few hundred kilobytes, which is why `backup_keep` exists.
+
 `/etc/9router-go` survives sysupgrade with "keep settings", so the default backup
 location comes back after the flash. Copy the file off the device before
 overwriting the firmware anyway.

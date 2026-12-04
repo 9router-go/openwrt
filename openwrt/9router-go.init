@@ -14,22 +14,27 @@ USE_PROCD=1
 NAME=9router-go
 PROG=/usr/bin/$NAME
 HEALTHCHECK=/usr/bin/9router-go-healthcheck
+BACKUP_HELPER=/usr/bin/9router-go-backup
 PIDFILE=/var/run/$NAME.pid
 RULE_NAME=9router-go-allow-lan
-# sync_cron is the package's only owner of the health-check cron entry.
+# sync_cron and sync_backup_cron are the package's only owners of the two cron
+# entries (the health check and the scheduled backup).
 # postinst and prerm used to rewrite /etc/crontabs/root themselves, which
 # meant the same job existed three times: their copies rewrote the file and
 # restarted cron on every install or removal, while this script compared
-# first and skipped the flash write when nothing changed. Declaring it in
-# EXTRA_COMMANDS is what makes `9router-go sync_cron <0|1>` dispatch here
+# first and skipped the flash write when nothing changed. Declaring them in
+# EXTRA_COMMANDS is what makes `9router-go sync_cron <0|1>` and
+# `9router-go sync_backup_cron <0|1>` dispatch here
 # (rc.common: ALL_COMMANDS="${ALL_COMMANDS} ${EXTRA_COMMANDS}").
-EXTRA_COMMANDS="sync_cron status"
+EXTRA_COMMANDS="sync_cron status sync_backup_cron"
 EXTRA_HELP="	sync_cron <0|1>	Install or remove the health-check cron entry
+	sync_backup_cron <0|1>	Install or remove the scheduled-backup cron entry
 	status	Print running or not running"
 
 start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
 	local mem_limit nofile_limit
+	local backup_schedule backup_time
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -151,6 +156,13 @@ start_service() {
 		cron_sync 0
 	fi
 
+	# The scheduled backup follows its own two options, with the same
+	# compare-before-write behaviour as the health-check entry: the file is
+	# rewritten and cron restarted only when the cached line is wrong.
+	config_get backup_schedule main backup_schedule 'off'
+	config_get backup_time main backup_time '03:30'
+	backup_cron_sync "$backup_schedule" "$backup_time"
+
 	# The LAN rule follows open_lan in both directions. Leaving the ACCEPT rule
 	# behind after open_lan=0 would keep the dashboard reachable from the LAN,
 	# which is the opposite of what the operator asked for.
@@ -188,23 +200,28 @@ status() {
 # `initscript=$1; action=$2; shift 2; …; $action "$@"`, so the command name is
 # shifted away before the call and the requested state lands in $1.
 sync_cron() {
-	cron_sync "$1"
+cron_set "$HEALTHCHECK" "$1" "* * * * * $HEALTHCHECK"
 }
-# cron_sync installs (want=1) or removes (want=0) the healthcheck cron line.
-# It compares the result with the current table first: writing /etc/crontabs/root
-# and restarting cron on every boot is needless flash wear and needless work.
-cron_sync() {
-	local want="$1" tmp
+
+# cron_set installs (want=1) or removes (want=0) the one line this package
+# owns that carries $1's marker. It compares the result with the current
+# table first: writing /etc/crontabs/root and restarting cron on every boot
+# is needless flash wear and needless work. The two cron owners (the health
+# probe and the scheduled backup) share this one implementation so the
+# idempotency that was missing when each copy rewrote the file itself cannot
+# come back.
+cron_set() {
+	local marker="$1" want="$2" line="$3" tmp
 	[ -d /etc/crontabs ] || return 0
 	tmp=/etc/crontabs/root.9router-go.tmp
 	if [ -f /etc/crontabs/root ]; then
-		grep -vF "$HEALTHCHECK" /etc/crontabs/root > "$tmp" 2>/dev/null || true
+		grep -vF "$marker" /etc/crontabs/root > "$tmp" 2>/dev/null || true
 	else
 		: > "$tmp"
 	fi
-	if [ "$want" -eq 1 ]; then
-		printf '* * * * * %s\n' "$HEALTHCHECK" >> "$tmp"
-	fi
+	case "$want" in
+	1) printf '%s\n' "$line" >> "$tmp" ;;
+	esac
 	# cmp is a busybox applet present in every image this package targets; if
 	# it is missing, fall through and rewrite, which is always correct.
 	if [ -f /etc/crontabs/root ] && cmp -s "$tmp" /etc/crontabs/root 2>/dev/null; then
@@ -213,6 +230,57 @@ cron_sync() {
 	fi
 	mv -f "$tmp" /etc/crontabs/root
 	/etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+
+# backup_cron_line renders the schedule as a cron line, or nothing when the
+# schedule is off. `backup_time` is HH:MM because that is the form an
+# operator can read and type; a malformed value falls back to 03:30 rather
+# than silently disabling the schedule — the same guard shape the health
+# check's threshold and timeout use.
+backup_cron_line() {
+	local schedule="$1" hhmm="$2" dow="*" hh mm
+	case "$schedule" in
+		daily) ;;
+		weekly) dow=0 ;;
+		*) echo ""; return 0 ;;
+	esac
+	case "$hhmm" in
+	*:*) hh=${hhmm%%:*}; mm=${hhmm##*:} ;;
+	*) hh=03; mm=30 ;;
+	esac
+	case "$hh" in ''|*[!0-9]*) hh=03 ;; esac
+	case "$mm" in ''|*[!0-9]*) mm=30 ;; esac
+	if [ "$hh" -gt 23 ]; then hh=03; fi
+	if [ "$mm" -gt 59 ]; then mm=30; fi
+	# One leading zero is dropped per field: `03:30` is the form an
+	# operator types, `3 30` is the form every other crontab line uses.
+	hh="${hh#0}"
+	mm="${mm#0}"
+	printf '%s %s * * %s %s scheduled\n' "$mm" "$hh" "$dow" "$BACKUP_HELPER"
+}
+
+# sync_backup_cron is the rc.common entry point for the scheduled backup.
+# want=1 installs the line the current UCI options describe (and removes it
+# when the schedule is off), want=0 removes it. postinst and prerm call it
+# beside the health-check's sync_cron, for the same reason: one owner per
+# entry, one idempotent write path.
+sync_backup_cron() {
+	local want="$1" schedule hhmm line
+	case "$want" in
+	1)
+		config_get schedule main backup_schedule 'off'
+		config_get hhmm main backup_time '03:30'
+		line=$(backup_cron_line "$schedule" "$hhmm")
+		if [ -n "$line" ]; then
+			cron_set "$BACKUP_HELPER" 1 "$line"
+		else
+			cron_set "$BACKUP_HELPER" 0 ""
+		fi
+		;;
+	*)
+		cron_set "$BACKUP_HELPER" 0 ""
+		;;
+	esac
 }
 
 # firewall_rule_ids prints the section ids of every firewall rule this package
