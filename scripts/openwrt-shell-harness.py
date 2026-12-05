@@ -199,6 +199,9 @@ exit "$(cat "$WGET_STATUS")"
 '''
 
 LOGGER_WRAPPER = '''#!/bin/sh
+# Recorded, not discarded: a warning specified as "log plus echo" has to prove
+# both halves, and the echo half alone is what a failed check saw before.
+printf '%s\n' "$*" >> "$LOGGER_FILE"
 exit 0
 '''
 
@@ -292,6 +295,7 @@ def main():
         wget = os.path.join(bindir, "wget")
         write(wget, WGET_WRAPPER)
         logger_stub = os.path.join(bindir, "logger")
+        logger_file = os.path.join(tmp, "logger.log")
         write(logger_stub, LOGGER_WRAPPER)
 
         db = os.path.join(tmp, "uci.db")
@@ -325,6 +329,22 @@ def main():
         # The health-check cron entry lives in /etc/crontabs/root; pointing the
         # scripts at a temp directory is what lets a case assert the file.
         crontab_dir = os.path.join(tmp, "crontabs")
+        # The cron service script and the rc.d dir it is enabled through. An
+        # image with no cron package installs the watchdog and runs nothing,
+        # so both have to be presentable either way.
+        varun_dir = os.path.join(tmp, "var", "run")
+        os.makedirs(varun_dir, exist_ok=True)
+        cron_initd = os.path.join(tmp, "initd-cron")
+        rcd_dir = os.path.join(tmp, "rc.d")
+        os.makedirs(rcd_dir, exist_ok=True)
+        write(cron_initd,
+              "#!/bin/sh\n"
+              'case "$1" in\n'
+              "  restart) exit 0 ;;\n"
+              "  *) exit 0 ;;\n"
+              "esac\n", 0o755)
+        os.symlink(cron_initd, os.path.join(rcd_dir, "S90cron"))
+        crontab_dir = os.path.join(tmp, "crontabs")
         os.makedirs(crontab_dir, exist_ok=True)
         # 9router-go-feed asks opkg what is installed and whether a CA bundle
         # exists before it registers an https feed.
@@ -346,6 +366,7 @@ def main():
         env = dict(os.environ)
         env["UCI_DB"] = db
         env["OPKG_INSTALLED"] = opkg_installed
+        env["LOGGER_FILE"] = logger_file
         env["WGET_STATUS"] = status
 
         init_text = open(os.path.join(src, "9router-go.init")).read()
@@ -374,6 +395,9 @@ def main():
             text = text.replace("/etc/config/firewall", sh_path(firewall_cfg))
             text = re.sub(r"/etc/init\.d/firewall\s+reload", "true", text)
             text = re.sub(r"/etc/init\.d/cron\s+restart", "true", text)
+            text = text.replace("/etc/init.d/cron", sh_path(cron_initd))
+            text = text.replace("/etc/rc.d", sh_path(rcd_dir))
+            text = text.replace("/var/run", sh_path(varun_dir))
             text = text.replace("command -v opkg", "test -x %s" % sh_path(opkg_stub))
             text = text.replace("opkg list-installed", '"%s" list-installed' % sh_path(opkg_stub))
             text = text.replace("opkg print-architecture", '"%s" print-architecture' % sh_path(opkg_stub))
@@ -802,6 +826,65 @@ def main():
              and "9router-go-backup --verify" in open(crontab).read()
              and "9router-go-healthcheck | logger" in open(crontab).read(),
              "crontab: %r" % (open(crontab).read(),))
+        # 7c. an image with no cron package writes both entries and runs
+        # neither: the watchdog and the scheduled backups are dead, with
+        # nothing on screen or in the log saying so. postinst already warns
+        # for the same shape when /etc/sysupgrade.conf is missing; this is
+        # cron's turn. With cron present and enabled, nothing is said.
+        marker = os.path.join(varun_dir, "9router-go-cron-absent-warned")
+
+        def cron_state(service, enabled=True):
+            if service:
+                write(cron_initd,
+                      "#!/bin/sh\nexit 0\n", 0o755)
+            elif os.path.exists(cron_initd):
+                os.remove(cron_initd)
+            link = os.path.join(rcd_dir, "S90cron")
+            if os.path.islink(link) or os.path.exists(link):
+                os.remove(link)
+            if enabled:
+                os.symlink(cron_initd, link)
+
+        cron_state(False)
+        r = start(0, "20130", healthcheck='1')
+        out = r.stdout or ""
+        case("no cron package warns that both features are lost",
+             "no cron is running" in out and "health check" in out
+             and "scheduled backups" in out and "opkg install cron" in out,
+             "out: %r" % (out,))
+        case("the warning is logged, not only printed",
+             "cron is not installed" in (open(logger_file).read()
+                                         if os.path.exists(logger_file) else ""),
+             "logger: %r" % (open(logger_file).read() if os.path.exists(logger_file) else None,))
+        # Once per boot: the second start says nothing while the marker is there.
+        out2 = start(0, "20130", healthcheck='1').stdout or ""
+        case("the warning is once per boot, not once per start",
+             "no cron is running" not in out2, "out: %r" % (out2,))
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        cron_state(True)
+        out3 = start(0, "20130", healthcheck='1').stdout or ""
+        case("a running cron is not warned about",
+             "no cron is running" not in out3 and "opkg install cron" not in out3,
+             "out: %r" % (out3,))
+        case("no warning marker is left behind when cron runs",
+             not os.path.exists(marker), "marker present")
+        # Installed but not enabled at boot: the entries fire after this start
+        # and never again, which is the same silent loss.
+        cron_state(True, enabled=False)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        out4 = start(0, "20130", healthcheck='1').stdout or ""
+        case("a cron disabled at boot warns too",
+             "no cron is running" in out4, "out: %r" % (out4,))
+        # Leave the image healthy for the cases after this one.
+        cron_state(True)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+
         case("sync_cron is declared in EXTRA_COMMANDS",
              "EXTRA_COMMANDS" in body and "sync_cron" in body.split("EXTRA_COMMANDS")[1][:80],
              "rc.common would drop sync_cron to help")
