@@ -441,6 +441,19 @@ func readPaths(t *testing.T, data map[string][]byte) []string {
 	return paths
 }
 
+// formFields collects the option names a CBI tree declares fields for. Both
+// creation spellings are read (`Value`/`Flag`/`ListValue`), because a test that
+// missed one would let a renamed field pass while writing nothing.
+func formFields(cbi string) []string {
+	re := regexp.MustCompile(`:option\((?:Value|Flag|ListValue),\s*"([^"]+)"`)
+	var names []string
+	for _, m := range re.FindAllStringSubmatch(cbi, -1) {
+		names = append(names, m[1])
+	}
+	sort.Strings(names)
+	return names
+}
+
 func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	dist := buildOnce(t)
 	path := filepath.Join(dist, "x86_64", "luci-app-9router-go_1.9.14_all.ipk")
@@ -561,6 +574,17 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 		name, _, _ := strings.Cut(opt, " ")
 		if !strings.Contains(cbi, "\""+name+"\"") {
 			t.Errorf("config option %q has no LuCI form field", name)
+		}
+	}
+	// The other direction, so the ratchet has both edges: every field the form
+	// declares must name an option the config ships. A field whose option was
+	// renamed or dropped writes UCI nothing reads — silently, while the page
+	// keeps showing it, which is the direction the config→form test above
+	// cannot see. The field names are read from the shipped CBI bytes the same
+	// way the option names are read from the config.
+	for _, field := range formFields(cbi) {
+		if !strings.Contains(string(config), "option "+field+" ") {
+			t.Errorf("LuCI form field %q names no option the config ships", field)
 		}
 	}
 	// The secret is a credential and /etc/config is world-readable, so the
