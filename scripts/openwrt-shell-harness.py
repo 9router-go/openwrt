@@ -185,6 +185,8 @@ UCI_WRAPPER = '''#!/bin/sh
 case "$*" in
   *9router-go.main.port*)
     if [ -n "$UCI_PORT" ]; then printf '%s\n' "$UCI_PORT"; exit 0; fi ;;
+  *9router-go.main.host*)
+    if [ -n "$UCI_HOST" ]; then printf '%s\n' "$UCI_HOST"; exit 0; fi ;;
 *9router-go.main.healthcheck_backoff*)
     if [ -n "$UCI_BACKOFF" ]; then printf '%s\n' "$UCI_BACKOFF"; exit 0; fi ;;
 esac
@@ -384,11 +386,11 @@ def main():
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
                       log_file='', log_format='text',
                       trust_proxy='0', trusted_proxies='',
-                      auto_update_interval_hours='0'):
+                      auto_update_interval_hours='0', host=''):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
-                "CFG_host=''\n"
+                "CFG_host=%s\n"
                 "CFG_data_dir=%s\n"
                 "CFG_auto_update=0\n"
                 "CFG_jwt_secret=''\n"
@@ -401,7 +403,8 @@ def main():
                 "CFG_trusted_proxies=%s\n"
                 "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
-                "CFG_nofile_limit=%s\n" % (port, data_dir, shquote(log_level),
+                "CFG_nofile_limit=%s\n" % (port, shquote(host), data_dir,
+                                           shquote(log_level),
                                            shquote(log_file), shquote(log_format),
                                            open_lan, trust_proxy,
                                            shquote(trusted_proxies),
@@ -412,11 +415,11 @@ def main():
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
                   log_file='', log_format='text',
                   trust_proxy='0', trusted_proxies='',
-                  auto_update_interval_hours='0'):
+                  auto_update_interval_hours='0', host=''):
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
                                  trust_proxy, trusted_proxies,
-                                 auto_update_interval_hours)
+                                 auto_update_interval_hours, host)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -635,6 +638,23 @@ def main():
              "procd params: %r" % (r.procd,))
         case("the port fallback does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 4f. the host is the same failure one option down: a value the gateway
+        # cannot bind exits it on start, and procd restarts every 5 seconds for
+        # an hour with nothing in the log but a line nobody reads. The health
+        # check probes the same option, so the service clamps it too — and an
+        # IPv6 literal is a bind address, not a host:port pair, so the guard
+        # has to let '::' and '2001:db8::1' through.
+        for bad in ("localhost:20130", "http://192.168.1.10", "192.168.1.10 ",
+                    "not a host", "/opt/9router"):
+            r = start(0, "20130", host=bad)
+            case("an un-bindable host (%r) exports no HOST" % bad.strip(),
+                 "env HOST=" not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+        for good in ("::", "2001:db8::1", "192.168.1.10", "gateway.lan"):
+            r = start(0, "20130", host=good)
+            case("a bindable host (%s) still exports HOST" % good,
+                 ("env HOST=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
         r = start(0, "65535")
         case("the port ceiling passes through unchanged", "env PORT=65535" in r.procd,
              "procd params: %r" % (r.procd,))
@@ -855,6 +875,23 @@ def main():
         probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
         case("a non-numeric port falls back to the default URL",
              probed.endswith(":20130/health"), "probed: %r" % (probed,))
+        # 7e. an un-bindable host must not fail every probe: the watchdog would
+        # restart the wedged gateway every healthcheck_threshold minutes
+        # forever. The probe falls back to loopback, the same way the empty
+        # and wildcard spellings already do.
+        for bad in ("not a host", "localhost:20130", "http://192.168.1.10"):
+            env5 = dict(env)
+            env5["UCI_HOST"] = bad
+            run([sh, hc_path], env5)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an un-bindable host (%s) probes loopback" % bad.strip(),
+                 "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
+        env6 = dict(env)
+        env6["UCI_HOST"] = "2001:db8::1"
+        run([sh, hc_path], env6)
+        probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+        case("an IPv6 host is probed as written",
+             "http://2001:db8::1:" in probed, "probed: %r" % (probed,))
         # 7d. healthcheck_backoff: a watchdog restart buys the gateway minutes
         # of quiet. Without it, the probe runs one minute after the restart,
         # counts healthcheck_threshold more failures, and restarts the gateway

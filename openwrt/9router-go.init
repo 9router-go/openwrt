@@ -139,6 +139,26 @@ start_service() {
 	if [ "$auto_update_interval_hours" -gt 0 ]; then
 		procd_set_param env AUTO_UPDATE_INTERVAL_HOURS="$auto_update_interval_hours"
 	fi
+	# The same respawn loop as the port above, one option down: a host that
+	# cannot bind (a URL, a path, a value with whitespace) exits the gateway
+	# on start, and procd restarts it every 5 seconds for an hour. The health
+	# check falls back to 127.0.0.1 for the same value; the service falls back
+	# to the packaged default (all interfaces), so the two cannot disagree.
+	# Colons are the hard case: an IPv6 literal ('::', '2001:db8::1') is a
+	# bind address, while 'localhost:20130' is a host:port pair that is not.
+	# The rule is that a colon may only appear among hex digits, which is what
+	# keeps the fallback from overriding a deliberate dual-stack bind.
+	case "$host" in
+		*[' 	'/=]*)
+			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
+			host='' ;;
+		*:*)
+			case "$host" in
+				*[!0-9a-fA-F:]*)
+					logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
+					host='' ;;
+			esac ;;
+	esac
 	if [ -n "$host" ]; then
 		procd_set_param env HOST="$host"
 	fi
