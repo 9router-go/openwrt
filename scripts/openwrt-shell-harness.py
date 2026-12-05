@@ -1510,6 +1510,7 @@ def main():
         # packaged text carries, which is the only value available here.
         pkg_state = os.path.join(tmp, "etc-9router-go")
         pkg_sysupgrade = os.path.join(tmp, "sysupgrade.conf")
+        pkg_default = os.path.join(tmp, "opt", "9router")
         pkg_bin = os.path.join(tmp, "usr-libexec-9router-go")
         pkg_calls = os.path.join(tmp, "initd-pkg-calls.log")
         # The stub both scripts reach through `/etc/init.d/9router-go`: it
@@ -1536,6 +1537,8 @@ def main():
             text = text.replace("/usr/libexec/9router-go/9router-go", sh_path(pkg_bin))
             text = text.replace("/etc/9router-go", sh_path(pkg_state))
             text = text.replace("/etc/sysupgrade.conf", sh_path(pkg_sysupgrade))
+            text = text.replace("DEFAULT_DATA_DIR=/opt/9router",
+                                "DEFAULT_DATA_DIR=" + sh_path(pkg_default))
             # postinst and prerm talk to the init script; the init cases above
             # keep the plain recording stub.
             text = text.replace(sh_path(initd_stub), sh_path(initd_pkg))
@@ -1639,6 +1642,50 @@ def main():
                  os.path.exists(pkg_sysupgrade),
                  "9router-go: warning" in out,
                  ">> /etc/sysupgrade.conf" in out))
+
+        # 4c. when the data_dir moves, the keep entries move with it and the old
+        # pair leaves. Before this, postinst only ever appended: a data_dir that
+        # moved from one mount to another, or back to the default, left the old
+        # pair in /etc/sysupgrade.conf forever. The live pair either never got
+        # appended at all or sat beside a path that holds nothing, and the
+        # operator's keep list stopped describing the box.
+        record = os.path.join(pkg_state, "sysupgrade-data-dir")
+
+        def run_rows(rows):
+            write(db, "".join("%s\n" % r for r in rows), 0o644)
+            path = os.path.join(tmp, "pkg-step.sh")
+            write(path, postinst_text)
+            return run([sh, path], env, cwd=tmp)
+
+        # Case 4 left the record pointing at d and (4b) removed the conf, so
+        # both are rebuilt as an install that followed the operator to a second
+        # mount would find them.
+        write(pkg_sysupgrade,
+              "# files sysupgrade must keep\n%s/db\n%s/uploads\n"
+              % (sh_path(d), sh_path(d)), 0o644)
+        write(record, "%s\n" % sh_path(d), 0o644)
+        d2 = os.path.join(tmp, "data-second-mount")
+        os.makedirs(d2, exist_ok=True)
+        run_rows(["main.data_dir=" + sh_path(d2), "main.port=20130",
+                  "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a moved data_dir replaces the old keep entries",
+             lines.count(sh_path(d) + "/db") == 0
+             and lines.count(sh_path(d2) + "/db") == 1
+             and lines.count(sh_path(d2) + "/uploads") == 1
+             and "# files sysupgrade must keep" in lines,
+             "lines: %r, record: %r" % (lines, text_of(record)))
+        # The record is what makes removal exact: a hand-written line in the
+        # same file survives, and the pair we added does not.
+        with open(pkg_sysupgrade, "a") as fh:
+            fh.write("%s/db\n" % sh_path(d))
+        run_rows(["main.port=20130", "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("the default data_dir leaves no stale keep entry",
+             lines.count(sh_path(d2) + "/db") == 0
+             and lines.count(sh_path(d) + "/db") == 1
+             and not os.path.exists(record),
+             "lines: %r, record: %r" % (lines, text_of(record)))
 
         # 5. `opkg upgrade` keeps the old service running until the new one
         # starts; prerm must not stop it, and must not start removing things
