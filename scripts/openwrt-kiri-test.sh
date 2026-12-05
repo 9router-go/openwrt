@@ -53,17 +53,33 @@ if ! command -v "$KIRI" >/dev/null 2>&1; then
 	exit 1
 fi
 
-gw_ipk=""
-for f in "$IPK_DIR"/9router-go_*_x86_64.ipk; do
-	if [ -f "$f" ]; then gw_ipk="$f"; break; fi
-done
-luci_ipk=""
-for f in "$IPK_DIR"/luci-app-9router-go_*_all.ipk; do
-	if [ -f "$f" ]; then luci_ipk="$f"; break; fi
-done
+# pick_ipk echoes the newest package of a shape, not the first glob match.
+# Glob order is lexicographic, so a dist dir holding two builds hands back the
+# older one and the suite reports PASS for a binary nobody just built. That is
+# the same silent staleness postinst's runtime-version gate and vm-test's
+# exact-filename contract exist to prevent, arriving here through a glob. The
+# version is a field of the filename, so lexicographic order is version order
+# for the shapes this repo ships.
+pick_ipk() {
+	ls -1 "$IPK_DIR"/$1 2>/dev/null | sort | tail -n 1
+}
+
+gw_ipk="$(pick_ipk '9router-go_*_x86_64.ipk')"
+luci_ipk="$(pick_ipk 'luci-app-9router-go_*_all.ipk')"
 if [ -z "$gw_ipk" ]; then
 	echo "no 9router-go_*_x86_64.ipk in $IPK_DIR" >&2
 	echo "build one first: make ipk IPK_ARCHES='x86_64=linux-amd64'" >&2
+	exit 1
+fi
+# The chosen package must name the version this repo is building. Without this
+# a dirty dist dir is tested and reported as PASS, so the version is read back
+# out of the filename and compared with the one VERSION names.
+want="$(cat VERSION)"
+got="$(printf '%s\n' "$gw_ipk" | sed -n 's/.*9router-go_\(.*\)_x86_64\.ipk/\1/p')"
+if [ "$got" != "$want" ]; then
+	echo "the newest 9router-go package in $IPK_DIR is $got, but VERSION names $want" >&2
+	echo "a stale dist dir would be tested and reported as PASS:" >&2
+	echo "  make ipk IPK_ARCHES='x86_64=linux-amd64'   # or clean $IPK_DIR" >&2
 	exit 1
 fi
 
