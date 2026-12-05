@@ -94,9 +94,30 @@ o.default = "off"
 o.rmempty = false
 
 o = s:option(Value, "backup_time", translate("Backup time (HH:MM)"),
-	translate("When the scheduled copy runs. A malformed value falls back to 03:30."))
+	translate("When the scheduled copy runs. A value that is not HH:MM is refused here rather than stored, because the runtime rewrites it to 03:30 and the page would then show one time while cron ran another."))
 o.datatype = "string"
 o.placeholder = "03:30"
+-- The runtime's fallback is the last line of defence, not the first: a form
+-- that stores 24:00 and a runtime that silently runs 03:30 is the same "typo
+-- reads like an absent option" contract log_format and mem_limit already get.
+-- The value is read from the argument a shipped LuCI passes and from formvalue
+-- when a generation calls without it, the same dual arity the session secret
+-- uses, because it differs across the 18.06 .. 23.05 range this package
+-- advertises.
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted == nil or submitted == "" then
+		return
+	end
+	local hh, mm = submitted:match("^(%d%d):(%d%d)$")
+	if not hh or tonumber(hh) > 23 or tonumber(mm) > 59 then
+		return
+	end
+	Value.write(self, section, submitted)
+end
 
 o = s:option(Value, "backup_keep", translate("Backups to keep"),
 	translate("How many scheduled copies to keep. The oldest are pruned after each run; a manual save is never pruned."))

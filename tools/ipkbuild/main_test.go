@@ -550,6 +550,21 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 		t.Error("the jwt_secret field does not guard an empty write: " +
 			"an untouched Save would blank the stored secret")
 	}
+	// The backup time is validated at the surface that accepts it. The runtime
+	// falls back to 03:30 for a malformed value, so without a form-side guard
+	// the page shows one time and cron runs another — the same "typo reads like
+	// an absent option" contract log_format and mem_limit have. The CBI tree is
+	// the only place this repo can see the behaviour, so the HH:MM guard is
+	// pinned on the shipped bytes.
+	bt := strings.Index(cbi, "\"backup_time\"")
+	if bt < 0 {
+		t.Fatal("backup_time has no LuCI field")
+	}
+	if !strings.Contains(cbi[bt:], "o.write = function") ||
+		!strings.Contains(cbi[bt:], "^(%d%d):(%d%d)$") {
+		t.Error("the backup_time field does not validate HH:MM: " +
+			"a malformed value would be stored and rewritten by the runtime")
+	}
 }
 
 // TestAbsoluteBaseURL feeds the release layout: the index lives on Pages while
