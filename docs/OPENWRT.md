@@ -278,6 +278,7 @@ more chances to pull a build you have not reviewed; the check only runs when
 ```sh
 /etc/init.d/9router-go start|stop|restart|status|enable|disable
 /etc/init.d/9router-go sync_cron 0|1   # remove / install the probe cron entry
+/etc/init.d/9router-go sync_backup_cron 0|1   # remove / install the scheduled-backup entry
 logread -e 9router-go          # service log
 wget -qO- http://127.0.0.1:20130/health
 ```
@@ -442,10 +443,13 @@ uci set 9router-go.main.backup_schedule='daily'   # off (default) | daily | week
 uci set 9router-go.main.backup_time='03:30'       # HH:MM; a bad value falls back to 03:30
 uci set 9router-go.main.backup_keep='7'           # how many copies to keep
 uci commit 9router-go
-/etc/init.d/9router-go sync_backup_cron 1         # or just restart; install runs it too
+/etc/init.d/9router-go sync_backup_cron 1         # or just restart; start_service runs it too
+/etc/init.d/9router-go sync_backup_cron 0         # drop the entry without touching the schedule
 ```
 
-The init script owns one cron entry, the same way it owns the health-check one:
+The init script owns one cron entry, the same way it owns the health-check one, through the
+same `cron_set` path: `sync_backup_cron 1` installs or updates it, `0` removes it, and removal is
+the `0` — the mirror of `sync_cron 0` on the health-check side:
 it writes `MM HH * * * /usr/bin/9router-go-backup scheduled` (`* * 0` for
 weekly), compares before writing, and `prerm` removes it. Each run writes
 `/etc/9router-go/backup/data-<YYYYMMDD-HHMM>.sqlite` — stopping the gateway and
