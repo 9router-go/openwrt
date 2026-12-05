@@ -610,6 +610,39 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("nineRouterGoAction('backup')")) {
 		t.Error("overview.htm has no button posting the backup action")
 	}
+	// The luci-app package's postinst carries three behaviours no other
+	// assertion reaches: clearing both LuCI caches (the menu entry appears
+	// without a reboot), the rpcd reload, and the JS-only LuCI hint naming
+	// luci-compat. Dropping the member from control.tar.gz would be invisible
+	// here - opkg would install a package whose page never appeared - so the
+	// member and its markers are pinned on the shipped bytes.
+	luciBlob, err := os.ReadFile(filepath.Join(dist, "x86_64", "luci-app-9router-go_1.9.14_all.ipk"))
+	if err != nil {
+		t.Fatalf("read luci ipk: %v", err)
+	}
+	luciMembers, err := parseIpk(luciBlob)
+	if err != nil {
+		t.Fatalf("parse luci ipk: %v", err)
+	}
+	luciControl := string(untarGz(t, luciMembers[1]["control.tar.gz"])["postinst"])
+	if luciControl == "" {
+		t.Fatal("the luci package ships no postinst in control.tar.gz")
+	}
+	// Code shapes, not words: the whole file mentions these paths in its
+	// comments, so a substring pin passes against a postinst that does
+	// nothing. What is pinned is the line that does the work.
+	for _, shaped := range []struct{ what, want string }{
+		{"clears both LuCI caches", "rm -f /tmp/luci-indexcache"},
+		{"clears the module cache", "rm -f /tmp/luci-modulecache/"},
+		{"reloads rpcd", "/etc/init.d/rpcd reload"},
+		{"checks the Lua dispatcher", "/usr/lib/lua/luci/dispatcher.lua"},
+		{"names the package that fixes a JS-only LuCI", "opkg install luci-compat"},
+	} {
+		if !strings.Contains(luciControl, shaped.want) {
+			t.Errorf("the luci postinst no longer %s (wants %q):\n%s",
+				shaped.what, shaped.want, luciControl)
+		}
+	}
 	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("<%:Backup now%>")) {
 		t.Error("overview.htm has no Backup now label")
 	}
