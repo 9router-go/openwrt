@@ -805,6 +805,61 @@ def main():
         case("sync_cron is declared in EXTRA_COMMANDS",
              "EXTRA_COMMANDS" in body and "sync_cron" in body.split("EXTRA_COMMANDS")[1][:80],
              "rc.common would drop sync_cron to help")
+
+        # 7b. `status_service` is the hook rc.common checks before it falls back
+        # to procd's _procd_status, and that fallback answers `running` for any
+        # instance ubus knows - including one whose process has already exited.
+        # 9router-go-backup stops the gateway to copy the database, and the
+        # healthcheck's stop-gate reads this same verdict, so a false `running`
+        # is a restart in the middle of a backup copy. Naming the hook is the
+        # whole fix: a function called `status` is never reached on a release
+        # whose rc.common has the hook.
+        case("status is the hook rc.common dispatches to",
+             "status_service()" in body and "status_service" not in
+             body.split("status_service()")[0][-40:],
+             "no status_service hook in the shipped init script")
+        extra = re.search(r'^EXTRA_COMMANDS="([^"]*)"', body, re.M)
+        case("status stays declared for the releases without the hook",
+             extra and "status" in extra.group(1).split(),
+             "EXTRA_COMMANDS: %r" % (extra.group(1) if extra else None,))
+
+        # Both answers come from the process table, through both entry points a
+        # real rc.common can take, so the verdict the healthcheck reads is the
+        # shipped probe on every supported release rather than procd's.
+        def status_verdict(pidof_rc, hook):
+            pidof_stub = os.path.join(tmp, "pidof-stub")
+            write(pidof_stub,
+                  "#!/bin/sh\n"
+                  "if [ -f %s ]; then echo 1234; exit %d; else exit %d; fi\n"
+                  % (shquote(sh_path(os.path.join(tmp, "pidof-alive"))),
+                     pidof_rc, pidof_rc), 0o755)
+            path = os.path.join(tmp, "status_%s.sh" % hook)
+            call = ("type status_service >/dev/null 2>&1 && "
+                    "status_service") if hook == "hook" else "status"
+            write(path, prelude
+                  + _injected("20130", 1)
+                  + retarget(body).replace('pidof "$NAME"',
+                                           '"%s" "$NAME"' % sh_path(pidof_stub))
+                  + '\n%s; echo "rc=$?"\n' % call)
+            alive = os.path.join(tmp, "pidof-alive")
+            if pidof_rc == 0:
+                write(alive, "1\n", 0o644)
+            elif os.path.exists(alive):
+                os.remove(alive)
+            return run([sh, path], env).stdout
+
+        out = status_verdict(0, "hook")
+        case("status_service reports running for a live process",
+             out.splitlines()[:2] == ["running", "rc=0"], "out: %r" % (out,))
+        out = status_verdict(1, "hook")
+        case("status_service reports not running for a stopped one",
+             out.splitlines()[:2] == ["not running", "rc=1"], "out: %r" % (out,))
+        out = status_verdict(1, "verb")
+        case("the status verb answers the same verdict on the old rc.common",
+             out.splitlines()[:2] == ["not running", "rc=1"], "out: %r" % (out,))
+        out = status_verdict(0, "verb")
+        case("the status verb reports running for a live process",
+             out.splitlines()[:2] == ["running", "rc=0"], "out: %r" % (out,))
         # 7a'. the scheduled backup's entry, owned by the init script the same
         # way: one line carrying the helper's path, rewritten not appended,
         # removed when the schedule is off or the package is removed.
