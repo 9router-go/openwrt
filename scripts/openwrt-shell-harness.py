@@ -1361,13 +1361,22 @@ def main():
              lines.count(keep_db) == 1 and lines.count(keep_uploads) == 1
              and "# files sysupgrade must keep" in lines,
              "lines: %r" % (lines,))
-        before = text_of(pkg_sysupgrade) or ""
-        run_pkg(postinst_text, [], d)
-        case("a second postinst adds no duplicate sysupgrade.conf line",
-             text_of(pkg_sysupgrade) == before,
-             "file grew from %d to %d lines" % (
-                 len(before.splitlines()),
-                 len((text_of(pkg_sysupgrade) or "").splitlines())))
+        # 4b. with no /etc/sysupgrade.conf there is nothing to append to, and
+        # the shipped keep.d comment promises a warning there: silence would
+        # mean the operator learns the wipe on the next "keep settings" flash.
+        os.remove(pkg_sysupgrade)
+        r = run_pkg(postinst_text, [], d)
+        out = r.stdout or ""
+        case("a missing sysupgrade.conf warns and invents nothing",
+             (not os.path.exists(pkg_sysupgrade)) and (
+                 "9router-go: warning: no /" in out) and (
+                 "sysupgrade.conf, so " in out) and (
+                 " is not in any" in out) and (
+                 (d + "/db") in out),
+             "wrote a file: %s, warned: %s, gives the fix: %s" % (
+                 os.path.exists(pkg_sysupgrade),
+                 "9router-go: warning" in out,
+                 ">> /etc/sysupgrade.conf" in out))
 
         # 5. `opkg upgrade` keeps the old service running until the new one
         # starts; prerm must not stop it, and must not start removing things
