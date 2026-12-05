@@ -43,6 +43,12 @@ o.rmempty = false
 
 o = s:option(Flag, "auto_update", translate("Self-update"),
 	translate("Let the gateway replace its own binary under the data directory. Leave off to update through opkg only."))
+o = s:option(Value, "auto_update_interval_hours", translate("Self-update check interval (hours)"),
+	translate("How often the gateway checks GitHub for a newer binary when self-update is on. 0 keeps the gateway's own interval."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+o:depends("auto_update", "1")
+
 o = s:option(Value, "initial_password", translate("Dashboard password"),
 	translate("Password for the first dashboard login. Without it a fresh install refuses remote logins until the password is changed on the router itself. Stored in plain text in /etc/config; change it from the dashboard and clear this field afterwards."))
 o.datatype = "string"
@@ -76,6 +82,27 @@ o = s:option(Flag, "open_lan", translate("Open LAN firewall"),
 	translate("Allow the dashboard to be reached from the LAN. Disable this to keep it accessible only from the router itself."))
 o.default = "0"
 
+-- Scheduled database backups. off by default because a router's flash is
+-- finite: one copy per day is a few hundred kilobytes, which is what
+-- backup_keep bounds. The time is HH:MM and a malformed value falls back to
+-- 03:30 rather than disabling the schedule.
+o = s:option(ListValue, "backup_schedule", translate("Scheduled backups"))
+o:value("off", translate("off"))
+o:value("daily", translate("daily"))
+o:value("weekly", translate("weekly"))
+o.default = "off"
+o.rmempty = false
+
+o = s:option(Value, "backup_time", translate("Backup time (HH:MM)"),
+	translate("When the scheduled copy runs. A malformed value falls back to 03:30."))
+o.datatype = "string"
+o.placeholder = "03:30"
+
+o = s:option(Value, "backup_keep", translate("Backups to keep"),
+	translate("How many scheduled copies to keep. The oldest are pruned after each run; a manual save is never pruned."))
+o.datatype = "uinteger"
+o.placeholder = "7"
+
 o = s:option(Value, "mem_limit", translate("Memory limit (MiB)"),
 	translate("Soft heap ceiling passed to the gateway as GOMEMLIMIT. The garbage collector works harder near it instead of letting the router's OOM killer choose a victim. 0 disables the limit; on a 128 MB device try 64."))
 o.datatype = "uinteger"
@@ -86,6 +113,18 @@ o = s:option(Value, "nofile_limit", translate("Open file limit"),
 o.datatype = "uinteger"
 o.placeholder = "4096"
 
+-- Trusting proxy headers is what lets a caller claim any client IP, so it is
+-- off by default: an operator puts this behind a LAN reverse proxy and then
+-- enables it knowing what that means.
+o = s:option(Flag, "trust_proxy", translate("Trust proxy headers"),
+	translate("Let the gateway honour X-Forwarded-For / X-Real-IP. Off unless the dashboard sits behind a reverse proxy you control — a trusted header is a spoofable one."))
+o.default = "0"
+
+o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
+	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
+o.datatype = "string"
+o.placeholder = "192.168.1.0/24"
+
 o = s:option(ListValue, "log_level", translate("Log level"))
 o:value("debug", "debug")
 o:value("info", "info")
@@ -93,5 +132,29 @@ o:value("warn", "warn")
 o:value("error", "error")
 o.default = "info"
 o.rmempty = false
+
+o = s:option(Value, "log_file", translate("Gateway log file"),
+	translate("A file the gateway writes its own log to. Empty keeps the default: the process's stdout, which procd pipes into logd. Prefer /tmp — a path on flash is a wear decision."))
+o.datatype = "string"
+o.placeholder = translate("none (logd)")
+
+o = s:option(ListValue, "log_format", translate("Log format"))
+o:value("text", "text")
+o:value("json", "json")
+o.default = "text"
+o.rmempty = false
+
+-- The session secret. postinst fills it once from /dev/urandom at install
+-- time and the gateway uses it to sign dashboard sessions; rotating it
+-- invalidates every open session, which is the point of offering it here —
+-- an operator who believes a secret leaked has had to reach for a shell and
+-- a uci command to replace one that the page otherwise shows as configured.
+-- It is a password field for the same reason initial_password is: the value
+-- is the credential, and /etc/config is world-readable.
+o = s:option(Value, "jwt_secret", translate("Session secret"))
+o.datatype = "string"
+o.password = true
+o.placeholder = translate("kept from install")
+o.description = translate("Signs dashboard sessions. Replacing it signs every open session out — change it from the dashboard and leave this empty to let the gateway generate its own.")
 
 return m
