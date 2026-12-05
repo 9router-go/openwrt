@@ -58,10 +58,23 @@ mkdir -p "$data_dir/bin" "$data_dir/db" "$STATE_DIR"
 # sysupgrade reads for the same purpose. This is the difference between "the
 # database survives a firmware flash" and a silent wipe of every provider
 # connection and API key.
-if [ "$data_dir" != "$DEFAULT_DATA_DIR" ] && [ -f /etc/sysupgrade.conf ]; then
-	if ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
+if [ "$data_dir" != "$DEFAULT_DATA_DIR" ]; then
+	# A minimal image has no /etc/sysupgrade.conf, and without it the custom
+	# data_dir is in no keep set: every "keep settings" flash then discards the
+	# database. The keep.d drop-in's own comment says postinst warns here, so
+	# warn — an operator who never opens a log needs the echo too.
+	if [ ! -f /etc/sysupgrade.conf ]; then
+		logger -t 9router-go "no /etc/sysupgrade.conf: $data_dir is in no sysupgrade keep set"
+		echo "9router-go: warning: no /etc/sysupgrade.conf, so $data_dir is not in any"
+		echo "sysupgrade keep set. Create the file with the two lines below or accept"
+		echo "that a firmware upgrade discards the database:"
+		echo "  echo '$data_dir/db' >> /etc/sysupgrade.conf"
+		echo "  echo '$data_dir/uploads' >> /etc/sysupgrade.conf"
+	elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
 		printf '%s\n' "$data_dir/db" "$data_dir/uploads" >> /etc/sysupgrade.conf
 		logger -t 9router-go "added $data_dir to /etc/sysupgrade.conf so sysupgrade keeps it"
+	else
+		logger -t 9router-go "$data_dir already in /etc/sysupgrade.conf"
 	fi
 fi
 
