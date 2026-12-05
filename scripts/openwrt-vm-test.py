@@ -560,6 +560,38 @@ def main():
         check("a reinstall keeps exactly one probe cron line",
               cron_after == "1" and cron_before == "1",
               f"before={cron_before!r} after={cron_after!r}")
+        # --- the scheduled-backup cron entry, read the way a router gets it:
+        # the boot path (`start_service`, through a restart), not the verb an
+        # operator types. The suite asserted the probe line above and this line
+        # never, so a boot-time install that quietly wrote nothing stayed green
+        # - which is exactly how the broken install survived until an operator
+        # noticed. `off` is the shipped default, so the count must be zero
+        # before anything is set.
+        ok, out = ser.command(
+            "grep -c 9router-go-backup /etc/crontabs/root", "#")
+        backup_cron_default = out.strip().splitlines()[-1].strip() if ok else "?"
+        check("the default (off) schedule installs no backup cron line",
+              backup_cron_default == "0",
+              f"count={backup_cron_default!r}")
+        ser.command("uci set 9router-go.main.backup_schedule=daily; "
+                    "uci commit 9router-go", "#")
+        ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
+        ok, out = ser.command(
+            "grep -c 9router-go-backup /etc/crontabs/root", "#")
+        backup_cron_set = out.strip().splitlines()[-1].strip() if ok else "?"
+        check("a daily schedule installs exactly one backup cron line",
+              backup_cron_set == "1", f"count={backup_cron_set!r}")
+        # Turning the schedule off must remove the line: an operator who turned
+        # the scheduled backup off is not left with a cron entry nobody asked
+        # for, and this is the only place that removal is proven end to end.
+        ser.command("uci set 9router-go.main.backup_schedule=off; "
+                    "uci commit 9router-go", "#")
+        ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
+        ok, out = ser.command(
+            "grep -c 9router-go-backup /etc/crontabs/root", "#")
+        backup_cron_off = out.strip().splitlines()[-1].strip() if ok else "?"
+        check("schedule=off removes the backup cron line",
+              backup_cron_off == "0", f"count={backup_cron_off!r}")
         ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
         secret_after = out.strip().splitlines()[-1].strip() if ok else ""
         check("a reinstall keeps the generated JWT secret",
