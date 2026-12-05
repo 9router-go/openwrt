@@ -110,21 +110,12 @@ jobs:
       - name: Collect the release assets
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          mkdir -p ipk-assets
-          dirs=(ipk-packages/*/)
-          [ "${#dirs[@]}" -gt 0 ] || { echo "::error::the build artifact is empty"; exit 1; }
-          for dir in "${dirs[@]}"; do
-            arch="$(basename "$dir")"
-            cp "$dir"/*.ipk ipk-assets/
-            cp "$dir/Packages" "ipk-assets/Packages.$arch"
-            cp "$dir/Packages.gz" "ipk-assets/Packages.$arch.gz"
-          done
-          find ipk-assets -maxdepth 1 -type f -printf '%s %p\n' | sort
-          test "$(find ipk-assets -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2 || {
-            echo "::error::no OpenWrt packages were produced"
-            exit 1
-          }
+          # The merged artifact is ipk-packages/<release>/<arch>/ (one level
+          # deeper than the step used to glob), and the collector walks that
+          # depth. It lives in scripts/ rather than inline so a test can run it:
+          # the one-level glob it replaces collected release directories, found
+          # no .ipk under them, and ended every tag push red with no assets.
+          scripts/collect-ipk-assets.sh ipk-packages ipk-assets
       # The release page's notes come from the curated section, then the
       # pending fragments, then the commit log. A page of bare commit subjects
       # is the worst possible answer for the build people are asked to test.
