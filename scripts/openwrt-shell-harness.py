@@ -1271,6 +1271,9 @@ def main():
             text = re.sub(r"/etc/init\.d/9router-go\s+(stop|start)", "true", text)
             return text
 
+        def peek(path):
+            return open(path).read()[:30] if os.path.exists(path) else None
+
         bk_path = os.path.join(tmp, "9router-go-backup")
         write(bk_path, retarget_helper(open(os.path.join(src, "9router-go-backup")).read()))
         db_file = os.path.join(data_dir, "db", "data.sqlite")
@@ -1355,6 +1358,34 @@ def main():
         case("restore keeps the replaced database for rollback",
              os.path.exists(db_file + ".before-restore"),
              "no .before-restore file")
+        # c2. a SECOND restore must not destroy the way back to the state before
+        # the first one. The rollback was written to a fixed name, so restoring
+        # twice in a row overwrote it with the second restore's previous state
+        # and the only escape left was the state the operator had already
+        # rejected. The operator who restored the wrong backup and then restored
+        # another wrong one needs both way-backs, and a router's flash is the
+        # reason the chain is capped rather than unbounded.
+        incoming2 = os.path.join(tmp, "incoming2.sqlite")
+        write(incoming2, "second-restore\n", 0o644)
+        run([sh, bk_path, "restore", incoming2], helper_env, cwd=tmp)
+        roll1 = db_file + ".before-restore"
+        roll2 = db_file + ".before-restore.1"
+        case("a second restore rotates the rollback instead of overwriting it",
+             os.path.exists(roll1) and open(roll1).read() == "restored-database\n"
+             and os.path.exists(roll2) and open(roll2).read() == "previous-database\n",
+             "rollback=%r older=%r" % (peek(roll1), peek(roll2)))
+        # and a third restore drops the oldest generation rather than growing
+        # without bound on a router's flash.
+        incoming3 = os.path.join(tmp, "incoming3.sqlite")
+        write(incoming3, "third-restore\n", 0o644)
+        run([sh, bk_path, "restore", incoming3], helper_env, cwd=tmp)
+        case("a third restore keeps two generations, not three",
+             peek(roll1) == "second-restore\n"
+             and peek(roll2) == "restored-database\n"
+             and not os.path.exists(db_file + ".before-restore.2"),
+             "rollback=%r older=%r extra=%r" % (
+                 peek(roll1), peek(roll2),
+                 os.path.exists(db_file + ".before-restore.2")))
         # d. restore puts a saved -wal back beside the database
         write(incoming + "-wal", "frames-from-the-backup\n", 0o644)
         run([sh, bk_path, "restore", incoming], helper_env, cwd=tmp)
