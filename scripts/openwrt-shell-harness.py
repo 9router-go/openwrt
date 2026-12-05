@@ -1196,6 +1196,58 @@ def main():
         )
         case("a second scheduled run in the same minute keeps one copy",
              len(scheduled) == 1, "files: %r" % (scheduled,))
+        # 8e'. a copy that fails part-way must not leave a file at the final
+        # name. do_scheduled names the target before the copy, so a straight
+        # cp that dies on a full disk leaves data-<stamp>.sqlite as a 0-byte
+        # file: do_prune counts every data-*.sqlite it finds, so it occupies a
+        # backup_keep slot while the disk stays full and the rotation deletes a
+        # good copy to keep a broken one - and do_restore accepts any existing
+        # file, so restoring that one reports success over a truncated
+        # database. The staged-temp-then-move pattern (postinst's runtime copy)
+        # is what keeps the name clean.
+        failing_cp = os.path.join(tmp, "cp-fails")
+        write(failing_cp, '#!/bin/sh\n# The failure `ulimit -f 0` produces: the target exists at zero bytes and\n# the exit status is nonzero.\n: > "$2" 2>/dev/null || true\necho "cp: writing \'$2\': No space left on device" >&2\nexit 1\n', 0o755)
+        os.chmod(failing_cp, 0o755)
+        fail_path = os.path.join(tmp, "9router-go-backup-failing")
+        write(fail_path,
+              retarget_helper(open(os.path.join(src, "9router-go-backup")).read())
+              .replace("cp -f ", '"%s" ' % sh_path(failing_cp)))
+        # The minute-resolution stamp means the failing run lands on the same
+        # name as the copy the earlier successful case wrote, so the baseline is
+        # what is on disk before it, not an empty directory.
+        before = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        r = run([sh, fail_path, "scheduled"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        # The name alone is not the proof: the failed run lands in the same
+        # minute as the copy the earlier case wrote, so a straight cp would
+        # truncate that very file to zero bytes and keep its name. The claim is
+        # that no file is left partial — which means size, not just the name.
+        def partial(paths):
+            return [f for f in paths
+                    if f.endswith(".sqlite")
+                    and os.path.getsize(os.path.join(backup_dir, f)) == 0]
+
+        case("a failed copy leaves no partial file at the scheduled name",
+             r.returncode != 0 and not partial(left)
+             and not any(f.endswith(".tmp") for f in left),
+             "exit %d, files: %r, partial: %r" % (r.returncode, left, partial(left)))
+        # And the rotation still sees only good copies afterwards: a real copy
+        # on the same path, then a prune, must behave as if the failed run never
+        # happened - one .sqlite added, nothing partial left behind.
+        run([sh, bk_path, "scheduled"], helper_env, cwd=tmp)
+        after_real = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        pr = run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        good = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        # The minute-resolution stamp means the real run may overwrite in
+        # place, so the count is not the claim: nothing partial is left behind
+        # and every copy on disk is a whole database. A 0-byte file at the
+        # scheduled name is the defect, and it is what prune would have counted
+        # and restore would have accepted.
+        empties = [f for f in good if f.endswith(".sqlite")
+                   and os.path.getsize(os.path.join(backup_dir, f)) == 0]
+        case("a failed run leaves no partial copy in the rotation",
+             not any(f.endswith(".tmp") for f in good) and not empties,
+             "files: %r, empties: %r" % (good, empties))
         # The prune cases below own the directory from here: the live copy is
         # removed so the rotation is asserted against a known set of names,
         # and the stub db carries no backup_keep yet, which is the default-7
