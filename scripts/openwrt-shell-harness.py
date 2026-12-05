@@ -1701,6 +1701,32 @@ def main():
               "esac\n"
               "exit 0\n")
 
+        # The luci-app package's postinst clears two LuCI caches and reloads
+        # rpcd, so the same paths have to be presentable either way. The cache
+        # globs and the dispatcher/menu paths are retargeted; /etc/init.d/rpcd
+        # falls out of retarget()'s own /etc/init.d/cron-style rewrite only if
+        # it is named, so it is named here.
+        luci_indexcache = os.path.join(tmp, "luci-indexcache")
+        luci_modules = os.path.join(tmp, "luci-modulecache")
+        luci_dispatcher = os.path.join(tmp, "dispatcher.lua")
+        luci_menu = os.path.join(tmp, "menu.d")
+        rpcd_initd = os.path.join(tmp, "initd-rpcd")
+        rpcd_calls = os.path.join(tmp, "rpcd.calls")
+        os.makedirs(luci_modules, exist_ok=True)
+        os.makedirs(luci_menu, exist_ok=True)
+        write(rpcd_initd, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \""
+              + sh_path(rpcd_calls) + "\"\nexit 0\n", 0o755)
+
+        def retarget_luci_pkg(text):
+            text = retarget(text)
+            text = text.replace("/tmp/luci-indexcache", sh_path(luci_indexcache))
+            text = text.replace("/tmp/luci-modulecache", sh_path(luci_modules))
+            text = text.replace("/usr/lib/lua/luci/dispatcher.lua",
+                                sh_path(luci_dispatcher))
+            text = text.replace("/usr/share/luci/menu.d", sh_path(luci_menu))
+            text = text.replace("/etc/init.d/rpcd", sh_path(rpcd_initd))
+            return text
+
         def retarget_pkg(text):
             text = retarget(text)
             text = text.replace("/usr/libexec/9router-go/9router-go", sh_path(pkg_bin))
@@ -1871,6 +1897,80 @@ def main():
              and "9router-go-healthcheck" in (text_of(crontab) or "")
              and "operator-job" in (text_of(crontab) or ""),
              "runtime=%r, cron=%r" % (os.path.isfile(runtime_of(d)), text_of(crontab)))
+
+        # 5c. the luci-app package's own control script. It ships three
+        # behaviours no suite drove: clearing both LuCI caches so the menu
+        # entry appears without a reboot, the rpcd reload, and the JS-only
+        # LuCI hint naming luci-compat. A regression in any of the three
+        # ships as "the page does not show up" with no failing suite anywhere.
+        luci_text = retarget_luci_pkg(
+            open(os.path.join(src, "luci-app-9router-go/postinst")).read())
+        luci_path = os.path.join(tmp, "luci-postinst.sh")
+        write(luci_path, luci_text)
+
+        def luci_state(dispatcher, menu, executable_rpcd=True):
+            if dispatcher:
+                write(luci_dispatcher, "-- dispatcher stub\n", 0o644)
+            elif os.path.exists(luci_dispatcher):
+                os.remove(luci_dispatcher)
+            menu_json = os.path.join(luci_menu, "luci-base.json")
+            if menu:
+                write(menu_json, "{}\n", 0o644)
+            elif os.path.exists(menu_json):
+                os.remove(menu_json)
+            open(rpcd_calls, "w").close()
+            if executable_rpcd:
+                write(rpcd_initd, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \""
+                      + sh_path(rpcd_calls) + "\"\nexit 0\n", 0o755)
+            else:
+                write(rpcd_initd, "not an init script\n", 0o644)
+
+        # (a) 18.06 shape: no dispatcher and no menu data - the script clears
+        # what does not exist and says nothing, which is the whole contract on
+        # the oldest release this package supports.
+        luci_state(False, False, executable_rpcd=False)
+        r = run([sh, luci_path], env, cwd=tmp)
+        out = r.stdout or ""
+        case("luci postinst on 18.06 clears nothing and says nothing",
+             r.returncode == 0 and "luci-compat" not in out
+             and "reload" not in out, "out: %r" % (out,))
+        case("luci postinst is silent when rpcd is absent or not executable",
+             open(rpcd_calls).read() == "", "rpcd calls: %r" % (open(rpcd_calls).read(),))
+
+        # (b) 19.07+ shape: both caches cleared, rpcd reloaded, dispatcher
+        # present so no hint.
+        write(luci_indexcache, "cached menu\n", 0o644)
+        write(os.path.join(luci_modules, "controller.lua"), "-- cached\n", 0o644)
+        luci_state(True, False)
+        r = run([sh, luci_path], env, cwd=tmp)
+        out = r.stdout or ""
+        case("luci postinst clears both caches",
+             not os.path.exists(luci_indexcache)
+             and not any(os.scandir(luci_modules)), "indexcache=%r modules=%r" % (
+                 os.path.exists(luci_indexcache), os.path.exists(luci_modules)))
+        case("luci postinst reloads rpcd",
+             "reload" in open(rpcd_calls).read(),
+             "rpcd calls: %r" % (open(rpcd_calls).read(),))
+        case("luci postinst stays silent when the Lua dispatcher exists",
+             "luci-compat" not in out, "out: %r" % (out,))
+
+        # (c) 21.02+ shape: no dispatcher, but menu data proves LuCI is
+        # installed, so the hint names the package that fixes it.
+        luci_state(False, True)
+        r = run([sh, luci_path], env, cwd=tmp)
+        out = r.stdout or ""
+        case("luci postinst names luci-compat on a JS-only LuCI",
+             "luci-compat" in out and "opkg install luci-compat" in out
+             and "dashboard is on its own port" in out, "out: %r" % (out,))
+        luci_state(False, False)
+        r = run([sh, luci_path], env, cwd=tmp)
+        e = dict(env)
+        e["IPKG_INSTROOT"] = "/tmp/staging"
+        write(luci_indexcache, "staged cache\n", 0o644)
+        r2 = run([sh, luci_path], e, cwd=tmp)
+        case("luci postinst exits early under IPKG_INSTROOT",
+             r2.returncode == 0 and os.path.exists(luci_indexcache),
+             "cache removed: %r" % (not os.path.exists(luci_indexcache),))
 
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
