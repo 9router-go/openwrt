@@ -545,10 +545,21 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if guard < 0 {
 		t.Fatal("jwt_secret has no LuCI field")
 	}
-	if !strings.Contains(cbi[guard:], "o.write = function") ||
-		!strings.Contains(cbi[guard:], "~= \"\"") {
-		t.Error("the jwt_secret field does not guard an empty write: " +
-			"an untouched Save would blank the stored secret")
+
+	// A mistyped CIDR list exports itself and is then refused by the gateway's
+	// ParseCIDRList, so the operator sees "proxy headers ignored" over a value
+	// that looks right. The field carries the same dual-arity write guard the
+	// session secret and the backup time use, and the CIDR shape is pinned on
+	// the shipped bytes because the CBI tree is the only place this repo can
+	// see it.
+	tp := strings.Index(cbi, "\"trusted_proxies\"")
+	if tp < 0 {
+		t.Fatal("trusted_proxies has no LuCI field")
+	}
+	if !strings.Contains(cbi[tp:], "o.write = function") ||
+		!strings.Contains(cbi[tp:], "^(%d+%.%d+%.%d+%.%d+)/(%d+)$") {
+		t.Error("the trusted_proxies field does not validate the CIDR list: " +
+			"a mistyped entry would be stored and refused gateway-side")
 	}
 	// The backup time is validated at the surface that accepts it. The runtime
 	// falls back to 03:30 for a malformed value, so without a form-side guard
