@@ -155,6 +155,24 @@ o = s:option(Value, "jwt_secret", translate("Session secret"))
 o.datatype = "string"
 o.password = true
 o.placeholder = translate("kept from install")
-o.description = translate("Signs dashboard sessions. Replacing it signs every open session out — change it from the dashboard and leave this empty to let the gateway generate its own.")
+o.description = translate("Signs dashboard sessions. Replacing it signs every open session out — change it from the dashboard and leave this empty to keep the stored secret."))
+-- A password field submits empty unless it is typed into, and the base write
+-- stores what was submitted: every Save on this page would then blank the
+-- secret postinst generated from /dev/urandom, signing out every dashboard
+-- session on every restart (openwrt/9router-go.config: empty means the
+-- gateway mints a new one each start). Replacing the secret stays possible —
+-- typing a value overwrites — so the guard is only the empty submission. The
+-- value is read from the argument a shipped LuCI passes and from formvalue
+-- when a generation calls without it, because the arity differs across the
+-- 18.06 .. 23.05 range this package advertises.
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted ~= nil and submitted ~= "" then
+		Value.write(self, section, submitted)
+	end
+end
 
 return m
