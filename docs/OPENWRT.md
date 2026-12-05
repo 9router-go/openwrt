@@ -299,9 +299,12 @@ uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart,
 an install or upgrade, and `prerm` on removal. It compares the result with the
 current table first, so the file is only rewritten and cron only restarted when
 the entry actually changes — an upgrade that changes nothing costs no flash
-write. Three consecutive `/health` failures restart the service; one is treated
-as load. The counter lives in `/var/run`, so it costs no flash writes and resets
-on reboot.
+write. Entries this package owns end in a comment tag (`# 9router-go:healthcheck`
+or `# 9router-go:backup`) and removal matches the tag exactly: an operator line
+that merely names a helper (`0 4 * * * /usr/bin/9router-go-backup --verify`) is
+left alone, which is what the substring match before this tag got wrong. Three
+consecutive `/health` failures restart the service; one is treated as load. The
+counter lives in `/var/run`, so it costs no flash writes and resets on reboot.
 
 The probe runs unless procd reports the service as stopped. A stopped
 gateway is procd's business — it respawns a crash, and applies its own backoff to

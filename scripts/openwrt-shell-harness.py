@@ -708,8 +708,23 @@ def main():
         # (rc.common drops an unknown action to `help`) — so both the surface
         # and the behaviour are asserted.
         crontab = os.path.join(crontab_dir, "root")
-        write(crontab, "*/5 * * * * /usr/bin/operator-job\n", 0o644)
+        # An operator job that *mentions* this package's helpers must survive:
+        # removal matched the helper's path as a substring, so a verify run or
+        # a pipe to logger that named 9router-go-backup was deleted with our
+        # entry, silently, on the next install.
+        write(crontab,
+              "*/5 * * * * /usr/bin/operator-job\n"
+              "0 4 * * * /usr/bin/9router-go-backup --verify\n"
+              "*/2 * * * * /usr/bin/9router-go-healthcheck | logger -t probe\n",
+              0o644)
 
+        def cron_lines():
+            # The entries this package owns are the tagged ones; operator lines
+            # may name the same helper, so the helper path is not a handle.
+            return [l.strip() for l in open(crontab) if " # 9router-go:" in l]
+
+        def owned(tag):
+            return [l for l in cron_lines() if "# 9router-go:" + tag in l]
         def init_command(action, *args):
             # Dispatch the way rc.common does, not by calling the function
             # directly: rc.common sets `initscript=$1; action=$2; shift 2`,
@@ -724,14 +739,21 @@ def main():
             return run([sh, path, "9router-go", action] + list(args), env, cwd=tmp)
 
         init_command("sync_cron", "1")
-        lines = [l for l in open(crontab) if "9router-go-healthcheck" in l]
+        lines = owned("healthcheck")
         case("sync_cron 1 installs exactly one probe line", len(lines) == 1,
              "lines: %r" % (lines,))
         init_command("sync_cron", "1")
-        lines = [l for l in open(crontab) if "9router-go-healthcheck" in l]
+        lines = owned("healthcheck")
         case("sync_cron 1 is idempotent", len(lines) == 1, "lines: %r" % (lines,))
         case("sync_cron keeps the operator's own cron jobs",
              "operator-job" in open(crontab).read(), "operator job lost")
+        table = open(crontab).read()
+        case("sync_cron keeps an operator line that only mentions a helper",
+             "9router-go-backup --verify" in table
+             and "9router-go-healthcheck | logger" in table,
+             "operator job naming a helper was deleted:\n%s" % table)
+        case("sync_cron tags the entry it owns",
+             "9router-go:healthcheck" in table, "no owner tag:\n%s" % table)
         # The boot path is what a router actually takes: start_service, not an
         # operator typing the verb. It called two functions that did not exist
         # (cron_sync, and backup_cron_sync with the values instead of the
@@ -739,38 +761,47 @@ def main():
         # its probe cron line forever and a backup schedule change never
         # reached /etc/crontabs/root until the next opkg install.
         def cron_lines():
-            return [l.strip() for l in open(crontab) if "9router-go" in l]
+            # The entries this package owns are the tagged ones; operator lines
+            # may name the same helper, so the helper path is not a handle.
+            return [l.strip() for l in open(crontab) if " # 9router-go:" in l]
+
+        def owned(tag):
+            return [l for l in cron_lines() if "# 9router-go:" + tag in l]
 
         start(0, "20130", healthcheck='0')
         case("start_service removes the probe line when healthcheck is off",
-             not any("9router-go-healthcheck" in l for l in cron_lines()),
-             "lines: %r" % (cron_lines(),))
+             not owned("healthcheck"), "lines: %r" % (cron_lines(),))
         start(0, "20130", healthcheck='1')
-        probe = [l for l in cron_lines() if "9router-go-healthcheck" in l]
+        probe = owned("healthcheck")
         case("start_service installs exactly one probe line",
              len(probe) == 1, "lines: %r" % (cron_lines(),))
         start(0, "20130", healthcheck='1')
         case("start_service reconciles the probe line idempotently",
-             len([l for l in cron_lines() if "9router-go-healthcheck" in l]) == 1,
-             "lines: %r" % (cron_lines(),))
+             len(owned("healthcheck")) == 1, "lines: %r" % (cron_lines(),))
         # The backup owner: the shipped call passed the values to a function
         # that does not exist, so a schedule change never reached cron at boot.
         start(0, "20130", backup_schedule='daily', backup_time='04:15')
-        backup = [l for l in cron_lines() if "9router-go-backup" in l]
+        backup = owned("backup")
         case("start_service installs the backup line for a daily schedule",
-             backup == ["15 4 * * * /usr/bin/9router-go-backup scheduled"],
+             backup == ["15 4 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (backup,))
         # off means off, through the same boot path
         start(0, "20130", backup_schedule='off')
         case("start_service removes the backup line for schedule=off",
              not any("9router-go-backup" in l for l in cron_lines()),
              "lines: %r" % (cron_lines(),))
-        installed = sum(1 for l in open(crontab) if "9router-go-healthcheck" in l)
+        installed = len(owned("healthcheck"))
         init_command("sync_cron", "0")
         case("sync_cron 0 removes the probe line",
-             installed == 1 and "9router-go-healthcheck" not in open(crontab).read(),
-             "installed=%d, remaining=%r" % (
-                 installed, [l for l in open(crontab) if "9router-go-healthcheck" in l]))
+             installed == 1 and not owned("healthcheck"),
+             "installed=%d, remaining=%r" % (installed, cron_lines()))
+        # Removal drops *our* entry, tagged, and nothing else: the exact
+        # legacy line and any operator line naming a helper stay.
+        case("sync_cron 0 leaves every operator line standing",
+             "operator-job" in open(crontab).read()
+             and "9router-go-backup --verify" in open(crontab).read()
+             and "9router-go-healthcheck | logger" in open(crontab).read(),
+             "crontab: %r" % (open(crontab).read(),))
         case("sync_cron is declared in EXTRA_COMMANDS",
              "EXTRA_COMMANDS" in body and "sync_cron" in body.split("EXTRA_COMMANDS")[1][:80],
              "rc.common would drop sync_cron to help")
@@ -801,12 +832,12 @@ def main():
             return run([sh, path, "9router-go", action] + list(args), env, cwd=tmp)
 
         backup_cron_command("sync_backup_cron", "1")
-        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
         case("sync_backup_cron installs the daily entry",
-             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
         backup_cron_command("sync_backup_cron", "1")
-        lines = [l for l in open(crontab) if "9router-go-backup" in l]
+        lines = owned("backup")
         case("sync_backup_cron is idempotent", len(lines) == 1,
              "lines: %r" % (lines,))
         case("sync_backup_cron keeps the operator's own cron jobs",
@@ -814,31 +845,34 @@ def main():
         # weekly moves the day-of-week field, and the time is taken from
         # backup_time: a schedule an operator can read is one they can type.
         backup_cron_command("sync_backup_cron", "1", schedule="weekly", btime="23:05")
-        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
         case("a weekly schedule runs on Sunday",
-             lines == ["5 23 * * 0 /usr/bin/9router-go-backup scheduled"],
+             lines == ["5 23 * * 0 /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
         # off installs nothing, and any other value is treated as off rather
         # than as a schedule nobody defined.
         backup_cron_command("sync_backup_cron", "1", schedule="hourly")
         case("an unknown schedule installs no entry",
-             "9router-go-backup" not in open(crontab).read(),
+             not owned("backup"),
              "crontab: %r" % (open(crontab).read(),))
         # A malformed time falls back to 03:30 instead of disabling the
         # schedule, and a missing colon falls back the same way.
         backup_cron_command("sync_backup_cron", "1", btime="2500")
-        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
         case("a malformed backup_time falls back to 03:30",
-             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
         backup_cron_command("sync_backup_cron", "1", btime="aa:bb")
-        lines = [l.strip() for l in open(crontab) if "9router-go-backup" in l]
+        lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
         case("a non-numeric backup_time falls back to 03:30",
-             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled"],
+             lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
         backup_cron_command("sync_backup_cron", "0")
         case("sync_backup_cron 0 removes the entry",
-             "9router-go-backup" not in open(crontab).read(),
+             not owned("backup"),
+             "crontab: %r" % (open(crontab).read(),))
+        case("sync_backup_cron 0 leaves the operator's helper line standing",
+             "9router-go-backup --verify" in open(crontab).read(),
              "crontab: %r" % (open(crontab).read(),))
         # The default schedule installs nothing on a config that predates the
         # options: an upgrade must not start writing backups nobody asked for.
