@@ -160,11 +160,19 @@ jobs:
             exit 1
           fi
           go vet ./...
-          # The fragment model's whole property: a shared [Unreleased] section
-          # is the one hunk two concurrent PRs collide on. This test reads the
-          # tree's own .changes/ and fails on a duplicated entry, so a copy
-          # lands in CI instead of in the release notes.
-          go test ./internal/changelogfrag/ -v
+          # The unit suite is every package, not the ones someone remembered
+          # to name. `go vet ./...` above proves the tree compiles; it proves
+          # nothing about the tests, and a package with no job running it is
+          # invisible to CI - the author who runs the one package they touched
+          # never learns it is uncovered, which is the whole point of an
+          # always-on job.
+          #
+          # The fragment model's own property still matters here: a shared
+          # [Unreleased] section is the one hunk two concurrent PRs collide
+          # on, and internal/changelogfrag's test reads the tree's own
+          # .changes/ and fails on a duplicated entry, so a copy lands in CI
+          # instead of in the release notes. It runs as part of ./... now.
+          go test ./...
       # VERSION and version.json are two files naming the same gateway release.
       # `make ipk-bins` downloads v$(VERSION), so a package and a feed entry
       # always name a binary a user can actually fetch — which only holds while
