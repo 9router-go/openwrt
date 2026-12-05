@@ -73,11 +73,20 @@ copy_state() {
 	was_running=0
 	service_running && was_running=1
 	stop_service
-	if ! cp -f "$db" "$out"; then
+	# The copy goes to a sibling temp name and is moved into place only on
+	# success, exactly the way postinst stages the runtime binary: a copy that
+	# fails part-way (a full disk) must not leave a file at the final name,
+	# because do_scheduled already named it and do_prune counts every
+	# data-*.sqlite it finds — a zero-byte file would occupy a backup_keep
+	# slot while the disk stays full, and a restore of it hands SQLite a
+	# truncated database and reports success.
+	if ! cp -f "$db" "$out.tmp"; then
+		rm -f "$out.tmp"
 		[ "$was_running" -eq 1 ] && start_service
 		echo "9router-go-backup: copy to $out failed (out of space?)" >&2
 		exit 1
 	fi
+	mv -f "$out.tmp" "$out"
 	# The gateway runs SQLite in WAL mode (internal/db/client.go sets
 	# `journal_mode = WAL`, which is persistent in the database header). A
 	# process that was killed rather than stopped leaves a non-empty -wal file
