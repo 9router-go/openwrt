@@ -254,6 +254,10 @@ start_service() {
 	# (1|0) and not the values — passing them would take the removal branch.
 	sync_backup_cron 1
 
+	# An image with no cron package installs both entries and runs neither.
+	# Warn once, naming what is lost and how to get it back.
+	warn_cron_absent
+
 	# The LAN rule follows open_lan in both directions. Leaving the ACCEPT rule
 	# behind after open_lan=0 would keep the dashboard reachable from the LAN,
 	# which is the opposite of what the operator asked for.
@@ -344,6 +348,30 @@ cron_set() {
 	fi
 	mv -f "$tmp" /etc/crontabs/root
 	/etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+
+# warn_cron_absent says once - log plus echo, because an operator who never
+# opens a log reads only the second - that the entries this package wrote into
+# /etc/crontabs/root will never run: an image without the cron package, or with
+# it installed but not enabled at boot, keeps the watchdog and the scheduled
+# backups dead with nothing anywhere saying so. That is the same shape as the
+# missing sysupgrade.conf postinst warns about, where "the operator learns on
+# the next flash" was not accepted either. The marker lives in /etc/9router-go,
+# so a fixed box never warns again and a box whose cron was later removed does.
+warn_cron_absent() {
+	local marker=/var/run/$NAME-cron-absent-warned
+	[ -f "$marker" ] && return 0
+	# Two things must hold for a written entry to fire: the cron service exists,
+	# and it is enabled at boot (the rc.d symlink). cron_set rewrites the table
+	# and restarts the service if it can, and neither fact is its to check.
+	if [ -x /etc/init.d/cron ] && [ -e /etc/rc.d/*cron* ] 2>/dev/null; then
+		return 0
+	fi
+	logger -t "$NAME" "cron is not installed or not enabled at boot: the health check and the scheduled backups will never run"
+	echo "9router-go: warning: no cron is running, so the health check and the"
+	echo "scheduled backups will never run. Install and enable it:"
+	echo "  opkg install cron && /etc/init.d/cron enable && /etc/init.d/cron start"
+	: > "$marker" 2>/dev/null || true
 }
 
 # backup_cron_line renders the schedule as a cron line, or nothing when the
