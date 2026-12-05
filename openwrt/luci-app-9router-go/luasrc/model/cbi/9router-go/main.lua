@@ -119,11 +119,44 @@ o.placeholder = "4096"
 o = s:option(Flag, "trust_proxy", translate("Trust proxy headers"),
 	translate("Let the gateway honour X-Forwarded-For / X-Real-IP. Off unless the dashboard sits behind a reverse proxy you control — a trusted header is a spoofable one."))
 o.default = "0"
-
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"
 o.placeholder = "192.168.1.0/24"
+-- The gateway parses this list with ParseCIDRList and rejects a mistyped
+-- entry, so a form typo (192.168.1.0/33, a bare address, a comma with a
+-- trailing space) would export itself and then be refused gateway-side — the
+-- operator sees "proxy headers ignored" over a value that looks right. The
+-- guard is the same dual-arity write the session secret and backup time use,
+-- because the CBI write signature differs across the shipped generations.
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted == nil or submitted == "" then
+		return
+	end
+	for entry in submitted:gmatch("[^,]+") do
+		local ip, bits = entry:match("^(%d+%.%d+%.%d+%.%d+)/(%d+)$")
+		if not ip or tonumber(bits) > 32 then
+			return
+		end
+		local octets = {}
+		for o in ip:gmatch("%d+") do
+			octets[#octets + 1] = tonumber(o)
+		end
+		if #octets ~= 4 then
+			return
+		end
+		for _, o in ipairs(octets) do
+			if o > 255 then
+				return
+			end
+		end
+	end
+	Value.write(self, section, submitted)
+end
 
 o = s:option(ListValue, "log_level", translate("Log level"))
 o:value("debug", "debug")
