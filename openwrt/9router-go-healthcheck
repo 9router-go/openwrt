@@ -27,6 +27,20 @@ BACKOFF=$(uci -q get 9router-go.main.healthcheck_backoff 2>/dev/null || echo 0)
 case "$THRESHOLD" in ''|*[!0-9]*) THRESHOLD=3 ;; esac
 case "$TIMEOUT" in ''|*[!0-9]*) TIMEOUT=5 ;; esac
 case "$BACKOFF" in ''|*[!0-9]*) BACKOFF=0 ;; esac
+# POSIX arithmetic reads a leading zero as octal: `08` is not valid octal, and
+# under set -e the probe dies at the line that records the quiet window - after
+# the restart it was bought for, so the churn the backoff exists to prevent
+# continues. `010` does not error: it silently means eight minutes, not ten.
+# Stripped the way 9router-go.init strips mem_limit.
+while [ "${#THRESHOLD}" -gt 1 ] && [ "${THRESHOLD#0}" != "$THRESHOLD" ]; do
+	THRESHOLD="${THRESHOLD#0}"
+done
+while [ "${#TIMEOUT}" -gt 1 ] && [ "${TIMEOUT#0}" != "$TIMEOUT" ]; do
+	TIMEOUT="${TIMEOUT#0}"
+done
+while [ "${#BACKOFF}" -gt 1 ] && [ "${BACKOFF#0}" != "$BACKOFF" ]; do
+	BACKOFF="${BACKOFF#0}"
+done
 
 # A restart is not a recovery. A gateway replaying a large database, or one
 # whose provider stalls on start, needs minutes to answer /health: probing

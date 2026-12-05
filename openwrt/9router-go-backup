@@ -147,6 +147,13 @@ do_scheduled() {
 do_prune() {
 	keep=$(uci -q get 9router-go.main.backup_keep 2>/dev/null || echo 7)
 	case "$keep" in ''|*[!0-9]*) keep=7 ;; esac
+	# Octal, the same trap the health check was fixed for: `08` is not valid
+	# octal, and under set -e the prune dies mid-rotation after the new copy is
+	# written - from that day on every scheduled run adds a copy and nothing is
+	# pruned until the flash fills.
+	while [ "${#keep}" -gt 1 ] && [ "${keep#0}" != "$keep" ]; do
+		keep="${keep#0}"
+	done
 	if [ "$keep" -lt 1 ]; then keep=1; fi
 	total=0
 	for f in "$BACKUP_DIR"/data-*.sqlite; do
