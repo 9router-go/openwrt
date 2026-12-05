@@ -238,21 +238,21 @@ start_service() {
 	procd_close_instance
 
 	# The probe is a separate script; cron must never invoke $PROG, which is
-	# the gateway wrapper itself. cron_sync rewrites the line instead of
+	# the gateway wrapper itself. sync_cron rewrites the line instead of
 	# appending, and only touches the file and restarts cron when the content
 	# actually changed — a restart on every boot is churn on flash.
 	if [ "$healthcheck" -eq 1 ]; then
-		cron_sync 1
+		sync_cron 1
 	else
-		cron_sync 0
+		sync_cron 0
 	fi
 
 	# The scheduled backup follows its own two options, with the same
 	# compare-before-write behaviour as the health-check entry: the file is
 	# rewritten and cron restarted only when the cached line is wrong.
-	config_get backup_schedule main backup_schedule 'off'
-	config_get backup_time main backup_time '03:30'
-	backup_cron_sync "$backup_schedule" "$backup_time"
+	# sync_backup_cron reads the two options itself, so it takes the state
+	# (1|0) and not the values — passing them would take the removal branch.
+	sync_backup_cron 1
 
 	# The LAN rule follows open_lan in both directions. Leaving the ACCEPT rule
 	# behind after open_lan=0 would keep the dashboard reachable from the LAN,
