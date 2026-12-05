@@ -136,7 +136,11 @@ database would be discarded on every flash. The drop-in is static, so a custom
 `data_dir` outside `/opt/9router` is instead appended to
 `/etc/sysupgrade.conf`; when that file is absent on a minimal image, postinst
 warns with the two lines to add, because without them nothing keeps the
-custom directory. `/tmp` and `/var` are still not preserved, which is why the
+custom directory. The pair this package added is recorded in
+`/etc/9router-go/sysupgrade-data-dir`, and the next install reconciles it: move
+`data_dir` to another path and the old pair is removed, move it back to the
+default and both the pair and the record go away. Hand-written lines in
+`/etc/sysupgrade.conf` are never touched. `/tmp` and `/var` are still not preserved, which is why the
 database is not there.
 
 The pid file is written by the launcher (`echo $$` before `exec`), not by
