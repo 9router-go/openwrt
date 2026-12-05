@@ -535,6 +535,21 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !strings.Contains(cbi, "o.password = true") {
 		t.Error("no masked field: the shipped secrets must render as password fields")
 	}
+	// The masked session secret must survive an untouched Save. A CBI password
+	// input submits empty unless it is typed into, and the base write stores
+	// the submission: without the guard below, any Save on the page blanks the
+	// secret postinst generated, which signs out every dashboard session. The
+	// CBI tree is the only place this repo can see the behaviour, so the guard
+	// is pinned here.
+	guard := strings.Index(cbi, "\"jwt_secret\"")
+	if guard < 0 {
+		t.Fatal("jwt_secret has no LuCI field")
+	}
+	if !strings.Contains(cbi[guard:], "o.write = function") ||
+		!strings.Contains(cbi[guard:], "~= \"\"") {
+		t.Error("the jwt_secret field does not guard an empty write: " +
+			"an untouched Save would blank the stored secret")
+	}
 }
 
 // TestAbsoluteBaseURL feeds the release layout: the index lives on Pages while

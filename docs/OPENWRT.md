@@ -222,10 +222,13 @@ world-readable by default, so do not reuse a password from anywhere else.
 `jwt_secret` signs every dashboard session. postinst fills it once from
 `/dev/urandom` at install time, and the LuCI page now carries a masked field for
 it: replacing it signs out every open session, which is the point — an operator
-who believes the secret leaked no longer needs a shell to replace it. Leave the
-field empty and the gateway generates its own at each start. The same goes for
-every other UCI option: the LuCI page is the shell-free surface, and the ipkbuild
-test suite fails when a config option has no field on it.
+who believes the secret leaked no longer needs a shell to replace it. The field
+is a password input, so an untouched Save submits empty and the page keeps the
+stored secret: replacing it means typing a new value, and the only way to blank
+it deliberately is the dashboard's own rotation or a `uci delete` on the CLI.
+The same goes for every other UCI option: the LuCI page is the shell-free
+surface, and the ipkbuild test suite fails when a config option has no field on
+it.
 
 ## Updates: two paths, one version
 
