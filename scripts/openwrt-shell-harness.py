@@ -1009,6 +1009,23 @@ def main():
         run([sh, bk_path, "save", out], helper_env, cwd=tmp)
         case("save drops a stale backup -wal", not os.path.exists(out + "-wal"),
              "stale -wal still present")
+        # b2. the uploads archive is the same staleness with the other sibling:
+        # restore extracts <in>.uploads.tar beside whatever database it wrote,
+        # so an archive left by an earlier save restores media the operator has
+        # since deleted. The -wal case above is the shape; this is the same
+        # rule for the media pair.
+        uploads = os.path.join(data_dir, "uploads")
+        os.makedirs(uploads, exist_ok=True)
+        write(os.path.join(uploads, "logo.png"), "png-bytes\n", 0o644)
+        run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        arch = out + ".uploads.tar"
+        case("save writes the uploads archive beside the database",
+             os.path.exists(arch), "archive missing after a save with media")
+        os.remove(os.path.join(uploads, "logo.png"))
+        run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        case("save drops a stale uploads archive",
+             not os.path.exists(arch),
+             "stale archive still present after the media was removed")
         # c. restore drops the -wal and -shm of the database it replaces
         write(db_file, "previous-database\n", 0o644)
         write(db_file + "-wal", "frames-for-the-previous-database\n", 0o644)
