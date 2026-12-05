@@ -427,7 +427,15 @@ have its media — the `-wal` sibling follows the same rule.
 
 ### Scheduled backups
 
-Backups also run themselves, off by default:
+Backups also run themselves, off by default. One copy runs at a time: the cron
+job, the LuCI **Backup now** button and a manual `save` all reach the same copy
+path, and two interleaved copies on one target write the same file while one
+deletes the other's carried `-wal` — a committed transaction dropped from the
+backup that reported success. The lock is an atomic `mkdir` in
+`/etc/9router-go/backup.lock` that records its holder's pid, so a copy killed
+mid-run (a `kill -9`, a reboot during the copy) leaves a stale lock that the
+next run steals rather than obeys, and an operator never has to remove a
+directory by hand.
 
 ```sh
 uci set 9router-go.main.backup_schedule='daily'   # off (default) | daily | weekly

@@ -66,6 +66,33 @@ do_save() {
 copy_state() {
 	out="$1"
 	mkdir -p "$(dirname "$out")"
+	# One copy at a time. Three entry points reach this function — the cron
+	# scheduled job, an operator's manual save, and the LuCI Backup now button —
+	# and two copies interleaved on one target write the same file while one
+	# deletes the other's -wal, so a committed transaction is dropped from the
+	# backup that reported success. mkdir is atomic on every busybox this
+	# package targets; flock is not guaranteed to be installed.
+	# The lock records its holder's pid so a kill -9 during the copy does not
+	# block every later backup: a lock whose pid is gone is stale and stolen.
+	# The lock lives in the state dir the rest of the package writes to; a
+	# fresh install has it made by postinst, but a `save` the operator runs
+	# before any install-time write must not fail for a missing parent.
+	mkdir -p "$STATE_DIR"
+	lock="$STATE_DIR/backup.lock"
+	if ! mkdir "$lock" 2>/dev/null; then
+		holder=$(cat "$lock/pid" 2>/dev/null || true)
+		if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+			echo "9router-go-backup: another backup is running (pid $holder), not starting" >&2
+			exit 0
+		fi
+		rm -rf "$lock"
+		if ! mkdir "$lock" 2>/dev/null; then
+			echo "9router-go-backup: cannot take $lock, not backing up" >&2
+			exit 0
+		fi
+	fi
+	printf '%s\n' "$$" > "$lock/pid"
+	trap 'rm -rf "$lock"' EXIT INT TERM
 	if [ ! -f "$db" ]; then
 		echo "9router-go-backup: no database at $db" >&2
 		exit 1
