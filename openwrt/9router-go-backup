@@ -236,8 +236,21 @@ do_restore() {
 	# index and is never carried across either.
 	rm -f "$db-wal" "$db-shm"
 	# Keep the replaced file: a restore from the wrong backup must be undoable
-	# on a device with no other copy.
-	[ -f "$db" ] && cp -f "$db" "$db.before-restore"
+	# on a device with no other copy. The rollback rotates instead of being
+	# overwritten, because a second restore used to destroy the way back to the
+	# state before the *first* one - the state the operator most wants when both
+	# restores were wrong. `.before-restore` stays the undo of the last restore,
+	# and `.before-restore.1` the one before it; anything older is dropped,
+	# since every generation is the size of the database and a router's flash is
+	# the constraint. The names cannot collide with do_prune's glob: that one
+	# walks $BACKUP_DIR/data-*.sqlite, not the db directory.
+	if [ -f "$db" ]; then
+		[ -f "$db.before-restore.1" ] && rm -f "$db.before-restore.1"
+		if [ -f "$db.before-restore" ]; then
+			mv -f "$db.before-restore" "$db.before-restore.1"
+		fi
+		cp -f "$db" "$db.before-restore"
+	fi
 	if ! cp -f "$in" "$db"; then
 		[ "$was_running" -eq 1 ] && start_service
 		echo "9router-go-backup: restore from $in failed" >&2
@@ -266,7 +279,11 @@ do_restore() {
 		fi
 	fi
 	[ "$was_running" -eq 1 ] && start_service
-	echo "9router-go-backup: restored $in (previous database kept as $db.before-restore)"
+	if [ -f "$db.before-restore.1" ]; then
+		echo "9router-go-backup: restored $in (previous database kept as $db.before-restore, the one before it as $db.before-restore.1)"
+	else
+		echo "9router-go-backup: restored $in (previous database kept as $db.before-restore)"
+	fi
 }
 
 

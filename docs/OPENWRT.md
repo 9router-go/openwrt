@@ -430,6 +430,13 @@ naming that proxy's address in `trusted_proxies`.
 9router-go-backup list
 ```
 
+`restore` rotates the rollback instead of overwriting it: the replaced database
+lands in `<db>.before-restore` and the one it replaced in
+`<db>.before-restore.1`, so a second restore from another wrong backup leaves
+both way-backs standing. Two generations are kept and older ones dropped — every
+copy is the size of the database, and a router's flash is the constraint. Neither
+name matches the prune's glob, so neither is ever counted as a backup.
+
 The database is not the only state: uploaded media under `data_dir/uploads` is
 archived to `<file>.uploads.tar` beside it and restored from the same path by
 `restore`, so a dashboard logo does not go missing on a new router. When busybox
