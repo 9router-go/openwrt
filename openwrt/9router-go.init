@@ -291,27 +291,40 @@ status() {
 # `initscript=$1; action=$2; shift 2; …; $action "$@"`, so the command name is
 # shifted away before the call and the requested state lands in $1.
 sync_cron() {
-cron_set "$HEALTHCHECK" "$1" "* * * * * $HEALTHCHECK"
+cron_set healthcheck "$1" "* * * * * $HEALTHCHECK"
 }
 
 # cron_set installs (want=1) or removes (want=0) the one line this package
-# owns that carries $1's marker. It compares the result with the current
+# owns, tagged `# 9router-go:<owner>`. It compares the result with the current
 # table first: writing /etc/crontabs/root and restarting cron on every boot
 # is needless flash wear and needless work. The two cron owners (the health
 # probe and the scheduled backup) share this one implementation so the
 # idempotency that was missing when each copy rewrote the file itself cannot
 # come back.
+#
+# Removal is exact, never substring: the earlier `grep -vF "$marker"` matched
+# the helper's *path* anywhere in a line, so an operator line that merely
+# mentioned the helper - `0 4 * * * /usr/bin/9router-go-backup --verify`, a
+# pipe to logger - was deleted with our entry. Nothing on the device signs an
+# operator's job as ours but the tag, so the tag is what removal matches; a
+# line byte-equal to $line is also dropped, which is what upgrades the
+# untagged entries this package wrote before the tag existed.
 cron_set() {
-	local marker="$1" want="$2" line="$3" tmp
+	local owner="$1" want="$2" line="$3" tmp l
 	[ -d /etc/crontabs ] || return 0
 	tmp=/etc/crontabs/root.9router-go.tmp
+	: > "$tmp"
 	if [ -f /etc/crontabs/root ]; then
-		grep -vF "$marker" /etc/crontabs/root > "$tmp" 2>/dev/null || true
-	else
-		: > "$tmp"
+		while IFS= read -r l || [ -n "$l" ]; do
+			[ "$l" = "$line" ] && continue
+			case "$l" in
+			*" # 9router-go:$owner") continue ;;
+			esac
+			printf '%s\n' "$l" >> "$tmp"
+		done < /etc/crontabs/root
 	fi
 	case "$want" in
-	1) printf '%s\n' "$line" >> "$tmp" ;;
+	1) printf '%s # 9router-go:%s\n' "$line" "$owner" >> "$tmp" ;;
 	esac
 	# cmp is a busybox applet present in every image this package targets; if
 	# it is missing, fall through and rewrite, which is always correct.
@@ -363,13 +376,13 @@ sync_backup_cron() {
 		config_get hhmm main backup_time '03:30'
 		line=$(backup_cron_line "$schedule" "$hhmm")
 		if [ -n "$line" ]; then
-			cron_set "$BACKUP_HELPER" 1 "$line"
+			cron_set backup 1 "$line"
 		else
-			cron_set "$BACKUP_HELPER" 0 ""
+			cron_set backup 0 ""
 		fi
 		;;
 	*)
-		cron_set "$BACKUP_HELPER" 0 ""
+		cron_set backup 0 ""
 		;;
 	esac
 }
