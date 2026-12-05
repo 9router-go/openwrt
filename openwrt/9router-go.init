@@ -273,18 +273,28 @@ stop_service() {
 	# removes it on the next start.
 	return 0
 }
-# status answers `running` / `not running`. procd provides it from 19.07 on, but
-# 18.06's rc.common has no such command at all: it prints the list of available
-# ones and returns 1, so a monitoring script or the VM suite cannot tell a
-# stopped gateway from a release that lacks the verb. Answering from the process
-# table gives every supported release the same contract.
-status() {
+# status answers `running` / `not running`, from the process table, on every
+# supported release. The hook name is `status_service`, not `status`: rc.common
+# checks for that hook and otherwise falls back to procd's `_procd_status`,
+# which reports `running` for any *known* instance - including one whose
+# process has already exited, because it only checks that ubus knows the
+# instance. The healthcheck's stop-gate reads this verdict to tell a deliberately
+# stopped gateway (9router-go-backup stops it to copy the database) from a wedged
+# one, so a `running` answer for a stopped process is a restart in the middle of
+# a backup copy. `status` stays defined because 18.06's rc.common has no
+# status hook at all and `status` in EXTRA_COMMANDS is what routes the verb
+# there; both names answer identically, and the answer spelling is the contract.
+status_service() {
 	if pidof "$NAME" >/dev/null 2>&1; then
 		echo running
 		return 0
 	fi
 	echo "not running"
 	return 1
+}
+
+status() {
+	status_service "$@"
 }
 
 # sync_cron is the rc.common entry point. rc.common does

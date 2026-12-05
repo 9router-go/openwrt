@@ -283,6 +283,12 @@ logread -e 9router-go          # service log
 wget -qO- http://127.0.0.1:20130/health
 ```
 
+`status` answers `running` / `not running` from the process table, through the
+`status_service` hook rc.common checks for. That hook name is the point: without
+it rc.common falls back to procd's own status, which answers `running` for any
+instance ubus still knows — including one whose process has exited, which is
+exactly the window `9router-go-backup` creates while it copies the database.
+
 procd respawns a crashed process up to 5 times per hour and then stops trying, so
 a binary that cannot start does not fill the log. A process that stays alive but
 stops answering is caught by the health check, which is installed automatically:
