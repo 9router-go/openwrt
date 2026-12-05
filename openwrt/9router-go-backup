@@ -118,7 +118,14 @@ copy_state() {
 			fi
 		else
 			echo "9router-go-backup: tar not found, media in $uploads not backed up" >&2
+			rm -f "$arch"
 		fi
+	else
+		# The media archive is a sibling of the database it was written with:
+		# one left by an earlier save would be restored beside a database that
+		# does not have its media, which resurrects files the operator deleted.
+		# The -wal sibling above is protected the same way.
+		rm -f "$arch"
 	fi
 	[ "$was_running" -eq 1 ] && start_service
 	echo "9router-go-backup: saved $(file_size "$out") to $out"

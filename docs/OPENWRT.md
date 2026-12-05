@@ -420,7 +420,10 @@ The database is not the only state: uploaded media under `data_dir/uploads` is
 archived to `<file>.uploads.tar` beside it and restored from the same path by
 `restore`, so a dashboard logo does not go missing on a new router. When busybox
 `tar` is absent the media is skipped with a message and the database backup still
-succeeds.
+succeeds. The archive belongs to the database it was written with: a save whose
+uploads directory is empty (or whose `tar` is missing) removes a previous
+archive rather than leaving it to be restored beside a database that does not
+have its media — the `-wal` sibling follows the same rule.
 
 ### Scheduled backups
 
