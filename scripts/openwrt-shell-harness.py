@@ -1001,6 +1001,35 @@ def main():
              "rc %d, marker %r, restarted %r, wget %r, counter %r" % (
                  r.returncode, armed, open(restart_log).read().strip(),
                  os.path.exists(wget_args), os.path.exists(counter)))
+        # 7f. leading zeros. POSIX arithmetic reads a leading 0 as octal, so
+        # `08` is not valid octal: under set -e the script dies at the line that
+        # arms the window — after the restart the backoff was bought for, so
+        # the churn continues — and `010` silently means eight minutes, not
+        # ten. An operator writes these from a restored config or the CLI,
+        # neither of which validates the way the LuCI form's uinteger does.
+        backoff_state()
+        env8 = dict(env2)
+        env8["UCI_BACKOFF"] = "08"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(3):
+            run([sh, hc_path], env8)
+        armed = open(backoff_file).read().strip() if os.path.exists(backoff_file) else ""
+        case("an octal-looking backoff still arms the window",
+             armed.isdigit() and int(armed) > int(time.time()),
+             "marker %r" % (armed,))
+        backoff_state()
+        env9 = dict(env2)
+        env9["UCI_BACKOFF"] = "010"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(3):
+            run([sh, hc_path], env9)
+        armed = open(backoff_file).read().strip() if os.path.exists(backoff_file) else ""
+        case("a zero-padded backoff counts decimal minutes",
+             armed.isdigit()
+             and 540 <= int(armed) - int(time.time()) <= 660,
+             "marker %r (%d minutes out)" % (armed, (int(armed) - int(time.time())) // 60 if armed.isdigit() else -1))
         # 8. 9router-go-backup and the SQLite WAL.
         #
         # The gateway sets `journal_mode = WAL` (internal/db/client.go), which is
@@ -1174,6 +1203,25 @@ def main():
         r = run([sh, bk_path, "prune"], helper_env, cwd=tmp)
         left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
         case("a malformed backup_keep falls back to the default",
+             r.returncode == 0 and len(left) == 6,
+             "exit %d, left %d" % (r.returncode, len(left)))
+        # A zero-padded keep is octal arithmetic: `08` is not valid octal, and
+        # under set -e the prune dies mid-rotation with the new copy already
+        # written — from that day on every scheduled run adds a copy and
+        # nothing is pruned until the flash fills.
+        set_uci_option("backup_keep", "08")
+        r = run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        # The fixture holds two copies, so a padded keep of 8 or 10 prunes
+        # nothing either way — the discriminator is the exit code, which the
+        # octal arithmetic turns nonzero under set -e.
+        case("a zero-padded backup_keep prunes the same as its decimal value",
+             r.returncode == 0 and len(left) == 6,
+             "exit %d, left %d" % (r.returncode, len(left)))
+        set_uci_option("backup_keep", "010")
+        run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(p for p in os.listdir(backup_dir) if p.startswith("data-"))
+        case("a padded backup_keep of ten prunes without an arithmetic error",
              r.returncode == 0 and len(left) == 6,
              "exit %d, left %d" % (r.returncode, len(left)))
         # A keep of zero would delete every copy, so it is clamped to one:
