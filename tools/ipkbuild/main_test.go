@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -454,6 +455,33 @@ func formFields(cbi string) []string {
 	return names
 }
 
+// uciReaders collects the `9router-go.main.<option>` names every packaged script
+// resolves, in both shapes the tree uses: `config_get[_bool] <var> main <opt>`
+// in the init script, and `uci [-q] get 9router-go.main.<opt>` everywhere else
+// (healthcheck, backup, wrapper, postinst, prerm). Both parcels are readable
+// because control.tar.gz's postinst writes options the data side only reads.
+func uciReaders(data map[string][]byte, members []map[string][]byte) []string {
+	reInit := regexp.MustCompile(`config_get(?:_bool)?\s+\S+\s+\S+\s+([a-z_]+)`)
+	reUci := regexp.MustCompile(`uci\s+(?:-q\s+)?get\s+9router-go\.main\.([a-z_]+)`)
+	var names []string
+	for _, blob := range data {
+		for _, m := range append(reInit.FindAllStringSubmatch(string(blob), -1),
+			reUci.FindAllStringSubmatch(string(blob), -1)...) {
+			names = append(names, m[1])
+		}
+	}
+	for _, parcel := range members {
+		for _, blob := range parcel {
+			for _, m := range append(reInit.FindAllStringSubmatch(string(blob), -1),
+				reUci.FindAllStringSubmatch(string(blob), -1)...) {
+				names = append(names, m[1])
+			}
+		}
+	}
+	sort.Strings(names)
+	return slices.Compact(names)
+}
+
 func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	dist := buildOnce(t)
 	path := filepath.Join(dist, "x86_64", "luci-app-9router-go_1.9.14_all.ipk")
@@ -585,6 +613,36 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	for _, field := range formFields(cbi) {
 		if !strings.Contains(string(config), "option "+field+" ") {
 			t.Errorf("LuCI form field %q names no option the config ships", field)
+		}
+	}
+	// The options the packaged scripts read, against the options the config
+	// ships. Nothing crossed this pair before, and both edges fail silently:
+	// an option a script reads and the config does not ship works on an
+	// upgraded install (config_get falls back to the script default) and is
+	// missing on a fresh one — the class docs/OPENWRT.md calls out for
+	// nofile_limit — and an option the config ships and no script reads
+	// quietly stops doing anything while the docs keep promising it.
+	// initial_password is the one option only postinst writes, so it is
+	// expected in the config with no reader; everything else must appear on
+	// both sides.
+	readOpts := uciReaders(mainData, mainMembers)
+	for _, opt := range readOpts {
+		if !strings.Contains(string(config), "option "+opt+" ") {
+			t.Errorf("a packaged script reads UCI option %q but the config does not ship it: "+
+				"a fresh install falls back to the script default while an upgrade does not", opt)
+		}
+	}
+	for _, line := range strings.Split(string(config), "\n") {
+		opt, found := strings.CutPrefix(strings.TrimSpace(line), "option ")
+		if !found {
+			continue
+		}
+		name, _, _ := strings.Cut(opt, " ")
+		if name == "initial_password" {
+			continue // postinst writes it; no script reads it back
+		}
+		if !slices.Contains(readOpts, name) {
+			t.Errorf("config option %q is read by no packaged script: it silently stops doing anything", name)
 		}
 	}
 	// The secret is a credential and /etc/config is world-readable, so the
