@@ -386,7 +386,9 @@ def main():
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
                       log_file='', log_format='text',
                       trust_proxy='0', trusted_proxies='',
-                      auto_update_interval_hours='0', host=''):
+                      auto_update_interval_hours='0', host='',
+                      healthcheck='1', backup_schedule='off',
+                      backup_time='03:30'):
             return (
                 "CFG_enabled=1\n"
                 "CFG_port=%s\n"
@@ -397,7 +399,9 @@ def main():
                 "CFG_log_level=%s\n"
                 "CFG_log_file=%s\n"
                 "CFG_log_format=%s\n"
-                "CFG_healthcheck=1\n"
+                "CFG_healthcheck=%s\n"
+                "CFG_backup_schedule=%s\n"
+                "CFG_backup_time=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
                 "CFG_trusted_proxies=%s\n"
@@ -406,6 +410,8 @@ def main():
                 "CFG_nofile_limit=%s\n" % (port, shquote(host), data_dir,
                                            shquote(log_level),
                                            shquote(log_file), shquote(log_format),
+                                           healthcheck, shquote(backup_schedule),
+                                           shquote(backup_time),
                                            open_lan, trust_proxy,
                                            shquote(trusted_proxies),
                                            shquote(auto_update_interval_hours),
@@ -415,11 +421,13 @@ def main():
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
                   log_file='', log_format='text',
                   trust_proxy='0', trusted_proxies='',
-                  auto_update_interval_hours='0', host=''):
+                  auto_update_interval_hours='0', host='',
+                  healthcheck='1', backup_schedule='off', backup_time='03:30'):
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
                                  trust_proxy, trusted_proxies,
-                                 auto_update_interval_hours, host)
+                                 auto_update_interval_hours, host,
+                                 healthcheck, backup_schedule, backup_time)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -724,6 +732,39 @@ def main():
         case("sync_cron 1 is idempotent", len(lines) == 1, "lines: %r" % (lines,))
         case("sync_cron keeps the operator's own cron jobs",
              "operator-job" in open(crontab).read(), "operator job lost")
+        # The boot path is what a router actually takes: start_service, not an
+        # operator typing the verb. It called two functions that did not exist
+        # (cron_sync, and backup_cron_sync with the values instead of the
+        # state), so every boot reconciled nothing - a healthcheck=0 box kept
+        # its probe cron line forever and a backup schedule change never
+        # reached /etc/crontabs/root until the next opkg install.
+        def cron_lines():
+            return [l.strip() for l in open(crontab) if "9router-go" in l]
+
+        start(0, "20130", healthcheck='0')
+        case("start_service removes the probe line when healthcheck is off",
+             not any("9router-go-healthcheck" in l for l in cron_lines()),
+             "lines: %r" % (cron_lines(),))
+        start(0, "20130", healthcheck='1')
+        probe = [l for l in cron_lines() if "9router-go-healthcheck" in l]
+        case("start_service installs exactly one probe line",
+             len(probe) == 1, "lines: %r" % (cron_lines(),))
+        start(0, "20130", healthcheck='1')
+        case("start_service reconciles the probe line idempotently",
+             len([l for l in cron_lines() if "9router-go-healthcheck" in l]) == 1,
+             "lines: %r" % (cron_lines(),))
+        # The backup owner: the shipped call passed the values to a function
+        # that does not exist, so a schedule change never reached cron at boot.
+        start(0, "20130", backup_schedule='daily', backup_time='04:15')
+        backup = [l for l in cron_lines() if "9router-go-backup" in l]
+        case("start_service installs the backup line for a daily schedule",
+             backup == ["15 4 * * * /usr/bin/9router-go-backup scheduled"],
+             "lines: %r" % (backup,))
+        # off means off, through the same boot path
+        start(0, "20130", backup_schedule='off')
+        case("start_service removes the backup line for schedule=off",
+             not any("9router-go-backup" in l for l in cron_lines()),
+             "lines: %r" % (cron_lines(),))
         installed = sum(1 for l in open(crontab) if "9router-go-healthcheck" in l)
         init_command("sync_cron", "0")
         case("sync_cron 0 removes the probe line",
