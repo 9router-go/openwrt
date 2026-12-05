@@ -1107,6 +1107,39 @@ def main():
         write(db_file, "checkpointed\n", 0o644)
         write(db_file + "-wal", "frames-from-a-killed-process\n", 0o644)
         run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        # 8a. one copy at a time. Three entry points reach copy_state — the cron
+        # scheduled job, an operator's save, and the LuCI Backup now button —
+        # and two interleaved copies on one target write the same file while
+        # one deletes the other's -wal, so a committed transaction is dropped
+        # from the backup that reported success. The lock is an atomic mkdir
+        # (flock is not guaranteed in a stripped image) recording its holder's
+        # pid, so a copy killed by kill -9 does not block backups forever.
+        lock_dir = os.path.join(state_dir, "backup.lock")
+        # A live holder: a pre-existing -wal beside the target is the other
+        # run's carried WAL, and the second save must not delete it.
+        write(out, "first-copy\n", 0o644)
+        write(out + "-wal", "frames-of-the-running-copy\n", 0o644)
+        os.makedirs(lock_dir, exist_ok=True)
+        write(os.path.join(lock_dir, "pid"), "%d\n" % os.getpid(), 0o644)
+        r = run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        case("a second save while one runs backs off and touches nothing",
+             r.returncode == 0
+             and open(out).read() == "first-copy\n"
+             and open(out + "-wal").read() == "frames-of-the-running-copy\n",
+             "exit %d, out %r, wal %r" % (r.returncode, open(out).read(),
+                                          open(out + "-wal").read()))
+        # A stale holder (killed mid-copy) is stolen, not obeyed: a router that
+        # lost a backup to a kill -9 must not lose every later backup too.
+        os.makedirs(lock_dir, exist_ok=True)
+        write(os.path.join(lock_dir, "pid"), "999999\n", 0o644)
+        r = run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        case("a stale lock is stolen rather than obeyed",
+             r.returncode == 0
+             and open(out).read() == "checkpointed\n"
+             and not os.path.exists(lock_dir),
+             "exit %d, out %r, lock left: %s" % (r.returncode, open(out).read(),
+                                                 os.path.exists(lock_dir)))
+
         case("save carries an uncheckpointed -wal",
              os.path.exists(out + "-wal")
              and open(out + "-wal").read() == "frames-from-a-killed-process\n",
