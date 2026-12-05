@@ -235,6 +235,10 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 	// it: the same 40 MB file is packed under several names, and re-reading it
 	// per alias would dominate the build.
 	binCache := make(map[string][]byte)
+	// The main payload's gzip is shared per binary, not per arch name: see
+	// dataTarMemo. One map, created per run, so nothing leaks between the
+	// tests' separate runs.
+	mainMemo := make(dataTarMemo)
 	for _, t := range sorted {
 		if _, ok := binCache[t.bin]; ok {
 			continue
@@ -267,7 +271,7 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
-		main, err := buildMainPackage(version, t.arch, binCache[t.bin], assets, maintainer, license)
+		main, err := buildMainPackage(version, t.arch, t.bin, binCache[t.bin], assets, maintainer, license, mainMemo)
 		if err != nil {
 			return err
 		}
@@ -441,7 +445,41 @@ func loadAssets(srcDir string) (assets, error) {
 
 // ---------------------------------------------------------------- packages
 
-func buildMainPackage(version, ipkArch string, bin []byte, a assets, maintainer, license string) (pkg, error) {
+// memoDataTar returns the memoised tarball for a binary path, or builds and
+// stores it. The bytes are shared, never mutated afterwards: every caller only
+// wraps them into its own container, and copy-on-reuse would defeat the point.
+func memoDataTar(memo dataTarMemo, binPath string, entries []tarEntry) ([]byte, int, error) {
+	if memo != nil {
+		if hit, ok := memo[binPath]; ok {
+			return hit.data, hit.sizeKiB, nil
+		}
+	}
+	data, size, err := tarGz(entries)
+	if err != nil {
+		return nil, 0, err
+	}
+	if memo != nil {
+		memo[binPath] = struct {
+			data    []byte
+			sizeKiB int
+		}{data, size}
+	}
+	return data, size, nil
+}
+
+// dataTarMemo memoises the main package's data tarball per binary path. The
+// payload is the binary plus the main-owned scripts, so it does not depend on
+// the architecture name at all: a four-architecture build used to gzip the same
+// ~50 MB payload four times, and that compression is the dominant cost of the
+// release job. The key is the binary path rather than the arch name because
+// two arch names can point at one binary (the aarch64 aliases), and because
+// two paths holding different bytes must never share a tarball.
+type dataTarMemo map[string]struct {
+	data    []byte
+	sizeKiB int
+}
+
+func buildMainPackage(version, ipkArch, binPath string, bin []byte, a assets, maintainer, license string, memo dataTarMemo) (pkg, error) {
 	var entries []tarEntry
 	entries = append(entries, tarEntry{name: "./usr/libexec/9router-go/9router-go", mode: 0o755, data: bin})
 	for _, f := range a.scripts {
@@ -450,7 +488,7 @@ func buildMainPackage(version, ipkArch string, bin []byte, a assets, maintainer,
 		}
 		entries = append(entries, tarEntry{name: "." + f.dest, mode: f.mode, data: a.content[f.dest]})
 	}
-	dataTar, size, err := tarGz(entries)
+	dataTar, size, err := memoDataTar(memo, binPath, entries)
 	if err != nil {
 		return pkg{}, err
 	}

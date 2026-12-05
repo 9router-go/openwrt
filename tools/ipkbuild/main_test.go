@@ -88,6 +88,62 @@ func buildOnce(t *testing.T) string {
 	return dist
 }
 
+// The main package's payload is the binary plus the main-owned scripts, so it
+// does not depend on the architecture name: two arch names that point at one
+// binary must produce byte-identical data tarballs, which is what lets the
+// builder gzip the ~50 MB payload once instead of once per arch. The assertion
+// is the correctness half of that reuse - a memo that returned one arch's bytes
+// for another would silently ship the wrong binary - and the control half is
+// asserted too, because the two containers still name their own arch.
+func TestSharedPayloadPerBinary(t *testing.T) {
+	dist := t.TempDir()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "linux-arm64")
+	if err := os.WriteFile(bin, fakeArmBinary, 0o755); err != nil {
+		t.Fatalf("write binary: %v", err)
+	}
+	shared := []archTarget{
+		{arch: "aarch64_generic", bin: bin},
+		{arch: "aarch64_cortex-a53", bin: bin},
+	}
+	if err := run("1.9.14", dist, assetsDir(t), "", shared); err != nil {
+		t.Fatalf("ipkbuild run: %v", err)
+	}
+	members := map[string]map[string][]byte{}
+	for _, arch := range []string{"aarch64_generic", "aarch64_cortex-a53"} {
+		blob, err := os.ReadFile(filepath.Join(
+			dist, arch, "9router-go_1.9.14_"+arch+".ipk"))
+		if err != nil {
+			t.Fatalf("read %s ipk: %v", arch, err)
+		}
+		m, err := parseIpk(blob)
+		if err != nil {
+			t.Fatalf("parse %s ipk: %v", arch, err)
+		}
+		members[arch] = untarGz(t, m[2]["data.tar.gz"])
+	}
+	if !bytes.Equal(members["aarch64_generic"]["usr/libexec/9router-go/9router-go"],
+		members["aarch64_cortex-a53"]["usr/libexec/9router-go/9router-go"]) {
+		t.Error("two arch names over one binary produced different payloads: " +
+			"the shared tarball is not the same bytes")
+	}
+	for _, arch := range []string{"aarch64_generic", "aarch64_cortex-a53"} {
+		blob, err := os.ReadFile(filepath.Join(
+			dist, arch, "9router-go_1.9.14_"+arch+".ipk"))
+		if err != nil {
+			t.Fatalf("reread %s ipk: %v", arch, err)
+		}
+		m, err := parseIpk(blob)
+		if err != nil {
+			t.Fatalf("reparse %s ipk: %v", arch, err)
+		}
+		ctl := string(untarGz(t, m[1]["control.tar.gz"])["control"])
+		if !strings.Contains(ctl, "Architecture: "+arch+"\n") {
+			t.Errorf("%s control does not name its own arch:\n%s", arch, ctl)
+		}
+	}
+}
+
 func TestFeedContents(t *testing.T) {
 	dist := buildOnce(t)
 
