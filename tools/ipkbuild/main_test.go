@@ -835,6 +835,54 @@ func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
 	}
 }
 
+// runCollectScript invokes the release asset collector the publish step calls.
+// The helper is shell because it walks the build artifact's directory tree,
+// which is where the merged layout lives; the test drives the same script the
+// workflow does and skips when no POSIX shell exists.
+var collectScriptPath = filepath.Join("..", "..", "scripts", "collect-ipk-assets.sh")
+
+func runCollectScript(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	sh := "/bin/sh"
+	if _, err := os.Stat(sh); err != nil {
+		if p, err := exec.LookPath("sh"); err == nil {
+			sh = p
+		} else {
+			t.Skip("no POSIX shell on PATH")
+		}
+	}
+	cmd := exec.Command(sh, append([]string{collectScriptPath}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode(), string(out)
+		}
+		t.Fatalf("run %s: %v", collectScriptPath, err)
+	}
+	return 0, string(out)
+}
+
+// writeArchTree lays down one release's <arch>/ directory the way the build
+// artifact uploads it: both packages, the feed index and its compressed form.
+func writeArchTree(t *testing.T, root, release, arch string) {
+	t.Helper()
+	dir := filepath.Join(root, release, arch)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	for _, name := range []string{
+		"9router-go_1.9.18_" + arch + ".ipk",
+		"luci-app-9router-go_1.9.18_all.ipk",
+		"Packages",
+		"Packages.gz",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+}
+
 // runChecksumScript invokes the release-checksum helper the ipk-bins recipe
 // calls. The helper is shell because it runs between `curl` and `go run
 // ./tools/ipkbuild` in the Makefile; the test drives the same script text a
@@ -865,6 +913,78 @@ func runChecksumScript(t *testing.T, args ...string) (int, string) {
 
 // sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
 // writes a sums file the same shape upstream publishes.
+// The release publish step walks the merged build artifact. Its layout is two
+// levels deep — ipkbuild writes <out>/<arch>/ and the workflow passes -out
+// dist/ipk/<release> — and the step that shipped globbed one level up, so
+// every `v*` tag push ended red at the last step with no release assets. The
+// collector walks the real depth; these two cases pin it.
+func TestCollectIpkAssets(t *testing.T) {
+	src := t.TempDir()
+	writeArchTree(t, src, "18.06.9", "x86_64")
+	writeArchTree(t, src, "18.06.9", "aarch64_generic")
+	// A second release collapses onto the same arch directories: the package
+	// bytes do not depend on the OpenWrt release.
+	writeArchTree(t, src, "23.05.6", "x86_64")
+	dest := filepath.Join(t.TempDir(), "ipk-assets")
+
+	code, out := runCollectScript(t, src, dest)
+	if code != 0 {
+		t.Fatalf("collector failed (%d): %s", code, out)
+	}
+	for _, name := range []string{
+		"9router-go_1.9.18_x86_64.ipk",
+		"luci-app-9router-go_1.9.18_all.ipk",
+		"9router-go_1.9.18_aarch64_generic.ipk",
+		"Packages.x86_64", "Packages.x86_64.gz",
+		"Packages.aarch64_generic", "Packages.aarch64_generic.gz",
+	} {
+		if _, err := os.Stat(filepath.Join(dest, name)); err != nil {
+			t.Errorf("asset %s missing from the collected set: %v", name, err)
+		}
+	}
+	// The duplicate release must not double-collect anything: three .ipk, not
+	// six.
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		t.Fatalf("read dest: %v", err)
+	}
+	ipks := 0
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".ipk" {
+			ipks++
+		}
+	}
+	if ipks != 3 {
+		t.Errorf("collected %d .ipk, want 3 (one per arch, not per release)", ipks)
+	}
+}
+
+// The one-level layout is what broke every release: the artifact's release
+// directories treated as architecture directories. The collector has to
+// refuse with the message that names the depth, not degenerate into cp's
+// "missing destination file operand" under set -e.
+func TestCollectIpkAssetsRefusesTheOneLevelLayout(t *testing.T) {
+	src := t.TempDir()
+	release := filepath.Join(src, "18.06.9")
+	if err := os.MkdirAll(release, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for _, name := range []string{
+		"9router-go_1.9.18_x86_64.ipk", "luci-app-9router-go_1.9.18_all.ipk",
+	} {
+		if err := os.WriteFile(filepath.Join(release, name), []byte(name), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	code, out := runCollectScript(t, src, filepath.Join(t.TempDir(), "ipk-assets"))
+	if code == 0 {
+		t.Fatalf("collector accepted a one-level layout:\n%s", out)
+	}
+	if !strings.Contains(out, "<release>/<arch>/") {
+		t.Errorf("failure does not name the expected depth:\n%s", out)
+	}
+}
+
 func sha256Hex(t *testing.T, body []byte) string {
 	t.Helper()
 	sum := sha256.Sum256(body)
