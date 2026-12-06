@@ -115,7 +115,16 @@ command -v wget >/dev/null 2>&1 || exit 0
 
 mkdir -p "$RUN_DIR"
 
-if wget -q -T "$TIMEOUT" -O /dev/null "http://$host:$port/health" 2>/dev/null; then
+# An IPv6 literal is bracketed in the URL: busybox wget parses the unbracketed
+# "http://$host:$port/health" as one bad address ("wget: bad address
+# '2001:db8::1:20130'"), so every probe on an IPv6 bind fails and the watchdog
+# restarts a healthy gateway every healthcheck_threshold minutes forever.
+case "$host" in
+*:*) url="http://[$host]:$port/health" ;;
+*) url="http://$host:$port/health" ;;
+esac
+
+if wget -q -T "$TIMEOUT" -O /dev/null "$url" 2>/dev/null; then
 	rm -f "$FAIL_FILE" "$BACKOFF_FILE"
 	exit 0
 fi

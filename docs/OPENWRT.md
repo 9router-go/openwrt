@@ -160,7 +160,7 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # a host that cannot bind (a URL, a path, whitespace, a host:port pair) falls
 # back to all interfaces the same way, and the health check probes loopback
 # for it; an IPv6 literal ('::', '2001:db8::1') is a bind address and passes
-# through untouched
+# through untouched, and the health probe reaches it as http://[<host>]:<port>/health
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'

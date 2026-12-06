@@ -1115,12 +1115,20 @@ def main():
             probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
             case("an un-bindable host (%s) probes loopback" % bad.strip(),
                  "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
-        env6 = dict(env)
-        env6["UCI_HOST"] = "2001:db8::1"
-        run([sh, hc_path], env6)
-        probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
-        case("an IPv6 host is probed as written",
-             "http://2001:db8::1:" in probed, "probed: %r" % (probed,))
+        # 7f. an IPv6 literal survives the host guard (a colon among hex digits
+        # is an address, not a host:port), and busybox wget cannot parse it
+        # unbracketed: "http://2001:db8::1:20130" is one bad address, so every
+        # probe fails and the watchdog restarts a healthy gateway every
+        # healthcheck_threshold minutes forever. Brackets are the form busybox
+        # parses, so the bracketed URL is what must reach the stub wget.
+        for v6 in ("::1", "2001:db8::1"):
+            env6 = dict(env)
+            env6["UCI_HOST"] = v6
+            run([sh, hc_path], env6)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an IPv6 host (%s) is probed bracketed" % v6,
+                 probed.split()[-1:] == ["http://[%s]:20130/health" % v6],
+                 "probed: %r" % (probed,))
         # 7d. healthcheck_backoff: a watchdog restart buys the gateway minutes
         # of quiet. Without it, the probe runs one minute after the restart,
         # counts healthcheck_threshold more failures, and restarts the gateway
