@@ -467,7 +467,7 @@ def main():
         # names both.
         ok, out = ser.command(
             "i=0; ok=0; while [ $i -lt 60 ]; do "
-            "wget -qO- http://127.0.0.1:%d/health 2>/dev/null "
+            "wget -qO- http://127.0.0.1:%s/health 2>/dev/null "
             "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
             "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % args.port,
             "#", 300)
