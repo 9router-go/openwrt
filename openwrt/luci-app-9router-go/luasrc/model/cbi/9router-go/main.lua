@@ -145,11 +145,100 @@ o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 o.datatype = "string"
 o.placeholder = "192.168.1.0/24"
 -- The gateway parses this list with ParseCIDRList and rejects a mistyped
--- entry, so a form typo (192.168.1.0/33, a bare address, a comma with a
--- trailing space) would export itself and then be refused gateway-side — the
--- operator sees "proxy headers ignored" over a value that looks right. The
--- guard is the same dual-arity write the session secret and backup time use,
--- because the CBI write signature differs across the shipped generations.
+-- entry, so a form typo (192.168.1.0/33, 2001:db8::/129) would export
+-- itself and be refused gateway-side — the operator sees "proxy headers
+-- ignored" over a value that looks right. What is accepted here is what the
+-- gateway itself reads: an IPv4 or IPv6 CIDR, and a bare address (read as
+-- /32 or /128), with or without a space after the comma. A wrong entry is
+-- refused loudly — validate hands the form the message it shows beside the
+-- field — instead of dropping the whole submission silently, which read
+-- like an accepted empty save.
+local function parse_trusted_proxies(submitted)
+	if submitted == nil then
+		return nil
+	end
+	local entries = {}
+	for entry in submitted:gmatch("[^,]+") do
+		entry = entry:match("^%s*(.-)%s*$")
+		if entry ~= "" then
+			entries[#entries + 1] = entry
+		end
+	end
+	if #entries == 0 then
+		return nil, translate("Trusted proxy list has no address: it is empty or only commas")
+	end
+	local function refused(entry)
+		return nil,
+			translate("Trusted proxy entry is not an IPv4 or IPv6 address or CIDR: ") .. entry
+	end
+	for _, entry in ipairs(entries) do
+		local bits = entry:match("/(%d%d?%d?)$")
+		local addr = (entry:gsub("/%d%d?%d?$", ""))
+		local quad = addr:match("^(%d+%.%d+%.%d+%.%d+)$")
+		if quad then
+			local octets = {}
+			for octet in quad:gmatch("%d+") do
+				octets[#octets + 1] = tonumber(octet)
+			end
+			if #octets ~= 4 then
+				return refused(entry)
+			end
+			for _, octet in ipairs(octets) do
+				if octet > 255 then
+					return refused(entry)
+				end
+			end
+			if bits and tonumber(bits) > 32 then
+				return refused(entry)
+			end
+		else
+			-- IPv6 shape: hex groups only, at most one "::", 8 groups when
+			-- the address is written uncompressed.
+			local groups, colons = 0, 0
+			for _ in addr:gmatch("[^:]+") do
+				groups = groups + 1
+			end
+			for _ in addr:gmatch(":") do
+				colons = colons + 1
+			end
+			local ok = addr:match("^[%x:]+$") == addr and groups > 0
+			for group in addr:gmatch("[^:]+") do
+				if #group > 4 then
+					ok = false
+				end
+			end
+			if ok then
+				local extra = colons - (groups - 1)
+				if extra == 0 then
+					ok = groups == 8
+				elseif extra == 1 then
+					-- one "::" between two groups; a lone trailing colon
+					-- ("a:b:c:") has no such run and is not an address
+					ok = groups <= 7 and addr:find("::", 1, true) ~= nil
+				elseif extra == 2 then
+					-- "::x" or "x::": the compression run sits at an edge
+					ok = groups <= 7 and
+						(addr:sub(1, 2) == "::" or addr:sub(-2) == "::")
+				else
+					ok = false
+				end
+			end
+			if not ok or (bits and tonumber(bits) > 128) then
+				return refused(entry)
+			end
+		end
+	end
+	return table.concat(entries, ",")
+end
+
+o.validate = function(self, value, section)
+	local normalized, refused = parse_trusted_proxies(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
 o.write = function(self, section, value)
 	local submitted = value
 	if submitted == nil then
@@ -158,25 +247,11 @@ o.write = function(self, section, value)
 	if submitted == nil or submitted == "" then
 		return
 	end
-	for entry in submitted:gmatch("[^,]+") do
-		local ip, bits = entry:match("^(%d+%.%d+%.%d+%.%d+)/(%d+)$")
-		if not ip or tonumber(bits) > 32 then
-			return
-		end
-		local octets = {}
-		for o in ip:gmatch("%d+") do
-			octets[#octets + 1] = tonumber(o)
-		end
-		if #octets ~= 4 then
-			return
-		end
-		for _, o in ipairs(octets) do
-			if o > 255 then
-				return
-			end
-		end
+	local normalized, refused = parse_trusted_proxies(submitted)
+	if refused or normalized == nil then
+		return
 	end
-	Value.write(self, section, submitted)
+	Value.write(self, section, normalized)
 end
 
 o = s:option(ListValue, "log_level", translate("Log level"))
@@ -209,7 +284,7 @@ o = s:option(Value, "jwt_secret", translate("Session secret"))
 o.datatype = "string"
 o.password = true
 o.placeholder = translate("kept from install")
-o.description = translate("Signs dashboard sessions. Replacing it signs every open session out — change it from the dashboard and leave this empty to keep the stored secret."))
+o.description = translate("Signs dashboard sessions. Replacing it signs every open session out — change it from the dashboard and leave this empty to keep the stored secret.")
 -- A password field submits empty unless it is typed into, and the base write
 -- stores what was submitted: every Save on this page would then blank the
 -- secret postinst generated from /dev/urandom, signing out every dashboard
