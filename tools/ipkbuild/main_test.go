@@ -752,18 +752,30 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 
 	// A mistyped CIDR list exports itself and is then refused by the gateway's
 	// ParseCIDRList, so the operator sees "proxy headers ignored" over a value
-	// that looks right. The field carries the same dual-arity write guard the
-	// session secret and the backup time use, and the CIDR shape is pinned on
-	// the shipped bytes because the CBI tree is the only place this repo can
-	// see it.
+	// that looks right. What the form accepts is what the gateway itself reads:
+	// an IPv4 or IPv6 CIDR, a bare address (read as /32 or /128), and a space
+	// after the comma; a wrong entry surfaces as a form error (validate hands
+	// the parse its message) instead of a silent drop of the whole list. The
+	// shapes are pinned on the shipped bytes because the CBI tree is the only
+	// place this repo can see them.
 	tp := strings.Index(cbi, "\"trusted_proxies\"")
 	if tp < 0 {
 		t.Fatal("trusted_proxies has no LuCI field")
 	}
-	if !strings.Contains(cbi[tp:], "o.write = function") ||
-		!strings.Contains(cbi[tp:], "^(%d+%.%d+%.%d+%.%d+)/(%d+)$") {
-		t.Error("the trusted_proxies field does not validate the CIDR list: " +
-			"a mistyped entry would be stored and refused gateway-side")
+	for _, shaped := range []struct{ what, want string }{
+		{"validate a wrong entry loudly", "o.validate = function"},
+		{"keep the write guard", "o.write = function"},
+		{"trim the space around an entry", "^%s*(.-)%s*$"},
+		{"accept the bare IPv4 form", "^(%d+%.%d+%.%d+%.%d+)$"},
+		{"accept the IPv6 charset", "^[%x:]+$"},
+		{"read the optional /bits", "/(%d%d?%d?)$"},
+	} {
+		if !strings.Contains(cbi[tp:], shaped.want) {
+			t.Errorf("the trusted_proxies field no longer validates the CIDR "+
+				"list: it must %s (wants %q): "+
+				"a mistyped entry would be stored and refused gateway-side",
+				shaped.what, shaped.want)
+		}
 	}
 	// The backup time is validated at the surface that accepts it. The runtime
 	// falls back to 03:30 for a malformed value, so without a form-side guard

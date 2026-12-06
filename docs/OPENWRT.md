@@ -414,10 +414,15 @@ request looks like it came from the proxy, and the login rate limiter sees the
 proxy's address as the client.
 
 `trust_proxy='1'` exports `TRUST_PROXY=true` and trusts the proxy ranges the
-gateway already knows. `trusted_proxies` is a comma-separated CIDR list for a
-proxy outside those ranges (a bare address is read as a `/32` or `/128`) and it
-wins when both are set. Each option is exported only when set, so an empty one
-exports nothing and the gateway keeps its own default.
+gateway already knows. `trusted_proxies` is a comma-separated list for a
+proxy outside those ranges — an IPv4 or IPv6 CIDR, or a bare address (read as
+a `/32` or `/128`) — a space after the comma is fine — and it wins when both
+are set. Each option is exported only when set, so an empty one exports
+nothing and the gateway keeps its own default.
+
+The LuCI page accepts the same spellings: an IPv4/IPv6 CIDR, a bare address,
+and a list with spaces after the comma, and it refuses anything else with an
+error next to the field instead of storing it silently.
 
 This one is a security decision, not a convenience. With the headers trusted,
 anyone who can reach the port can claim any client IP — that is how the login
