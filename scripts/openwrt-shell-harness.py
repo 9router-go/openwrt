@@ -372,6 +372,13 @@ def main():
         init_text = open(os.path.join(src, "9router-go.init")).read()
         body = init_text.split("USE_PROCD=1", 1)[1].split("service_triggers()", 1)[0]
 
+        # `-` rather than `:-` in the two config stubs below: an option that is
+        # present but empty is a value, not an absent option — a LuCI form that
+        # was never touched writes it, and so does a hand-edited
+        # `option enabled ''` — and the read has to answer empty for it.
+        # `:-` would hand back the init script's own default instead, which is
+        # the one thing the stub must not do: it hides the empty read, so no
+        # case could ever assert what the script does with one.
         prelude = (
             "procd_open_instance() { :; }\n"
             "procd_close_instance() { :; }\n"
@@ -379,8 +386,8 @@ def main():
             "procd_add_reload_trigger() { :; }\n"
             "logger() { :; }\n"
             "config_load() { :; }\n"
-            'config_get() { eval "$1=\\${CFG_$3:-$4}"; }\n'
-            'config_get_bool() { eval "$1=\\${CFG_$3:-$4}"; }\n'
+            'config_get() { eval "$1=\\${CFG_$3-$4}"; }\n'
+            'config_get_bool() { eval "$1=\\${CFG_$3-$4}"; }\n'
         )
 
         # Route the script's `uci`/`wget`/`firewall reload` calls at the stubs by
@@ -412,13 +419,14 @@ def main():
                       trust_proxy='0', trusted_proxies='',
                       auto_update_interval_hours='0', host='',
                       healthcheck='1', backup_schedule='off',
-                      backup_time='03:30'):
+                      backup_time='03:30',
+                      enabled='1', auto_update='0'):
             return (
-                "CFG_enabled=1\n"
+                "CFG_enabled=%s\n"
                 "CFG_port=%s\n"
                 "CFG_host=%s\n"
                 "CFG_data_dir=%s\n"
-                "CFG_auto_update=0\n"
+                "CFG_auto_update=%s\n"
                 "CFG_jwt_secret=''\n"
                 "CFG_log_level=%s\n"
                 "CFG_log_file=%s\n"
@@ -431,7 +439,8 @@ def main():
                 "CFG_trusted_proxies=%s\n"
                 "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
-                "CFG_nofile_limit=%s\n" % (port, shquote(host), data_dir,
+                "CFG_nofile_limit=%s\n" % (enabled, port, shquote(host), data_dir,
+                                           auto_update,
                                            shquote(log_level),
                                            shquote(log_file), shquote(log_format),
                                            healthcheck, shquote(backup_schedule),
@@ -446,12 +455,14 @@ def main():
                   log_file='', log_format='text',
                   trust_proxy='0', trusted_proxies='',
                   auto_update_interval_hours='0', host='',
-                  healthcheck='1', backup_schedule='off', backup_time='03:30'):
+                  healthcheck='1', backup_schedule='off', backup_time='03:30',
+                  enabled='1', auto_update='0'):
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
                                  trust_proxy, trusted_proxies,
                                  auto_update_interval_hours, host,
-                                 healthcheck, backup_schedule, backup_time)
+                                 healthcheck, backup_schedule, backup_time,
+                                 enabled, auto_update)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + retarget(body) + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
@@ -571,11 +582,13 @@ def main():
         r = start(0, "20131", log_format='xml')
         case("an unknown log_format exports nothing", "LOG_FORMAT" not in r.procd,
              "procd params: %r" % (r.procd,))
-        # No "empty log_format" case: the harness's config_get stub reads an
-        # option through ${CFG_x:-default}, which cannot express a value that
-        # is present and empty. On a router `config_get log_format main
-        # log_format 'text'` with an empty option returns empty, and the case
-        # gate above then exports nothing — the same path the xml case pins.
+        # An empty option is now expressible: the stub above reads a set-but-empty
+        # value as empty rather than handing back the init's default, which is
+        # what `uci` does for an option a LuCI form left blank. The case gate
+        # exports nothing for it — the same path the xml case pins.
+        r = start(0, "20131", log_format='')
+        case("an empty log_format exports nothing", "LOG_FORMAT" not in r.procd,
+             "procd params: %r" % (r.procd,))
         # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
         # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
         # of the two is present, and trusting those headers is what lets a
@@ -653,6 +666,39 @@ def main():
              "procd params: %r" % (r.procd,))
         case("malformed interval does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 4b'. the three booleans that decide what the service does, read with a
+        # present-but-empty option: a LuCI form that never wrote the select, and
+        # a hand-edited `option enabled ''`, both answer empty instead of the
+        # init script's default. Every switch below is arithmetic (`-ne 1`,
+        # `-eq 1`), and an empty operand is an error in ash ("out of range")
+        # that takes the branch — which starts a service whose switch is off
+        # and drops the probe cron entry whose default is on. Each read is now
+        # guarded by a case that maps anything that is not 0 or 1 to the
+        # option's own default, so an absent option and an empty one answer
+        # identically. stderr is asserted clean because the arithmetic error
+        # is the tell: the branch a failing test takes is not the only damage.
+        r = start(0, "20131", enabled='')
+        case("an empty enabled still starts the service",
+             "env PORT=20131" in r.procd and r.returncode == 0,
+             "procd params: %r, exit %d, stderr %r" % (
+                 r.procd, r.returncode, r.stderr[-200:]))
+        r = start(0, "20131", auto_update='')
+        case("an empty auto_update leaves AUTO_UPDATE off",
+             "env AUTO_UPDATE=false" in r.procd,
+             "procd params: %r" % (r.procd,))
+        start(0, "20131", healthcheck='0')
+        r = start(0, "20131", healthcheck='')
+        table = os.path.join(crontab_dir, "root")
+        case("an empty healthcheck still installs the probe line",
+             "9router-go-healthcheck" in open(table).read(),
+             "crontab: %r" % (open(table).read(),))
+        for label, res in (("enabled", start(0, "20131", enabled='')),
+                           ("auto_update", start(0, "20131", auto_update='')),
+                           ("healthcheck", start(0, "20131", healthcheck=''))):
+            case("an empty %s does not make the shell complain" % label,
+                 res.stderr.strip() == "",
+                 "stderr: %r" % res.stderr[-200:])
 
         # 4e. the port must be one the gateway can bind. procd's respawn turns
         # an unbindable port into a restart loop whose only trace is a logd

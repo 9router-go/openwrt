@@ -40,6 +40,13 @@ start_service() {
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
+	# The switch below is arithmetic, and an empty or non-boolean operand is an
+	# error in ash ("out of range"), not a value: the read that produced it fails
+	# the test and takes the branch. Guard it the way port and the limits below
+	# are guarded, so anything that is not 0 or 1 is this option's default.
+	case "$enabled" in
+		''|*[!01]*) enabled=1 ;;
+	esac
 	config_get port main port '20130'
 	# A port the gateway cannot bind is a respawn loop: procd restarts, the
 	# process exits, and the only trace is a logd line nobody reads. The health
@@ -58,9 +65,20 @@ start_service() {
 	config_get host main host ''
 	config_get data_dir main data_dir '/opt/9router'
 	config_get_bool auto_update main auto_update 0
+	# Same arithmetic guard: an empty or non-boolean read must be this option's
+	# default (off), not a shell error that happens to land on it.
+	case "$auto_update" in
+		''|*[!01]*) auto_update=0 ;;
+	esac
 	config_get auto_update_interval_hours main auto_update_interval_hours '0'
 	config_get jwt_secret main jwt_secret ''
 	config_get_bool healthcheck main healthcheck 1
+	# Same arithmetic guard, and here the branch it protects is the watchdog:
+	# an empty or non-boolean read would take the off branch and drop the
+	# once-a-minute probe this package installs by default.
+	case "$healthcheck" in
+		''|*[!01]*) healthcheck=1 ;;
+	esac
 	config_get_bool open_lan main open_lan 0
 	config_get_bool trust_proxy main trust_proxy 0
 	config_get trusted_proxies main trusted_proxies ''

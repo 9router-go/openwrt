@@ -304,6 +304,11 @@ uci get 9router-go.main.healthcheck_timeout   # seconds per probe, 5
 uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart, 0
 ```
 
+Every boolean option — `enabled`, `healthcheck`, `auto_update`, `open_lan`,
+`trust_proxy` — reads as its default when it is absent or empty, so an option a
+LuCI form left blank, or a hand-edited `option enabled ''`, is the default and
+never an error.
+
 `sync_cron` is the only thing that writes the once-a-minute probe into
 `/etc/crontabs/root`: `start_service` calls it on every start, `postinst` after
 an install or upgrade, and `prerm` on removal. It compares the result with the
