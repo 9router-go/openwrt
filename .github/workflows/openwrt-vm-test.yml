@@ -110,8 +110,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86
+          sudo apt-get install -y qemu-system-x86 lua5.1
           qemu-system-x86_64 --version | head -1
+          # The shell harness's LuCI CBI cases parse the shipped main.lua against
+          # a real Lua interpreter and SKIP without one, so leaving lua5.1 out
+          # leaves the LuCI page unpinned in CI: a stray paren ships and the
+          # page 500s on every open with the string-grep byte-pin still green.
+          lua5.1 -v 2>&1 | head -1
           # /dev/kvm makes the boot ~30s instead of ~5min under TCG. The
           # driver falls back to TCG automatically, so this is an optimization,
           # not a requirement.
