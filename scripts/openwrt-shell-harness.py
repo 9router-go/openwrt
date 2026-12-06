@@ -205,6 +205,72 @@ printf '%s\n' "$*" >> "$LOGGER_FILE"
 exit 0
 '''
 
+LUCI_STUB = r'''-- Stub LuCI environment: loads the shipped CBI form and drives its
+-- trusted_proxies field, printing what the form stores and what it refuses.
+-- A stub, not a reimplementation: the shipped main.lua text runs as-is.
+local noop = function() end
+local V = {write = noop}
+V.formvalue = noop
+-- the shipped generations' default validate hands the value back
+V.validate = function(self, value) return value end
+V.__index = function() return noop end
+local options = {}
+local Section = {option = function(self, klass, name)
+	local o = setmetatable({option = name}, {__index = function(t, k)
+		local v = V[k]
+		if v ~= nil then return v end
+		return noop
+	end})
+	function o.formvalue(self, section) return self.submitted end
+	options[name] = o
+	return o
+end}
+Section.__index = function() return noop end
+local function new_map()
+	local m = {}
+	function m.section(self) return setmetatable({}, {__index = Section}) end
+	return setmetatable(m, {__index = function() return noop end})
+end
+Map = new_map
+Value = V
+translate = function(s) return s end
+Flag, ListValue = V, V
+SimpleSection, NamedSection = {}, {}
+local stored
+V.write = function(self, section, value)
+	stored = value
+end
+
+local ok, err = pcall(assert(loadfile(arg[1])))
+if not ok then
+	io.write("PARSE|", tostring(err), "\n")
+	os.exit(0)
+end
+local o = assert(options["trusted_proxies"], "no trusted_proxies field")
+
+stored = nil
+local error_msg
+if arg[2] == "--dual" then
+	-- a generation that calls write(section) with no value: the submission
+	-- is read from formvalue, the dual arity the shipped guard supports
+	o.submitted = arg[3]
+	o:write("main")
+else
+	local submitted = arg[2]
+	o.submitted = submitted
+	if submitted ~= "" then
+		-- parse() validates a non-empty formvalue before writing it
+		local value, val_err = o:validate(submitted, "main")
+		error_msg = val_err
+		if value ~= nil then
+			o:write("main", value)
+		end
+	end
+end
+io.write("STORED|", stored or "-", "\n")
+io.write("ERROR|", error_msg or "-", "\n")
+'''
+
 
 def write(path, text, mode=0o755):
     with open(path, "w", newline="\n") as fh:
@@ -2035,6 +2101,79 @@ def main():
         case("luci postinst exits early under IPKG_INSTROOT",
              r2.returncode == 0 and os.path.exists(luci_indexcache),
              "cache removed: %r" % (not os.path.exists(luci_indexcache),))
+
+        # 5d. the LuCI form's write/validate guard. The scripts above are the
+        # packaged helpers; the LuCI page is the other runtime surface an
+        # operator touches, and its trusted_proxies guard once shipped an
+        # IPv4-only matcher that dropped fd00::/8, ::1, a bare address and a
+        # list with a space after the comma — no write and no error, so the
+        # entry never reached UCI while the page looked accepted. The CBI
+        # tree is the only place that behaviour lives, so the shipped
+        # main.lua is loaded against the stub Map/Value and driven through
+        # the spellings the docs promise, asserting what each one stores and
+        # that a wrong entry surfaces an error instead of silence.
+        lua = shutil.which("lua5.1") or shutil.which("lua") \
+            or shutil.which("luajit")
+        cbi_main = os.path.join(
+            src, "luci-app-9router-go/luasrc/model/cbi/9router-go/main.lua")
+        if not lua:
+            print("SKIP: no Lua interpreter on PATH (luci CBI guard cases)")
+        elif not os.path.exists(cbi_main):
+            print("SKIP: no packaged CBI tree at %s" % cbi_main)
+        else:
+            stub = os.path.join(tmp, "luci-cbi-stub.lua")
+            write(stub, LUCI_STUB, 0o644)
+
+            def cbi_round(*argv):
+                r = run([lua, stub, cbi_main] + list(argv), env, cwd=tmp)
+                if r.returncode != 0:
+                    return None, None, "exit %d: %r" % (
+                        r.returncode, (r.stderr or "")[-200:])
+                fields = {}
+                for line in (r.stdout or "").splitlines():
+                    if "|" in line:
+                        k, _, v = line.partition("|")
+                        fields[k] = v
+                return fields.get("STORED"), fields.get("ERROR"), \
+                    fields.get("PARSE")
+
+            # (spelling, what the form must store; None = refuse loudly)
+            for spelling, expected in [
+                ("192.168.1.0/24", "192.168.1.0/24"),
+                ("10.0.0.0/8, 192.168.1.0/24", "10.0.0.0/8,192.168.1.0/24"),
+                ("fd00::/8", "fd00::/8"),
+                ("2001:db8::/32", "2001:db8::/32"),
+                ("::1", "::1"),
+                ("192.168.1.5", "192.168.1.5"),
+                ("fd00::1", "fd00::1"),
+                ("192.168.1.0/33", None),
+                ("2001:db8::/129", None),
+                ("fe80::1%eth0", None),
+                ("a:b:c:", None),
+                ("not-an-ip", None),
+            ]:
+                stored, error, parse_error = cbi_round(spelling)
+                label = "luci trusted_proxies %r" % (spelling,)
+                if parse_error:
+                    case(label, False, "the CBI tree does not parse: %s"
+                         % parse_error)
+                elif expected is None:
+                    case(label, stored == "-" and error != "-",
+                         "stored=%r error=%r" % (stored, error))
+                else:
+                    case(label, stored == expected and error == "-",
+                         "stored=%r error=%r" % (stored, error))
+
+            stored, error, parse_error = cbi_round("")
+            case("luci trusted_proxies stores nothing on an empty submission",
+                 stored == "-" and error == "-" and not parse_error,
+                 "stored=%r error=%r parse=%r" % (stored, error, parse_error))
+
+            stored, error, parse_error = cbi_round("--dual", "10.0.0.0/8, fd00::/8")
+            case("luci trusted_proxies write with no value stores the "
+                 "normalized list",
+                 stored == "10.0.0.0/8,fd00::/8",
+                 "stored=%r parse=%r" % (stored, parse_error))
 
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
