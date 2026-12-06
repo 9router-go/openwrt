@@ -459,12 +459,22 @@ def main():
         # reaches minutes into boot (18.06 logged "crng init done" at 263 s).
         # Poll for the answer instead of spending a fixed handful of retries on
         # it, and report the wait when it never arrives.
+        # The loop's outcome has to be recorded, not just its duration: echoing
+        # WAITED=<n> on every path made the assertion textually true for a
+        # gateway that never answered - the one thing a 25-minute boot proves,
+        # passing silently. `ok=0` before the loop and `ok=1` on the break
+        # distinguish "answered after waiting" from "gave up", and the check
+        # names both.
         ok, out = ser.command(
-            f"i=0; while [ $i -lt 60 ]; do "
-            f"wget -qO- http://127.0.0.1:{args.port}/health 2>/dev/null "
-            f"| grep -q '\"status\":\"ok\"' && break; "
-            f"i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s", "#", 300)
-        check("gateway answers /health", ok and "WAITED=" in out, out)
+            "i=0; ok=0; while [ $i -lt 60 ]; do "
+            "wget -qO- http://127.0.0.1:%d/health 2>/dev/null "
+            "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
+            "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % args.port,
+            "#", 300)
+        check("gateway answers /health",
+              ok and "OK=1" in out, out)
+        check("gateway answers /health",
+              ok and "OK=1" in out, out)
 
         # --- UCI config was created by postinst ---
         ok, out = ser.command("uci get 9router-go.main.port", "#")
