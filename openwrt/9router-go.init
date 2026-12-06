@@ -364,7 +364,14 @@ warn_cron_absent() {
 	# Two things must hold for a written entry to fire: the cron service exists,
 	# and it is enabled at boot (the rc.d symlink). cron_set rewrites the table
 	# and restarts the service if it can, and neither fact is its to check.
-	if [ -x /etc/init.d/cron ] && [ -e /etc/rc.d/*cron* ] 2>/dev/null; then
+	# The rc.d entry is a glob, not one name: a working cron carries both the
+	# S start link and the K stop link, so `[ -e /etc/rc.d/*cron* ]` expands to
+	# two words and busybox `[` rejects the extra one (binary operator
+	# expected) - which fired this warning on the very box whose cron runs.
+	# `set --` keeps the expansion to $1; with no match $1 stays the literal
+	# pattern, which no file answers to, so the check still fails closed.
+	set -- /etc/rc.d/*cron*
+	if [ -x /etc/init.d/cron ] && [ -e "$1" ] 2>/dev/null; then
 		return 0
 	fi
 	logger -t "$NAME" "cron is not installed or not enabled at boot: the health check and the scheduled backups will never run"

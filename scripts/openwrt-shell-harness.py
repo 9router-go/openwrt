@@ -833,17 +833,19 @@ def main():
         # cron's turn. With cron present and enabled, nothing is said.
         marker = os.path.join(varun_dir, "9router-go-cron-absent-warned")
 
-        def cron_state(service, enabled=True):
+        def cron_state(service, enabled=True, links=("S90cron",)):
             if service:
                 write(cron_initd,
                       "#!/bin/sh\nexit 0\n", 0o755)
             elif os.path.exists(cron_initd):
                 os.remove(cron_initd)
-            link = os.path.join(rcd_dir, "S90cron")
-            if os.path.islink(link) or os.path.exists(link):
-                os.remove(link)
+            for name in ("S90cron", "K90cron"):
+                link = os.path.join(rcd_dir, name)
+                if os.path.islink(link) or os.path.exists(link):
+                    os.remove(link)
             if enabled:
-                os.symlink(cron_initd, link)
+                for name in links:
+                    os.symlink(cron_initd, os.path.join(rcd_dir, name))
 
         cron_state(False)
         r = start(0, "20130", healthcheck='1')
@@ -879,6 +881,20 @@ def main():
         out4 = start(0, "20130", healthcheck='1').stdout or ""
         case("a cron disabled at boot warns too",
              "no cron is running" in out4, "out: %r" % (out4,))
+        # A working cron has two rc.d links: the S start link and the K stop
+        # link. The glob `*cron*` expands to both words, and busybox `[`
+        # rejects the extra one ("binary operator expected"), so the test went
+        # false and the absence warning fired on a box whose cron runs. The
+        # single-link image the cases above build cannot see it: the two-link
+        # device state is the only one the bug needs.
+        cron_state(True, links=("S90cron", "K90cron"))
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        out5 = start(0, "20130", healthcheck='1').stdout or ""
+        case("two cron rc.d links raise no absent warning",
+             "no cron is running" not in out5 and "opkg install cron" not in out5,
+             "out: %r" % (out5,))
         # Leave the image healthy for the cases after this one.
         cron_state(True)
         for path in (marker,):
