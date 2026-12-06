@@ -1389,6 +1389,46 @@ def main():
         # d. restore puts a saved -wal back beside the database
         write(incoming + "-wal", "frames-from-the-backup\n", 0o644)
         run([sh, bk_path, "restore", incoming], helper_env, cwd=tmp)
+        # 8d. the failing-uci read. `set -e` is active at the top of the helper,
+        # so a failing `uci -q get 9router-go.main.data_dir` — the real command's
+        # answer when the option or the config file is absent — aborted at the
+        # assignment, and the `${data_dir:-…}` default on the next line never
+        # ran. save, scheduled, restore and list then all exit 1 with no output
+        # and write nothing: a backup that silently does not happen, on exactly
+        # the fresh-install or hand-edited-config box most likely to be missing
+        # the option. The healthcheck reads the same options with `|| echo <dflt>`
+        # and has the case for it above; the helper now does too.
+        #
+        # The failing stub goes in its own directory, never over the harness's
+        # own `uci`: a shared stub clobbered and then removed would break every
+        # later case that runs postinst.
+        uci_fail_dir = os.path.join(tmp, "uci-fail")
+        os.makedirs(uci_fail_dir, exist_ok=True)
+        write(os.path.join(uci_fail_dir, "uci"),
+              "#!/bin/sh\nexit 1\n", 0o755)
+        # retarget() rewrites `uci -q ` to the harness stub's ABSOLUTE path, so a
+        # PATH prepend never reaches it. Retarget a second copy of the helper
+        # whose uci is the failing stub instead - the same command, answering the
+        # way the real one does when the option or the config is absent.
+        bk_fail = os.path.join(tmp, "9router-go-backup-failing-uci.sh")
+        fail_uci = os.path.join(uci_fail_dir, "uci")
+        # Retarget FIRST, then swap the stub path: retarget is what turns
+        # `uci -q ` into the stub's absolute path, so a replace on the raw text
+        # matches nothing and the failing stub is never called.
+        write(bk_fail, retarget_helper(open(os.path.join(src, "9router-go-backup")).read()
+                                      ).replace(sh_path(uci), sh_path(fail_uci))
+                                       .replace("/opt/9router", sh_path(data_dir)),
+              0o755)
+        backup_dir = os.path.join(state_dir, "backup")
+        before = len(os.listdir(backup_dir)) if os.path.isdir(backup_dir) else 0
+        r = run([sh, bk_fail, "save"], helper_env, cwd=tmp)
+        after = len(os.listdir(backup_dir)) if os.path.isdir(backup_dir) else 0
+        case("a failing uci read does not abort the backup helper",
+             r.returncode == 0 and after > before,
+             "exit %d, stderr %r, files %d -> %d" % (
+                 r.returncode, r.stderr[-200:], before, after))
+        os.remove(os.path.join(uci_fail_dir, "uci"))
+
         case("restore brings a saved -wal back",
              os.path.exists(db_file + "-wal")
              and open(db_file + "-wal").read() == "frames-from-the-backup\n",
