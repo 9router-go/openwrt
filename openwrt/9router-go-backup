@@ -29,7 +29,13 @@ BACKUP_DIR="$STATE_DIR/backup"
 DEFAULT_FILE="$BACKUP_DIR/data.sqlite"
 PIDFILE=/var/run/9router-go.pid
 
-data_dir=$(uci -q get 9router-go.main.data_dir 2>/dev/null)
+# The default is on the read, not after it. `set -e` is active here, so a
+# failing `uci -q get` — which is what the real command answers when the
+# option or the config file is absent — aborts at the assignment and the
+# `${data_dir:-…}` on the next line never runs: save, scheduled, restore and
+# list all exit 1 with no output and write nothing, silently. The healthcheck
+# reads the same options this way (`|| echo 1`) and has a harness case for it.
+data_dir=$(uci -q get 9router-go.main.data_dir 2>/dev/null || echo /opt/9router)
 data_dir=${data_dir:-/opt/9router}
 db="$data_dir/db/data.sqlite"
 
