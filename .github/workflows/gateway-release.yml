@@ -1,0 +1,203 @@
+name: Release on a gateway dispatch
+
+# Publishes a package set for the gateway tag the gateway's release workflow
+# just announced, without a human running ./scripts/release.sh.
+#
+# The gateway dispatches `gateway-release` with `{tag, channel}` after its own
+# release assets are uploaded. This workflow replays the human release path —
+# ./scripts/release.sh, the only writer of VERSION/version.json and the only
+# creator of a release tag (AGENTS.md §2) — so the version gate, the changelog
+# fold and the tag-then-push order all still run. What changes is the trigger,
+# not the mechanism: a CI-cut tag passes the same preflight a hand-cut one does.
+#
+# The tag push below cannot itself start `release.yml`: a push made with the
+# workflow's GITHUB_TOKEN does not create a new workflow run (GitHub's loop
+# guard). So the tag's build is dispatched explicitly at the end, with
+# `actions: write` on the token.
+on:
+  repository_dispatch:
+    types: [gateway-release]
+
+permissions:
+  contents: write
+  # Dispatching release.yml for the tag is a workflow run creation.
+  actions: write
+
+# One release at a time: two dispatches racing would both try to bump VERSION
+# and one would push a tag the other just created.
+concurrency:
+  group: gateway-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Bump, tag and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # A local branch, not a detached HEAD: release.sh reads the branch name
+      # to decide what to push, and a detached checkout would push nothing.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # release.sh reads the local tags to refuse an existing one, and the
+          # changelog fallback diffs against the previous tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          # `make changelog-merge` folds the pending fragments; that is the one
+          # step of the release path that needs Go.
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Resolve the payload
+        id: resolve
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.client_payload.tag }}"
+          SENT_CHANNEL="${{ github.event.client_payload.channel }}"
+
+          # An empty tag would bump to whatever VERSION already says and publish
+          # a release the gateway never announced.
+          if [ -z "$TAG" ]; then
+            echo "::error::the gateway-release dispatch carried no tag"
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]]; then
+            echo "::error::tag '$TAG' is not a release tag"
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          # The same rule the gateway's channel job uses (`*-*`, not `*-exp*`).
+          if [[ "$VERSION" == *-* ]]; then
+            CHANNEL=experimental
+          else
+            CHANNEL=stable
+          fi
+          # The payload's channel and the tag have to agree. Building the other
+          # channel of the same tag publishes a release whose prerelease flag
+          # contradicts what the updater reads from its version string.
+          if [ -n "$SENT_CHANNEL" ] && [ "$SENT_CHANNEL" != "$CHANNEL" ]; then
+            echo "::error::dispatch says channel=$SENT_CHANNEL but tag $TAG reads as $CHANNEL"
+            exit 1
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "channel=$CHANNEL"
+          } >> "$GITHUB_OUTPUT"
+          echo "resolved: tag=$TAG version=$VERSION channel=$CHANNEL"
+
+      # A dispatch can arrive out of order (a slow runner, a retried gateway
+      # run). Cutting the older tag would bump VERSION backwards, and the feed
+      # would then advertise packages for a release users already replaced.
+      #
+      # `sort -V` is not the comparator: it ranks `1.9.18-exp.6` above
+      # `1.9.18`, so the stable release that graduates an experimental line
+      # would be skipped as a downgrade. The rule is the one the updater uses:
+      # a newer release line wins, and on the same line a stable tag beats any
+      # prerelease of it, with the higher `-exp.N` winning between two
+      # prereleases.
+      - name: Skip a dispatch older than VERSION
+        id: order
+        run: |
+          set -euo pipefail
+          INCOMING="${{ steps.resolve.outputs.version }}"
+          CURRENT="$(tr -d ' \r\n' < VERSION)"
+
+          core() { printf '%s' "${1%%-*}"; }
+          pre() { [ "$1" != "${1%%-*}" ] && echo true || echo false; }
+          expn() { case "${1##*-exp.}" in ''|*[!0-9]*) echo 0 ;; *) echo "${1##*-exp.}" ;; esac; }
+
+          PROCEED=false
+          if [ "$(core "$CURRENT")" != "$(core "$INCOMING")" ]; then
+            # Different release lines: the higher one wins.
+            if [ "$(printf '%s\n%s\n' "$(core "$CURRENT")" "$(core "$INCOMING")" | sort -V | tail -1)" = "$(core "$INCOMING")" ]; then
+              PROCEED=true
+            fi
+          elif [ "$(pre "$CURRENT")" = true ] && [ "$(pre "$INCOMING")" = false ]; then
+            # The stable tag that graduates this experimental line.
+            PROCEED=true
+          elif [ "$(pre "$CURRENT")" = true ] && [ "$(pre "$INCOMING")" = true ]; then
+            if [ "$(expn "$INCOMING")" -gt "$(expn "$CURRENT")" ]; then
+              PROCEED=true
+            fi
+          fi
+
+          if [ "$PROCEED" = true ]; then
+            echo "proceeding: VERSION=$CURRENT -> $INCOMING"
+            echo "older=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skipping: VERSION is already $CURRENT, dispatch is $INCOMING"
+            echo "older=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The packages name `v$(VERSION)` assets, so a release whose binaries are
+      # still uploading would produce a package set nobody can install. The
+      # gateway dispatches after the upload, but a redispatch or a manual run
+      # can arrive earlier; both 64-bit binaries are checked here.
+      - name: Verify the gateway release and its binaries
+        if: steps.order.outputs.older == 'false'
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.resolve.outputs.tag }}"
+          API="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
+          JSON="$(curl -fsSL "$API")" || {
+            echo "::error::no luqman-v1/9router-go release tagged $TAG"
+            exit 1
+          }
+          for asset in 9router-go-linux-amd64 9router-go-linux-arm64; do
+            if ! printf '%s' "$JSON" | jq -e --arg a "$asset" '[.assets[].name] | index($a) != null' >/dev/null; then
+              echo "::error::release $TAG has no $asset asset; the packages would 404"
+              exit 1
+            fi
+          done
+          echo "gateway release $TAG has both packaged binaries"
+
+      - name: Configure git
+        if: steps.order.outputs.older == 'false'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # The human release path, unattended. --yes answers the two prompts
+      # (non-main branch, push confirmation); everything else — the version gate,
+      # the fragment fold, the commit, the tag, branch-then-tag push — is the
+      # same code a maintainer runs locally. A tag that already exists is not
+      # re-cut: release.sh refuses it, and the build dispatch below still runs
+      # for a tag that was cut but whose package set never published.
+      - name: Cut the release
+        id: cut
+        if: steps.order.outputs.older == 'false'
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.resolve.outputs.tag }}"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists; not cutting it again"
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ./scripts/release.sh --yes "${{ steps.resolve.outputs.version }}"
+          echo "tagged=true" >> "$GITHUB_OUTPUT"
+
+      # A tag pushed with GITHUB_TOKEN starts no workflow, so the package build
+      # is asked for explicitly on the tag.
+      - name: Build and publish the packages for the tag
+        if: steps.order.outputs.older == 'false' && steps.cut.outputs.tagged == 'true'
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.resolve.outputs.tag }}"
+          # A published release is complete; a rerun would overwrite its assets
+          # with a partial set.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $TAG already published; nothing to do"
+            exit 0
+          fi
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "release.yml dispatched for $TAG"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
