@@ -473,8 +473,6 @@ def main():
             "#", 300)
         check("gateway answers /health",
               ok and "OK=1" in out, out)
-        check("gateway answers /health",
-              ok and "OK=1" in out, out)
 
         # --- UCI config was created by postinst ---
         ok, out = ser.command("uci get 9router-go.main.port", "#")
