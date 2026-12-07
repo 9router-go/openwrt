@@ -561,10 +561,18 @@ repackaged the previous release's binary. A local path (`/*`, `dist/*`,
 A daily workflow (`.github/workflows/watch-upstream.yml`) keeps one issue while
 this repository is behind on either channel: the newest **stable** upstream
 release compared with `version.json`, and the newest **pre-release** compared
-with `VERSION`. It never bumps, tags or publishes. Publish by hand from a clean
-`main`: `./scripts/release.sh <version>` (a stable bump also moves
-`version.json`; an experimental bump leaves it alone). Run the check locally
-with `bash scripts/upstream-release-check.sh --dry-run`.
+with `VERSION`. It never bumps, tags or publishes.
+
+The gateway dispatches `gateway-release` after it publishes a release, and
+`.github/workflows/gateway-release.yml` answers with `./scripts/release.sh --yes
+<tag>`: the same bump, fragment fold, commit, tag and push a maintainer runs by
+hand (a stable bump also moves `version.json`; an experimental bump leaves it
+alone). It refuses a dispatch whose tag or channel disagrees, a tag older than
+`VERSION`, and a gateway release whose packaged binaries are not both uploaded;
+a release that already exists is not rebuilt. Publish by hand from a clean
+`main` when a release must not wait for the gateway: `./scripts/release.sh
+<version>`. Run the check locally with `bash
+scripts/upstream-release-check.sh --dry-run`.
 
 `tools/ipkbuild` writes the `.ipk` tarballs and the index;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
@@ -584,11 +592,12 @@ cron entry stays single, the generated JWT secret survives and the service
 comes back; flip `open_lan` on and off and assert the firewall rule follows;
 then `opkg remove` and assert no listener, no cron entry, no rule, and a
 database left in place.
-Two workflows build, and one suite tests the result locally:
+Three workflows build, and one suite tests the result locally:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | `.github/workflows/build-ipk.yml` | push or PR to `main`, manual | builds every architecture and uploads `ipk-packages` as an artifact (14 days) |
+| `.github/workflows/gateway-release.yml` | `repository_dispatch: gateway-release` from `luqman-v1/9router-go` (sent after that release's binaries upload) | runs `scripts/release.sh --yes <tag>` (bump, fold fragments, commit, tag, push) and then dispatches `release.yml` on the tag |
 | `.github/workflows/release.yml` | push of a `v*` tag | verifies the tag, `VERSION` and `version.json` agree, calls `build-ipk.yml`, and attaches the `.ipk` files plus `Packages.<arch>` and `Packages.<arch>.gz` to the GitHub Release |
 
 Download the `ipk-packages` artifact from a run, unpack it, and install the
