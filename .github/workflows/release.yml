@@ -98,23 +98,27 @@ jobs:
           # The release-notes fallback diffs against the previous tag, so the
           # tags have to be present; the default shallow clone carries none.
           fetch-depth: 0
-      # One artifact per OpenWrt release. Every release now reports the same
-      # architecture set and the package bytes do not depend on the release, so
-      # merging the artifacts collapses each directory onto its duplicate and
-      # the release carries one copy of every package.
+      # One artifact per OpenWrt release, and each lands in its own directory
+      # named after the artifact: ipk-packages/<artifact>/<arch>/. That depth is
+      # what collect-ipk-assets.sh walks, and it is why `merge-multiple` is
+      # deliberately NOT set here. With it, download-artifact extracts every
+      # artifact's contents flat into ipk-packages/, collapsing the per-artifact
+      # directory away to a bare <arch>/ — one level shallower than the collector
+      # reads, so it counts 0 .ipk, exits 1, and no `v*` tag ships any package.
+      # The flat tree looks tidier and is a silent empty release.
       - uses: actions/download-artifact@v4
         with:
           pattern: ipk-*
-          merge-multiple: true
           path: ipk-packages
       - name: Collect the release assets
         run: |
           set -euo pipefail
-          # The merged artifact is ipk-packages/<release>/<arch>/ (one level
-          # deeper than the step used to glob), and the collector walks that
-          # depth. It lives in scripts/ rather than inline so a test can run it:
-          # the one-level glob it replaces collected release directories, found
-          # no .ipk under them, and ended every tag push red with no assets.
+          # The download is ipk-packages/<artifact>/<arch>/ — download-artifact
+          # names each directory after the artifact unless `merge-multiple` is
+          # set, and the collector walks exactly that depth. It lives in scripts/
+          # rather than inline so a test can run it: the one-level glob it
+          # replaces collected release directories, found no .ipk under them,
+          # and ended every tag push red with no assets.
           scripts/collect-ipk-assets.sh ipk-packages ipk-assets
       # The release page's notes come from the curated section, then the
       # pending fragments, then the commit log. A page of bare commit subjects
