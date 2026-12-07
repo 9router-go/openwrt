@@ -43,7 +43,6 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 | `scripts/openwrt-vm-test.py` | QEMU install of a real image, asserts procd start, feed lifecycle, firewall, removal | high |
 | `scripts/openwrt-shell-harness.py` | runs the packaged shell scripts against stubs, no VM | medium |
 | `.github/workflows/build-ipk.yml` | push/PR/manual: one job per OpenWrt release, builds every architecture, uploads `ipk-<release>`; the `workflow_call` target of `release.yml` | high — the only producer of published packages |
-|`.github/workflows/gateway-release.yml`|gateway dispatch: replays `scripts/release.sh --yes <tag>` (bump, fold, commit, tag, push), then dispatches `release.yml` for that tag|high — CI cuts release tags, but only through the same script a human runs|
 |`.github/workflows/release.yml`|tag push: verifies the version, calls `build-ipk.yml`, merges the per-release artifacts and attaches them to the release|high — a wrong version publishes packages naming another release|
 |`.github/workflows/watch-upstream.yml`|daily: newest stable vs `version.json` and newest pre-release vs `VERSION` → one tracker issue, closed when both are current; never writes a version file or a tag|low|
 |`scripts/upstream-release-check.sh`|the watcher's logic; `--dry-run` prints what it would file|low|
@@ -81,7 +80,7 @@ Upstream's own [AGENTS.md](https://github.com/luqman-v1/9router-go/blob/main/AGE
 
 - **MUST NOT port upstream's dashboard/SPA rules into this repo.** There is no `web/` here, no Bun, no Vite, no Svelte. §6.F/G (client weight, first paint, icon font) and `make vet-svelte` do not apply and must not be added.
 - **MUST NOT touch `CHANGELOG.md` in a PR** — write `.changes/<pr-number>-<slug>.md` instead (§5.B). A `CHANGELOG.md` hunk in a PR diff is a violation, not a nit.
-- **MUST keep `scripts/release.sh` the only release path.** It is the only writer of `VERSION`/`version.json` and the only creator of a release tag, and CI does not change that: `.github/workflows/gateway-release.yml` replays it as `--yes` when the gateway dispatches `gateway-release`, so a CI-cut tag passes the same preflight, version gate and changelog fold a hand-cut one does. `watch-upstream.yml` may open or edit one tracker issue and nothing else; no workflow may bump a version or cut a tag by any other route.
+- **MUST keep a release human.** `scripts/release.sh` is the only writer of `VERSION`/`version.json` and the only creator of a release tag. `watch-upstream.yml` may open or edit one tracker issue and nothing else; a tag cut by CI would bypass the version gate and the changelog fold.
 - **MUST NOT hand-edit `VERSION` or `version.json`.** `scripts/bump-version.sh` owns which of the two move, and the prerelease guard is the whole point.
 - **MUST NOT reproduce upstream's provider-isolation rules** (`AGENTS.md` §3 at `luqman-v1/9router-go`). There are no providers, models, or aliases in this tree. What does apply is the *shape* of that rule: never let packaging logic know gateway internals it does not own.
 - **MUST NOT add a workflow file that CI cannot run.** Every step here must terminate inside the job's 40-minute budget with no secret, no browser, and no Bun. A step whose failure mode is "the file was deleted" (e.g. `cd web`) does not belong.
