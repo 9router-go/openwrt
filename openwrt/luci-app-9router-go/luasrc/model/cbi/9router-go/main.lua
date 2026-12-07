@@ -109,7 +109,18 @@ o.write = function(self, section, value)
 	if submitted == nil then
 		submitted = self:formvalue(section)
 	end
-	if submitted == nil or submitted == "" then
+	if submitted == nil then
+		-- nothing was submitted at all, so the stored value stands
+		return
+	end
+	if submitted == "" then
+		-- An empty submission clears it, the opposite of the session secret
+		-- below: the runtime reads an absent backup_time as its own 03:30
+		-- default (config_get hhmm main backup_time '03:30'), so the field
+		-- has to be able to delete what is stored — an operator who wants
+		-- the default back empties the field and saves, instead of the page
+		-- keeping a time it no longer shows.
+		self:remove(section)
 		return
 	end
 	local hh, mm = submitted:match("^(%d%d):(%d%d)$")
@@ -244,7 +255,19 @@ o.write = function(self, section, value)
 	if submitted == nil then
 		submitted = self:formvalue(section)
 	end
-	if submitted == nil or submitted == "" then
+	if submitted == nil then
+		-- nothing was submitted at all, so the stored value stands
+		return
+	end
+	if submitted == "" then
+		-- An empty submission clears it, the opposite of the session secret
+		-- above: the proxy list is what the gateway exports, so a Save has
+		-- to be able to remove it. self:remove() is the platform's own
+		-- delete path (uci delete) — storing the empty string instead would
+		-- leave an option the config still carries while exporting nothing,
+		-- and an operator clearing the field would keep trusting the old
+		-- range with no way back from the page.
+		self:remove(section)
 		return
 	end
 	local normalized, refused = parse_trusted_proxies(submitted)
