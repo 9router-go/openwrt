@@ -234,13 +234,20 @@ do_restore() {
 	was_running=0
 	service_running && was_running=1
 	stop_service
-	# SQLite replays any -wal file it finds beside the database it opens. One
-	# belonging to the database being replaced must not survive into the
-	# restored file: it holds frames for page images the restored database does
-	# not contain, which is how a restore produces "database disk image is
-	# malformed" or silently reverts rows. The -shm file is a shared-memory
-	# index and is never carried across either.
-	rm -f "$db-wal" "$db-shm"
+	# Stage the incoming file BEFORE anything is destroyed. A restore that runs
+	# out of disk space part-way used to abort at the rollback copy below, on a
+	# script whose `rm -f "$db-wal"` had already run: the WAL holds committed
+	# transactions the database file does not yet contain, so deleting it loses
+	# them silently, and `set -e` took the shell out before the failure message
+	# and before start_service - a running gateway left down, its database
+	# quietly missing writes, and no line in the log saying so. `.tmp` is the
+	# name that fails, never the live database's.
+	if ! cp -f "$in" "$db.tmp"; then
+		[ "$was_running" -eq 1 ] && start_service
+		rm -f "$db.tmp"
+		echo "9router-go-backup: restore from $in failed" >&2
+		exit 1
+	fi
 	# Keep the replaced file: a restore from the wrong backup must be undoable
 	# on a device with no other copy. The rollback rotates instead of being
 	# overwritten, because a second restore used to destroy the way back to the
@@ -250,18 +257,40 @@ do_restore() {
 	# since every generation is the size of the database and a router's flash is
 	# the constraint. The names cannot collide with do_prune's glob: that one
 	# walks $BACKUP_DIR/data-*.sqlite, not the db directory.
+	#
+	# The undo carries the WAL that sat beside the database it is undoing. It was
+	# left behind before, so the undo restored a database whose uncheckpointed
+	# writes were already gone - the same silent loss the restore below guards
+	# against, one command later, in the direction an operator is most likely to
+	# take after a bad restore.
 	if [ -f "$db" ]; then
-		[ -f "$db.before-restore.1" ] && rm -f "$db.before-restore.1"
+		[ -f "$db.before-restore.1" ] && rm -f "$db.before-restore.1" "$db.before-restore.1-wal"
 		if [ -f "$db.before-restore" ]; then
 			mv -f "$db.before-restore" "$db.before-restore.1"
+			[ -f "$db.before-restore-wal" ] && mv -f "$db.before-restore-wal" "$db.before-restore.1-wal"
 		fi
-		cp -f "$db" "$db.before-restore"
+		if ! cp -f "$db" "$db.before-restore"; then
+			[ "$was_running" -eq 1 ] && start_service
+			rm -f "$db.tmp"
+			echo "9router-go-backup: could not keep the previous database, restore from $in not applied" >&2
+			exit 1
+		fi
+		if [ -f "$db-wal" ]; then
+			if ! cp -f "$db-wal" "$db.before-restore-wal"; then
+				echo "9router-go-backup: could not keep the previous database's WAL, the undo restores only checkpointed writes" >&2
+			fi
+		fi
 	fi
-	if ! cp -f "$in" "$db"; then
-		[ "$was_running" -eq 1 ] && start_service
-		echo "9router-go-backup: restore from $in failed" >&2
-		exit 1
-	fi
+	# SQLite replays any -wal file it finds beside the database it opens. One
+	# belonging to the database being replaced must not survive into the
+	# restored file: it holds frames for page images the restored database does
+	# not contain, which is how a restore produces "database disk image is
+	# malformed" or silently reverts rows. The -shm file is a shared-memory
+	# index and is never carried across either. Both are removed only now, with
+	# the staged copy in place and the undo recorded, because every step that
+	# can fail has already succeeded.
+	rm -f "$db-wal" "$db-shm"
+	mv -f "$db.tmp" "$db"
 	# `save` writes the -wal beside the database when the gateway was killed
 	# before checkpointing. Putting it back is what makes the restored database
 	# equal to the one that was backed up.
