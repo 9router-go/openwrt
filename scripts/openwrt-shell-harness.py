@@ -205,9 +205,15 @@ printf '%s\n' "$*" >> "$LOGGER_FILE"
 exit 0
 '''
 
-LUCI_STUB = r'''-- Stub LuCI environment: loads the shipped CBI form and drives its
--- trusted_proxies field, printing what the form stores and what it refuses.
--- A stub, not a reimplementation: the shipped main.lua text runs as-is.
+LUCI_STUB = r'''-- Stub LuCI environment: loads the shipped CBI form and drives the named
+-- field, printing what the form stores, what it refuses, and what the UCI
+-- option holds once the round is over. A stub, not a reimplementation: the
+-- shipped main.lua text runs as-is.
+--
+--   lua5.1 stub.lua main.lua <field> [value]   # a submission carrying <value>
+--   lua5.1 stub.lua main.lua <field> --dual [value]   # write(section) with
+--                                          # no value: formvalue submits
+--   LUCI_STUB_UCI=<old value>              # what UCI held before the round
 local noop = function() end
 local V = {write = noop}
 V.formvalue = noop
@@ -236,9 +242,23 @@ Value = V
 translate = function(s) return s end
 Flag, ListValue = V, V
 SimpleSection, NamedSection = {}, {}
+-- The UCI option this field edits: write sets it, remove deletes it, and
+-- what is printed is what the next Save reads back.
+local field = arg[2]
+local uci = {}
+local preload = os.getenv("LUCI_STUB_UCI")
+if preload and preload ~= "" then
+	uci[field] = preload
+end
 local stored
 V.write = function(self, section, value)
+	-- the base write stores what it is handed, an empty string included
 	stored = value
+	uci[self.option] = value
+end
+V.remove = function(self, section)
+	-- AbstractValue.remove, the platform's own delete: uci delete
+	uci[self.option] = nil
 end
 
 local ok, err = pcall(assert(loadfile(arg[1])))
@@ -246,28 +266,32 @@ if not ok then
 	io.write("PARSE|", tostring(err), "\n")
 	os.exit(0)
 end
-local o = assert(options["trusted_proxies"], "no trusted_proxies field")
+local o = assert(options[field], "no " .. field .. " field")
 
 stored = nil
 local error_msg
-if arg[2] == "--dual" then
+local dual = (arg[3] == "--dual")
+local submitted = dual and arg[4] or arg[3]
+o.submitted = submitted
+if dual then
 	-- a generation that calls write(section) with no value: the submission
-	-- is read from formvalue, the dual arity the shipped guard supports
-	o.submitted = arg[3]
+	-- is read from formvalue, the dual arity the shipped guards support
 	o:write("main")
-else
-	local submitted = arg[2]
-	o.submitted = submitted
-	if submitted ~= "" then
-		-- parse() validates a non-empty formvalue before writing it
-		local value, val_err = o:validate(submitted, "main")
-		error_msg = val_err
-		if value ~= nil then
-			o:write("main", value)
-		end
+elseif submitted ~= nil and submitted ~= "" then
+	-- parse() validates a non-empty formvalue before writing it
+	local value, val_err = o:validate(submitted, "main")
+	error_msg = val_err
+	if value ~= nil then
+		o:write("main", value)
 	end
+elseif submitted == "" then
+	-- a cleared field submits empty, and the base write stores what it is
+	-- handed, so the field's own guard decides what happens to the stored
+	-- option — that decision is what these cases pin
+	o:write("main", "")
 end
 io.write("STORED|", stored or "-", "\n")
+io.write("UCI|", uci[field] or "-", "\n")
 io.write("ERROR|", error_msg or "-", "\n")
 '''
 
@@ -2205,7 +2229,12 @@ def main():
         # tree is the only place that behaviour lives, so the shipped
         # main.lua is loaded against the stub Map/Value and driven through
         # the spellings the docs promise, asserting what each one stores and
-        # that a wrong entry surfaces an error instead of silence.
+        # that a wrong entry surfaces an error instead of silence. The stub
+        # also models the UCI option itself, because a guard that returns on
+        # an empty submission reads exactly like one that deleted it: what
+        # the next Save reads back is the difference between clearing the
+        # trusted ranges and leaving the old one trusted behind an empty
+        # field.
         lua = shutil.which("lua5.1") or shutil.which("lua") \
             or shutil.which("luajit")
         cbi_main = os.path.join(
@@ -2218,18 +2247,25 @@ def main():
             stub = os.path.join(tmp, "luci-cbi-stub.lua")
             write(stub, LUCI_STUB, 0o644)
 
-            def cbi_round(*argv):
-                r = run([lua, stub, cbi_main] + list(argv), env, cwd=tmp)
+            def cbi_round(field, submitted=None, dual=False, uci=None):
+                argv = [field]
+                if dual:
+                    argv.append("--dual")
+                if submitted is not None:
+                    argv.append(submitted)
+                call_env = dict(env)
+                if uci is not None:
+                    call_env["LUCI_STUB_UCI"] = uci
+                r = run([lua, stub, cbi_main] + argv, call_env, cwd=tmp)
                 if r.returncode != 0:
-                    return None, None, "exit %d: %r" % (
-                        r.returncode, (r.stderr or "")[-200:])
+                    return {"PARSE": "exit %d: %r" % (
+                        r.returncode, (r.stderr or "")[-200:])}
                 fields = {}
                 for line in (r.stdout or "").splitlines():
                     if "|" in line:
                         k, _, v = line.partition("|")
                         fields[k] = v
-                return fields.get("STORED"), fields.get("ERROR"), \
-                    fields.get("PARSE")
+                return fields
 
             # (spelling, what the form must store; None = refuse loudly)
             for spelling, expected in [
@@ -2246,28 +2282,91 @@ def main():
                 ("a:b:c:", None),
                 ("not-an-ip", None),
             ]:
-                stored, error, parse_error = cbi_round(spelling)
+                f = cbi_round("trusted_proxies", spelling)
                 label = "luci trusted_proxies %r" % (spelling,)
-                if parse_error:
+                if f.get("PARSE"):
                     case(label, False, "the CBI tree does not parse: %s"
-                         % parse_error)
+                         % f["PARSE"])
                 elif expected is None:
-                    case(label, stored == "-" and error != "-",
-                         "stored=%r error=%r" % (stored, error))
+                    case(label, f.get("STORED") == "-" and
+                         f.get("ERROR") != "-",
+                         "stored=%r error=%r" % (f.get("STORED"),
+                                                 f.get("ERROR")))
                 else:
-                    case(label, stored == expected and error == "-",
-                         "stored=%r error=%r" % (stored, error))
+                    case(label, f.get("STORED") == expected and
+                         f.get("ERROR") == "-" and f.get("UCI") == expected,
+                         "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                        f.get("ERROR"),
+                                                        f.get("UCI")))
 
-            stored, error, parse_error = cbi_round("")
-            case("luci trusted_proxies stores nothing on an empty submission",
-                 stored == "-" and error == "-" and not parse_error,
-                 "stored=%r error=%r parse=%r" % (stored, error, parse_error))
+            # A refused submission must not disturb what is stored: a typo
+            # beside a good list cannot drop the good entry silently.
+            f = cbi_round("trusted_proxies", "192.168.1.0/33",
+                          uci="10.0.0.0/8")
+            case("luci trusted_proxies keeps the stored list when the "
+                 "submission is refused",
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "10.0.0.0/8",
+                 "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                f.get("ERROR"),
+                                                f.get("UCI")))
 
-            stored, error, parse_error = cbi_round("--dual", "10.0.0.0/8, fd00::/8")
+            f = cbi_round("trusted_proxies", "fd00::/8", uci="10.0.0.0/8")
+            case("luci trusted_proxies replaces the stored list",
+                 f.get("UCI") == "fd00::/8",
+                 "stored=%r uci=%r" % (f.get("STORED"), f.get("UCI")))
+
+            # The operator-facing half of the contract: clearing the field
+            # and saving must remove the stored option, not leave the old
+            # range trusted behind an empty field.
+            for label, kw in [
+                ("an empty submission", {}),
+                ("write with no value", {"dual": True}),
+            ]:
+                f = cbi_round("trusted_proxies", "", uci="10.0.0.0/8", **kw)
+                case("luci trusted_proxies %s clears the stored option"
+                     % label,
+                     f.get("STORED") == "-" and f.get("ERROR") == "-"
+                     and f.get("UCI") == "-" and not f.get("PARSE"),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
+
+            f = cbi_round("trusted_proxies", "10.0.0.0/8, fd00::/8", dual=True)
             case("luci trusted_proxies write with no value stores the "
                  "normalized list",
-                 stored == "10.0.0.0/8,fd00::/8",
-                 "stored=%r parse=%r" % (stored, parse_error))
+                 f.get("STORED") == "10.0.0.0/8,fd00::/8"
+                 and f.get("UCI") == "10.0.0.0/8,fd00::/8",
+                 "stored=%r parse=%r" % (f.get("STORED"), f.get("PARSE")))
+
+            # backup_time carries the same dual-arity guard, and an empty
+            # submission there has to delete the option too: the runtime
+            # falls back to 03:30 for an absent one (9router-go.init:
+            # config_get hhmm main backup_time '03:30'), so the page has to
+            # be able to reach that state.
+            f = cbi_round("backup_time", "04:15", uci="03:30")
+            case("luci backup_time stores a valid HH:MM",
+                 f.get("STORED") == "04:15" and f.get("UCI") == "04:15",
+                 "stored=%r uci=%r parse=%r" % (f.get("STORED"),
+                                                f.get("UCI"),
+                                                f.get("PARSE")))
+            f = cbi_round("backup_time", "24:00", uci="04:15")
+            case("luci backup_time refuses a value outside HH:MM",
+                 f.get("STORED") == "-" and f.get("UCI") == "04:15"
+                 and not f.get("PARSE"),
+                 "stored=%r uci=%r parse=%r" % (f.get("STORED"),
+                                                f.get("UCI"),
+                                                f.get("PARSE")))
+            for label, kw in [
+                ("an empty submission", {}),
+                ("write with no value", {"dual": True}),
+            ]:
+                f = cbi_round("backup_time", "", uci="04:15", **kw)
+                case("luci backup_time %s clears the stored option" % label,
+                     f.get("STORED") == "-" and f.get("UCI") == "-"
+                     and not f.get("PARSE"),
+                     "stored=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("UCI"), f.get("PARSE")))
 
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and

@@ -238,6 +238,10 @@ who believes the secret leaked no longer needs a shell to replace it. The field
 is a password input, so an untouched Save submits empty and the page keeps the
 stored secret: replacing it means typing a new value, and the only way to blank
 it deliberately is the dashboard's own rotation or a `uci delete` on the CLI.
+`trusted_proxies` and `backup_time` are deliberately the other way round — an
+empty submission deletes the stored option — because what they hold is an
+operator-managed setting the runtime can read as absent (no trusted range, or
+its own 03:30), not a credential generated once at install.
 The same goes for every other UCI option: the LuCI page is the shell-free
 surface, and the ipkbuild test suite fails when a config option has no field on
 it.
@@ -422,7 +426,15 @@ nothing and the gateway keeps its own default.
 
 The LuCI page accepts the same spellings: an IPv4/IPv6 CIDR, a bare address,
 and a list with spaces after the comma, and it refuses anything else with an
-error next to the field instead of storing it silently.
+error next to the field instead of storing it silently. Clearing the field and
+saving deletes the option — an empty submission is the page's own
+`uci delete` — which is how an operator removes a range again without a
+shell, and how the "an empty one exports nothing" state above is reached from
+the page. This field is deliberately the opposite of `jwt_secret` (under
+Dashboard password): the list is what the gateway exports, so a Save that
+kept the stored value would leave a range the operator deleted still trusted
+behind an empty field, and the only way back would be the shell. A wrong entry
+is the one case that changes nothing: the error keeps the stored list.
 
 This one is a security decision, not a convenience. With the headers trusted,
 anyone who can reach the port can claim any client IP — that is how the login
@@ -476,6 +488,12 @@ uci commit 9router-go
 /etc/init.d/9router-go sync_backup_cron 1         # or just restart; start_service runs it too
 /etc/init.d/9router-go sync_backup_cron 0         # drop the entry without touching the schedule
 ```
+
+On the LuCI page the time is a plain HH:MM field: a value that is not one is
+refused instead of stored, because a stored typo would leave the page showing
+one time while cron ran another. An empty submission deletes the option — the
+runtime reads the absent option as its own `03:30`, so clearing the field and
+saving is how the default is asked for again.
 
 The init script owns one cron entry, the same way it owns the health-check one, through the
 same `cron_set` path: `sync_backup_cron 1` installs or updates it, `0` removes it, and removal is

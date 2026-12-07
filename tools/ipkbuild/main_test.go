@@ -765,6 +765,7 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	for _, shaped := range []struct{ what, want string }{
 		{"validate a wrong entry loudly", "o.validate = function"},
 		{"keep the write guard", "o.write = function"},
+		{"delete the option on an empty submission", "self:remove(section)"},
 		{"trim the space around an entry", "^%s*(.-)%s*$"},
 		{"accept the bare IPv4 form", "^(%d+%.%d+%.%d+%.%d+)$"},
 		{"accept the IPv6 charset", "^[%x:]+$"},
@@ -788,9 +789,11 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 		t.Fatal("backup_time has no LuCI field")
 	}
 	if !strings.Contains(cbi[bt:], "o.write = function") ||
-		!strings.Contains(cbi[bt:], "^(%d%d):(%d%d)$") {
-		t.Error("the backup_time field does not validate HH:MM: " +
-			"a malformed value would be stored and rewritten by the runtime")
+		!strings.Contains(cbi[bt:], "^(%d%d):(%d%d)$") ||
+		!strings.Contains(cbi[bt:], "self:remove(section)") {
+		t.Error("the backup_time field does not guard HH:MM or the empty " +
+			"submission: a malformed value would be stored and rewritten by " +
+			"the runtime, and an empty one would keep the stored time")
 	}
 }
 
