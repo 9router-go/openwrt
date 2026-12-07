@@ -1569,6 +1569,54 @@ def main():
              os.path.exists(db_file + "-wal")
              and open(db_file + "-wal").read() == "frames-from-the-backup\n",
              "wal: %r" % (os.path.exists(db_file + "-wal"),))
+        # 8f. A restore that runs out of disk space part-way. The script's
+        # `rm -f "$db-wal"` used to sit above the rollback copy, so a copy that
+        # died under `set -e` had already destroyed the WAL's committed
+        # transactions, skipped the failure message, and left a running gateway
+        # down. Now the incoming file is staged first, so the failure lands on
+        # `.tmp` and both the database and its WAL are exactly as they were.
+        # The stub is the same one 8e' uses: cp dies on a full disk by
+        # truncating its target to zero bytes and exiting non-zero.
+        write(db_file, "checkpointed\n", 0o644)
+        write(db_file + "-wal", "uncheckpointed-commits\n", 0o644)
+        restore_cp = os.path.join(tmp, "cp-fails-restore")
+        write(restore_cp,
+              '#!/bin/sh\n# The failure `ulimit -f 0` produces: the target exists'
+              ' at zero bytes and the\n# exit status is nonzero.\n'
+              ': > "$2" 2>/dev/null || true\n'
+              'echo "cp: writing \'$2\': No space left on device" >&2\n'
+              'exit 1\n', 0o755)
+        rf = os.path.join(tmp, "9router-go-backup-failing-restore")
+        write(rf, retarget_helper(open(os.path.join(src, "9router-go-backup")).read())
+              .replace("cp -f ", '"%s" ' % sh_path(restore_cp)))
+        r = run([sh, rf, "restore", incoming], helper_env, cwd=tmp)
+        # Three claims, and the third is the one that matters: the script said
+        # so (exit non-zero is not enough - `set -e` alone produced that while
+        # losing data), the live database and its WAL are untouched, and the
+        # staged name is not left behind for a later restore to accept.
+        wal_after = open(db_file + "-wal").read() if os.path.exists(db_file + "-wal") else None
+        case("a failing restore keeps the live database and its WAL",
+             r.returncode != 0
+             and open(db_file).read() == "checkpointed\n"
+             and wal_after == "uncheckpointed-commits\n"
+             and not os.path.exists(db_file + ".tmp"),
+             "exit %d, db %r, wal %r, tmp left %s" % (
+                 r.returncode, open(db_file).read(), wal_after,
+                 os.path.exists(db_file + ".tmp")))
+        os.remove(restore_cp)
+        # And the failed restore reported itself, rather than dying silently at
+        # the rollback copy the way it used to.
+        case("a failing restore says it failed",
+             "restore from %s failed" % incoming in r.stderr
+             or "not applied" in r.stderr,
+             "stderr: %r" % (r.stderr[-200:],))
+        # A good restore still works after the failure, over the same database:
+        # the fix stages and moves, so the `.tmp` name must not wedge the path.
+        r = run([sh, bk_path, "restore", incoming], helper_env, cwd=tmp)
+        case("a good restore still lands after the failed one",
+             r.returncode == 0 and open(db_file).read() == "restored-database\n",
+             "exit %d, db %r" % (r.returncode, open(db_file).read()))
+        os.remove(restore_cp) if os.path.exists(restore_cp) else None
         # 8e. the scheduled path: one timestamped copy per cron run, then the
         # prune. The copy must be identical in behaviour to `save` (stop, WAL,
         # uploads), because a backup nobody verified restoring is a story, not
