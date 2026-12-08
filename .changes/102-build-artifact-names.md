@@ -1,0 +1,3 @@
+### Fixed
+
+- `docs/OPENWRT.md` told the operator to download the `ipk-packages` artifact from a build run. `build-ipk.yml` uploads one artifact per OpenWrt release (`ipk-<release>`, 14 days each); `ipk-packages` is only the directory `release.yml` merges them into, so a reader following the doc found nothing to install. The doc now names the shipped form, and `TestBuildArtifactNamesMatchTheDocs` fails if the artifact name the doc promises stops being the one the workflow uploads.
