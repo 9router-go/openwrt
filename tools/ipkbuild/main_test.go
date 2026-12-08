@@ -224,6 +224,22 @@ func TestPackagesIndexMatchesFiles(t *testing.T) {
 		if len(s["SHA256sum"]) != 64 {
 			t.Errorf("%s: SHA256sum %q is not a sha256 hex digest", s["Package"], s["SHA256sum"])
 		}
+		// The length cannot see a digest that is the wrong one, and a
+		// stanza naming the wrong bytes is opkg's fatal install error,
+		// not a cosmetic one: every `opkg install` of that package
+		// answers "sha256 mismatch" and the feed looks broken while
+		// every local gate stays green. So the field is compared with
+		// the digest of the file it names, which is the only way to
+		// prove the index describes the artifact sitting beside it.
+		blob, err := os.ReadFile(filepath.Join(archDir, file))
+		if err != nil {
+			t.Errorf("stanza for %s names unreadable file %s: %v", s["Package"], file, err)
+			continue
+		}
+		sum := sha256.Sum256(blob)
+		if got := hex.EncodeToString(sum[:]); got != s["SHA256sum"] {
+			t.Errorf("%s: SHA256sum %s, the file it names hashes to %s", s["Package"], s["SHA256sum"], got)
+		}
 		if s["Version"] != "1.9.14" {
 			t.Errorf("%s: Version %q", s["Package"], s["Version"])
 		}
