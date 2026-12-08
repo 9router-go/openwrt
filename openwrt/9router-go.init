@@ -81,6 +81,22 @@ start_service() {
 	esac
 	config_get_bool open_lan main open_lan 0
 	config_get_bool trust_proxy main trust_proxy 0
+	# The same arithmetic guard the three options above carry, for the two
+	# booleans that only gate an export and a firewall rule: an empty or
+	# non-boolean read must be each option's default, not a shell error that
+	# happens to land on it. docs/OPENWrt.md ("Service control") promises that
+	# every boolean option - and it names open_lan and trust_proxy - reads as
+	# its default when it is absent or empty "and never an error", but these
+	# two went straight into `[ ... -eq 1 ]` below, so an `option open_lan ''`
+	# or the `trust_proxy 'true'` spelling an operator copies from the
+	# gateway's own TRUST_PROXY=true answered `[: bad number` on every start
+	# and took the branch on the error status instead of on a value.
+	case "$open_lan" in
+		''|*[!01]*) open_lan=0 ;;
+	esac
+	case "$trust_proxy" in
+		''|*[!01]*) trust_proxy=0 ;;
+	esac
 	config_get trusted_proxies main trusted_proxies ''
 	config_get log_level main log_level ''
 	# A log file the gateway writes itself, next to the database. procd already

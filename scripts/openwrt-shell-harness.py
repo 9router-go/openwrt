@@ -790,6 +790,45 @@ def main():
                  res.stderr.strip() == "",
                  "stderr: %r" % res.stderr[-200:])
 
+        # 4b'''. the two booleans that only gate an export and a firewall rule
+        # were read straight into `[ ... -eq 1 ]` with no guard at all, while
+        # docs/OPENWrt.md ("Service control") promises every boolean option —
+        # and it names open_lan and trust_proxy there — "reads as its default
+        # when it is absent or empty ... and never an error". The three that
+        # decide what the service does got exactly this case guard when that
+        # promise was first broken; these two were left out, so an empty
+        # option (a LuCI form that never wrote the select, a hand-edited
+        # `option open_lan ''`) answers ash's arithmetic error instead of the
+        # default. The branch still lands where the default puts it, but every
+        # start writes `[: bad number` into logread over a config that reads
+        # fine, and the same error swallows the `true` spelling an operator
+        # copies from the gateway's own TRUST_PROXY=true.
+        r = start(1, "20130")
+        n = rules_named(db, "9router-go-allow-lan")
+        case("open_lan=1 installs the rule the empty case is measured against",
+             n == 1, "found %d rules" % n)
+        r = start('', "20130")
+        case("an empty open_lan leaves the rule in its default state",
+             rules_named(db, "9router-go-allow-lan") == 0
+             and r.returncode == 0,
+             "rules: %d, exit %d" % (rules_named(db, "9router-go-allow-lan"),
+                                     r.returncode))
+        case("an empty open_lan does not make the shell complain",
+             r.stderr.strip() == "",
+             "stderr: %r" % r.stderr[-200:])
+        r = start(0, "20130", trust_proxy='1')
+        case("trust_proxy=1 still exports TRUST_PROXY",
+             "env TRUST_PROXY=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        for spelling in ('', 'true'):
+            r = start(0, "20130", trust_proxy=spelling)
+            case("trust_proxy %r takes its default without a shell complaint"
+                 % (spelling,),
+                 "TRUST_PROXY" not in r.procd and r.returncode == 0
+                 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+
         # 4e. the port must be one the gateway can bind. procd's respawn turns
         # an unbindable port into a restart loop whose only trace is a logd
         # line nobody reads, and the health check already clamps its own copy
