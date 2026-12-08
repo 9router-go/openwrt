@@ -898,6 +898,29 @@ def main():
         run([sh, hc_path], env2)
         case("a healthy probe clears the counter", not os.path.exists(counter),
              "counter file still present")
+        # 7g. a present-but-empty `enabled` read is the option's default (on),
+        # not a stop. The init script maps anything that is not 0 or 1 to the
+        # default (openwrt/9router-go.init guards this read the same way), so a
+        # config carrying `option enabled ''` still starts the gateway — and the
+        # watchdog then has to probe it. The healthcheck's compare is an exact
+        # string test (`[ "$enabled" = "1" ] || exit 0`), so an empty read exits
+        # early and the once-a-minute probe goes silent on a box whose service
+        # runs: wedged-listener protection disappears with no message anywhere.
+        # A LuCI form that never wrote the select, and a hand-edited empty
+        # option, both land on this path.
+        write(empty, "main.enabled=\n", 0o644)
+        write(status, "1\n", 0o644)
+        if os.path.exists(counter):
+            os.remove(counter)
+        r = run([sh, hc_path], env2)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("an empty enabled still probes",
+             r.returncode == 0 and got == "1",
+             "exit %d, counter: %r — the probe stopped on a running service"
+             % (r.returncode, got))
+        case("an empty enabled does not print a shell error",
+             r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+        write(empty, "", 0o644)
         # 7a. the init script owns the health-check cron entry.
         # postinst and prerm used to rewrite /etc/crontabs/root themselves, so
         # the same job existed three times with different idempotency: the
