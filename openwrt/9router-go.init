@@ -64,6 +64,18 @@ start_service() {
 	fi
 	config_get host main host ''
 	config_get data_dir main data_dir '/opt/9router'
+	# The guard for the one read below that dereferences a path with no
+	# default: `mkdir -p "$data_dir/db"` runs it verbatim, so an empty
+	# option — a LuCI form that never wrote the field, a hand-edited
+	# `option data_dir ''` — makes the service mkdir "/db" at the
+	# filesystem root and export an empty DATA_DIR. Every other reader of
+	# this option in the package (postinst, prerm, the backup helper and
+	# the launcher) maps an empty or absent value to /opt/9router; the
+	# service has to agree, or the keep list archives /opt/9router/db while
+	# the gateway writes a database nothing keeps.
+	case "$data_dir" in
+		'') data_dir='/opt/9router' ;;
+	esac
 	config_get_bool auto_update main auto_update 0
 	# Same arithmetic guard: an empty or non-boolean read must be this option's
 	# default (off), not a shell error that happens to land on it.

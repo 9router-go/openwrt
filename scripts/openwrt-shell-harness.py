@@ -504,13 +504,19 @@ def main():
             text = text.replace("/etc/init.d/9router-go", sh_path(initd_stub))
             return text
 
+        # The one data_dir every case below injects unless it overrides it:
+        # captured before _injected's parameter shadows the closed-over name.
+        default_data_dir = data_dir
+
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
                       log_file='', log_format='text',
                       trust_proxy='0', trusted_proxies='',
                       auto_update_interval_hours='0', host='',
                       healthcheck='1', backup_schedule='off',
                       backup_time='03:30',
-                      enabled='1', auto_update='0'):
+                      enabled='1', auto_update='0', data_dir=None):
+            if data_dir is None:
+                data_dir = default_data_dir
             return (
                 "CFG_enabled=%s\n"
                 "CFG_port=%s\n"
@@ -541,20 +547,31 @@ def main():
                                            mem_limit, nofile_limit)
             )
 
+        # One case passes its own value straight through (the empty data_dir),
+        # so every caller below must forward it or the override is dropped.
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
                   log_file='', log_format='text',
                   trust_proxy='0', trusted_proxies='',
                   auto_update_interval_hours='0', host='',
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
-                  enabled='1', auto_update='0'):
+                  enabled='1', auto_update='0', data_dir=None,
+                  retarget_default_dir=False):
+            body_text = retarget(body)
+            # The empty-data_dir case asserts the service falls back to the
+            # shipped default, which does not exist on a read-only test image;
+            # the same rewrite the backup helper's failing-uci case uses makes
+            # the default writable there without hiding which value is used.
+            if retarget_default_dir:
+                body_text = body_text.replace("/opt/9router",
+                                              sh_path(default_data_dir))
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
                                  trust_proxy, trusted_proxies,
                                  auto_update_interval_hours, host,
                                  healthcheck, backup_schedule, backup_time,
-                                 enabled, auto_update)
+                                 enabled, auto_update, data_dir)
             path = os.path.join(tmp, "start.sh")
-            write(path, prelude + injected + retarget(body) + "\nstart_service\n")
+            write(path, prelude + injected + body_text + "\nstart_service\n")
             procd_log = os.path.join(tmp, "procd.log")
             open(procd_log, "w").close()
             env2 = dict(env)
@@ -828,6 +845,32 @@ def main():
                  and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+
+        # 4g. data_dir is the one option the init script reads into a path
+        # with no guard at all, and it is the only one whose unguarded read
+        # touches the filesystem: `mkdir -p "$data_dir/db"` runs it as given,
+        # so an empty option (a LuCI form that never wrote it, a hand-edited
+        # `option data_dir ''`) makes the service mkdir "/db" at the
+        # filesystem root — refused on a read-only image, and created on a
+        # writable overlay with the gateway's database landing in a directory
+        # nothing else in the package (postinst, prerm, the backup helper and
+        # the launcher) agrees is the data dir. Every one of those four maps
+        # an empty or absent value to /opt/9router; the service is the one
+        # reader that did not, so the exported DATA_DIR and the log line went
+        # out empty while the keep list archived /opt/9router/db.
+        r = start(0, "20130", data_dir='', retarget_default_dir=True)
+        case("an empty data_dir still starts on the default directory",
+             "env DATA_DIR=%s" % sh_path(default_data_dir) in r.procd
+             and r.returncode == 0,
+             "procd params: %r, exit %d, stderr %r" % (
+                 r.procd, r.returncode, r.stderr[-200:]))
+        case("an empty data_dir does not mkdir the filesystem root",
+             not os.path.isdir("/db") and r.returncode == 0,
+             "exit %d, /db exists: %s" % (r.returncode,
+                                          os.path.isdir("/db")))
+        case("an empty data_dir does not make the shell complain",
+             r.stderr.strip() == "",
+             "stderr: %r" % (r.stderr[-200:],))
 
         # 4e. the port must be one the gateway can bind. procd's respawn turns
         # an unbindable port into a restart loop whose only trace is a logd
