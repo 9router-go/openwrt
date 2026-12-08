@@ -419,14 +419,17 @@ proxy's address as the client.
 
 `trust_proxy='1'` exports `TRUST_PROXY=true` and trusts the proxy ranges the
 gateway already knows. `trusted_proxies` is a comma-separated list for a
-proxy outside those ranges — an IPv4 or IPv6 CIDR, or a bare address (read as
-a `/32` or `/128`) — a space after the comma is fine — and it wins when both
+proxy outside those ranges — an IPv4 or IPv6 CIDR, a bare address (read as
+a `/32` or `/128`), or an IPv6 with its low 32 bits written as a dotted quad —
+a space after the comma is fine — and it wins when both
 are set. Each option is exported only when set, so an empty one exports
 nothing and the gateway keeps its own default.
 
 The LuCI page accepts the same spellings: an IPv4/IPv6 CIDR, a bare address,
-and a list with spaces after the comma, and it refuses anything else with an
-error next to the field instead of storing it silently. Clearing the field and
+an IPv6 written with the low 32 bits as a dotted quad
+(`2001:db8::192.168.1.1/64`, `::ffff:10.0.0.1`), and a list with spaces after
+the comma, and it refuses anything else with an error next to the field
+instead of storing it silently. Clearing the field and
 saving deletes the option — an empty submission is the page's own
 `uci delete` — which is how an operator removes a range again without a
 shell, and how the "an empty one exports nothing" state above is reached from
