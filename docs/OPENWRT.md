@@ -596,12 +596,13 @@ Three workflows build, and one suite tests the result locally:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `.github/workflows/build-ipk.yml` | push or PR to `main`, manual | builds every architecture and uploads `ipk-packages` as an artifact (14 days) |
+| `.github/workflows/build-ipk.yml` | push or PR to `main`, manual | builds every architecture and uploads one artifact per OpenWrt release (`ipk-<release>`, 14 days each) |
 | `.github/workflows/gateway-release.yml` | `repository_dispatch: gateway-release` from `luqman-v1/9router-go` (sent after that release's binaries upload) | runs `scripts/release.sh --yes <tag>` (bump, fold fragments, commit, tag, push) and then dispatches `release.yml` on the tag |
 | `.github/workflows/release.yml` | push of a `v*` tag | verifies the tag, `VERSION` and `version.json` agree, calls `build-ipk.yml`, and attaches the `.ipk` files plus `Packages.<arch>` and `Packages.<arch>.gz` to the GitHub Release |
 
-Download the `ipk-packages` artifact from a run, unpack it, and install the
-`.ipk` on a router — or run the kiri suite below.
+Download the artifact for the release you are installing (`ipk-18.06.9`, …)
+from a run, unpack it, and install the `.ipk` on a router — or run the kiri
+suite below.
 
 ## Testing the packages locally with kiri
 

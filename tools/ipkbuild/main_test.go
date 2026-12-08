@@ -1562,3 +1562,47 @@ func TestResolveTarEpoch(t *testing.T) {
 		}
 	}
 }
+
+// buildWorkflowPath and operatorDocPath are the two files the artifact-name
+// ratchet reads: the workflow that uploads the build artifacts, and the
+// operator reference that tells a reader which one to download.
+var (
+	buildWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "build-ipk.yml")
+	operatorDocPath   = filepath.Join("..", "..", "docs", "OPENWRT.md")
+)
+
+// TestBuildArtifactNamesMatchTheDocs pins the artifact name the operator is
+// told to download against the name the build workflow actually uploads. The
+// docs named a single `ipk-packages` artifact; the workflow uploads one
+// artifact per OpenWrt release, named `ipk-<release>` (`ipk-packages` is the
+// directory release.yml merges them into, never an uploaded name). An operator
+// reading the doc looks for `ipk-packages` in the run's artifact list, finds
+// only `ipk-18.06.9` … `ipk-24.10.8`, and concludes the build produced nothing
+// to install. AGENTS.md already names the shipped form; the operator reference
+// has to agree with it, so both directions are asserted: the shipped name is
+// documented, and the stale name is gone.
+func TestBuildArtifactNamesMatchTheDocs(t *testing.T) {
+	workflow, err := os.ReadFile(buildWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", buildWorkflowPath, err)
+	}
+	docs, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	// The upload step's artifact name: one per release matrix entry, through
+	// the same prefix release.yml's `pattern: ipk-*` downloads.
+	uploads := regexp.MustCompile(`(?m)^\s*name:\s*ipk-`).FindAllString(string(workflow), -1)
+	if len(uploads) == 0 {
+		t.Fatalf("%s uploads no ipk-* artifact (no `name: ipk-...` step); release.yml downloads that name and every release would ship no packages", buildWorkflowPath)
+	}
+	if strings.Contains(string(workflow), "name: ipk-packages") {
+		t.Error("build-ipk.yml uploads an artifact literally named ipk-packages, which is the release job's merged download directory and not an uploaded artifact")
+	}
+	if !strings.Contains(string(docs), "ipk-<release>") {
+		t.Errorf("%s does not name the artifact %s uploads: a run's artifact list carries `ipk-<release>` names, so a reader told to download `ipk-packages` finds nothing", operatorDocPath, buildWorkflowPath)
+	}
+	if strings.Contains(string(docs), "ipk-packages") {
+		t.Errorf("%s names `ipk-packages` as an uploaded artifact; %s uploads one artifact per release (`ipk-<release>`), and `ipk-packages` is only the directory release.yml merges them into", operatorDocPath, buildWorkflowPath)
+	}
+}
