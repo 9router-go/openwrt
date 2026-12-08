@@ -204,16 +204,32 @@ local function parse_trusted_proxies(submitted)
 			end
 		else
 			-- IPv6 shape: hex groups only, at most one "::", 8 groups when
-			-- the address is written uncompressed.
+			-- the address is written uncompressed. RFC 4291 allows the low 32
+			-- bits to be written as a dotted quad ("2001:db8::192.168.1.1"), and
+			-- the gateway parses this list with netip (ParseCIDRList,
+			-- internal/auth/session.go), which accepts it. The hex-only charset
+			-- below refused it, so a form the runtime reads was an error on the
+			-- page. It is expanded to the two 16-bit groups it stands for first, so
+			-- one set of group/colon rules judges both spellings; an
+			-- out-of-range octet, or a quad that is not the address's final
+			-- two groups, leaves text the charset refuses — as netip refuses it.
+			local v6 = (addr:gsub("%d+%.%d+%.%d+%.%d+$", function(quad)
+				local a, b, c, d = quad:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+				if tonumber(a) > 255 or tonumber(b) > 255
+					or tonumber(c) > 255 or tonumber(d) > 255 then
+					return nil
+				end
+				return ("%x:%x"):format(a * 256 + b, c * 256 + d)
+			end))
 			local groups, colons = 0, 0
-			for _ in addr:gmatch("[^:]+") do
+			for _ in v6:gmatch("[^:]+") do
 				groups = groups + 1
 			end
-			for _ in addr:gmatch(":") do
+			for _ in v6:gmatch(":") do
 				colons = colons + 1
 			end
-			local ok = addr:match("^[%x:]+$") == addr and groups > 0
-			for group in addr:gmatch("[^:]+") do
+			local ok = v6:match("^[%x:]+$") == v6 and groups > 0
+			for group in v6:gmatch("[^:]+") do
 				if #group > 4 then
 					ok = false
 				end
@@ -225,11 +241,11 @@ local function parse_trusted_proxies(submitted)
 				elseif extra == 1 then
 					-- one "::" between two groups; a lone trailing colon
 					-- ("a:b:c:") has no such run and is not an address
-					ok = groups <= 7 and addr:find("::", 1, true) ~= nil
+					ok = groups <= 7 and v6:find("::", 1, true) ~= nil
 				elseif extra == 2 then
 					-- "::x" or "x::": the compression run sits at an edge
 					ok = groups <= 7 and
-						(addr:sub(1, 2) == "::" or addr:sub(-2) == "::")
+						(v6:sub(1, 2) == "::" or v6:sub(-2) == "::")
 				else
 					ok = false
 				end

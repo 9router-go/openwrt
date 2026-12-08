@@ -2276,10 +2276,24 @@ def main():
                 ("::1", "::1"),
                 ("192.168.1.5", "192.168.1.5"),
                 ("fd00::1", "fd00::1"),
+                # RFC 4291's alternative form: the low 32 bits written as a
+                # dotted quad, which netip.ParsePrefix accepts. The gateway's
+                # ParseCIDRList (internal/auth/session.go) parses this list
+                # with netip, so what the page refuses the runtime reads.
+                ("2001:db8::192.168.1.1/64", "2001:db8::192.168.1.1/64"),
+                ("2001:db8::192.168.1.1", "2001:db8::192.168.1.1"),
+                ("::ffff:192.168.1.1/128", "::ffff:192.168.1.1/128"),
+                # The quad stands for the address's final two 16-bit groups,
+                # so the uncompressed spelling takes six hex groups before it.
+                ("2001:db8:1:2:3:4:192.168.1.1/64", "2001:db8:1:2:3:4:192.168.1.1/64"),
                 ("192.168.1.0/33", None),
                 ("2001:db8::/129", None),
                 ("fe80::1%eth0", None),
                 ("a:b:c:", None),
+                # A dotted quad that is not the trailing 32 bits, or an octet
+                # outside 0-255, is not an address in either spelling.
+                ("1.2.3.4::", None),
+                ("2001:db8::999.1.1.1/64", None),
                 ("not-an-ip", None),
             ]:
                 f = cbi_round("trusted_proxies", spelling)
