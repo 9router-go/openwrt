@@ -777,6 +777,26 @@ def main():
              "procd params: %r" % (r.procd,))
         case("malformed interval does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 4f. the magnitude bound the export test needs. `[` answers a value
+        # it cannot parse with an error instead of an answer, so a 20-digit
+        # option — a stuck key in the form — makes the `-gt 0` test below it
+        # fail without answering: every start prints the shell's own error
+        # into the boot log and the option then silently does nothing, while
+        # the page keeps showing the interval the operator typed. Every other
+        # numeric read the service makes (port, mem_limit, nofile_limit) and
+        # every one the probe makes (healthcheck_threshold, timeout, backoff)
+        # bounds the magnitude first, for exactly this reason. Five digits is
+        # already eleven years of checking, so the length test both guards the
+        # parse and settles the range, and an unusable value falls back to the
+        # option's own default: 0, the gateway's own interval.
+        r = start(0, "20131", auto_update_interval_hours="99999999999999999999")
+        case("an oversized interval exports nothing",
+             "AUTO_UPDATE_INTERVAL_HOURS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("an oversized interval does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        case("an oversized interval leaves stderr clean", r.stderr.strip() == "",
+             "stderr: %r" % (r.stderr[-300:],))
 
         # 4b'. the three booleans that decide what the service does, read with a
         # present-but-empty option: a LuCI form that never wrote the select, and

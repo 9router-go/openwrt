@@ -188,6 +188,18 @@ start_service() {
 	case "$auto_update_interval_hours" in
 	''|*[!0-9]*) auto_update_interval_hours=0 ;;
 	esac
+	# The range test below reads its operands as integers, and `[` fails a value
+	# it cannot parse instead of answering: a 20-digit numeric option is then
+	# neither clamped nor exported, and the shell's own out-of-range error is
+	# what every start prints about it — the option silently does nothing while
+	# the LuCI page keeps showing the interval the operator typed. Bound the
+	# magnitude first, exactly the way port, mem_limit and nofile_limit below
+	# do: five digits is already eleven years of checking, so the length test
+	# both guards the parse and settles the range, and an unusable value takes
+	# this option's own default — 0, the gateway's own interval.
+	if [ "${#auto_update_interval_hours}" -gt 5 ]; then
+		auto_update_interval_hours=0
+	fi
 	if [ "$auto_update_interval_hours" -gt 0 ]; then
 		procd_set_param env AUTO_UPDATE_INTERVAL_HOURS="$auto_update_interval_hours"
 	fi
