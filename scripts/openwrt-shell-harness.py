@@ -1284,6 +1284,23 @@ def main():
         case("a non-numeric backup_time falls back to 03:30",
              lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
+        # A numeric backup_time too long for the shell: the range tests read
+        # their operands as integers, and `[` fails a 20-digit field - a stuck
+        # key in backup_time - with "integer expected" instead of answering,
+        # so the clamp never runs and the raw value is written into
+        # /etc/crontabs/root, where cron cannot parse the line: the scheduled
+        # backup never runs while every start reports success. A valid HH:MM
+        # field is at most two digits, so the length test both guards the
+        # parse and settles the range, exactly like mem_limit and nofile_limit.
+        # stderr is asserted clean because the arithmetic error is the tell.
+        for btime in ("99999999999999999999:30", "03:99999999999999999999"):
+            r = backup_cron_command("sync_backup_cron", "1", btime=btime)
+            lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
+            case("an oversized backup_time field (%s) falls back to 03:30" % btime,
+                 lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
+                 "lines: %r" % (lines,))
+            case("an oversized backup_time field (%s) leaves stderr clean" % btime,
+                 r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
         backup_cron_command("sync_backup_cron", "0")
         case("sync_backup_cron 0 removes the entry",
              not owned("backup"),

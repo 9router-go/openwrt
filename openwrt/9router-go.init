@@ -451,8 +451,15 @@ backup_cron_line() {
 	esac
 	case "$hh" in ''|*[!0-9]*) hh=03 ;; esac
 	case "$mm" in ''|*[!0-9]*) mm=30 ;; esac
-	if [ "$hh" -gt 23 ]; then hh=03; fi
-	if [ "$mm" -gt 59 ]; then mm=30; fi
+	# The range tests below read their operands as integers, and `[` fails a
+	# value it cannot parse ("integer expected") instead of answering: a
+	# 20-digit field - a stuck key in backup_time - then skips the clamp and
+	# is written into /etc/crontabs/root, where cron cannot parse the line, so
+	# the scheduled backup never runs while every start reports success. A
+	# usable field is at most two digits, so the length test both guards the
+	# parse and settles the range, exactly like mem_limit and nofile_limit.
+	if [ "${#hh}" -gt 2 ] || [ "$hh" -gt 23 ]; then hh=03; fi
+	if [ "${#mm}" -gt 2 ] || [ "$mm" -gt 59 ]; then mm=30; fi
 	# One leading zero is dropped per field: `03:30` is the form an
 	# operator types, `3 30` is the form every other crontab line uses.
 	hh="${hh#0}"
