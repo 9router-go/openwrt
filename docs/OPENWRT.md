@@ -593,13 +593,13 @@ package inside it, and asserts the service starts through procd, answers
 `/health`, and the helper scripts run. It is the only suite on a real kernel;
 the kiri suite exercises the same procd path inside a container. It also boots
 23.05.5, and after the first install it walks the documented lifecycle instead
-of stopping at "it started":
-register the served feed with `9router-go-feed add http://<host>:<port>`,
-`opkg update`, reinstall the package through the feed, and assert the probe
-cron entry stays single, the generated JWT secret survives and the service
-comes back; flip `open_lan` on and off and assert the firewall rule follows;
-then `opkg remove` and assert no listener, no cron entry, no rule, and a
-database left in place.
+of stopping at "it started": register the served feed with
+`9router-go-feed add http://<host>:<port>`, `opkg update`, reinstall the
+package through the feed, and assert opkg then records the version this repo
+built, that the probe cron entry stays single, that the generated JWT secret
+survives and that the service comes back; flip `open_lan` on and off and
+assert the firewall rule follows; then `opkg remove` and assert no listener,
+no cron entry, no rule, and a database left in place.
 Three workflows build, and one suite tests the result locally:
 
 | Workflow | Trigger | What it does |
