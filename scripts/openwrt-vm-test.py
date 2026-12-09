@@ -551,7 +551,21 @@ def main():
         ser.command("opkg remove 9router-go 2>&1 | tail -2", "#", 300)
         ok, out = ser.command("opkg install 9router-go 2>&1", "#", 900)
         if "Configuring 9router-go" in out:
-            check("opkg installs 9router-go from the feed", True, out)
+            # The served feed is the only place this install can have come
+            # from: the package was removed two commands above, so `opkg
+            # install 9router-go` resolves the name against the list `opkg
+            # update` fetched from the URL `9router-go-feed add` wrote. Read
+            # the guest's own record instead of passing `True` as the
+            # condition, which no guest output could ever fail — an index
+            # naming another build (a stale Filename, a Version from the
+            # previous release, a Size that does not match the .ipk) printed
+            # "Configuring 9router-go" just the same and still reported PASS,
+            # so the documented update path was never actually proven.
+            ok2, rec = ser.command(
+                "opkg list-installed 9router-go", "#", 120)
+            check("opkg installs 9router-go from the feed",
+                  ok and ok2 and "9router-go" in rec and args.version in rec,
+                  out + "\n" + rec)
         else:
             check("this opkg drops the unsigned feed (no Packages.sig)",
                   ok and "Unknown package '9router-go'" in out, out)
@@ -562,6 +576,25 @@ def main():
                 "opkg install /tmp/gw.ipk 2>&1 | tail -4", "#", 900)
             check("a reinstall from file still runs postinst",
                   ok and "Configuring 9router-go" in out, out)
+            # The install by name is unreachable on both images CI boots
+            # (measured on 18.06.9 and 23.05.5: an unsigned list is dropped
+            # and `opkg install <name>` answers "Unknown package", with and
+            # without `option check_signature 0`), so the served feed is
+            # proved the way the guest can prove it — by reading back, over
+            # the URL `9router-go-feed add` registered, the index opkg itself
+            # fetched. Nothing else in CI reads the served feed: `go test`
+            # compares the local Packages file with the local .ipk files, and
+            # an index that names another build only shows up in front of a
+            # router, as "the feed installs the wrong package". Both images
+            # take this branch, so this is the assertion that actually runs.
+            arch = os.path.basename(os.path.abspath(args.ipk_dir))
+            ok, idx = ser.command(
+                f"wget -qO- http://10.0.2.2:{feed_port}/{arch}/Packages",
+                "#", 300)
+            check("the served feed's index names this build",
+                  ok and f"Filename: 9router-go_{args.version}_x86_64.ipk" in idx
+                  and f"Version: {args.version}" in idx,
+                  "install output: %r\nserved index: %r" % (out[:200], idx[-500:]))
         ok, out = ser.command(
             "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
         cron_after = out.strip().splitlines()[-1].strip() if ok else "?"
