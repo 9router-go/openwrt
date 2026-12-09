@@ -510,7 +510,12 @@ pruning on its own, and `restore` reads any timestamped copy. The manual
 `save <file>` target is never pruned.
 
 The schedule is off by default because a router's flash is finite: one database
-copy per day is a few hundred kilobytes, which is why `backup_keep` exists.
+copy per day is a few hundred kilobytes, which is why `backup_keep` exists. The
+count is clamped: a value with more than seven digits, more copies than a box
+holds, is treated as the default `7`, exactly like the port and the
+`mem_limit`/`nofile_limit` clamps in the service. An unclamped 20-digit option
+made busybox arithmetic wrap `total - keep` to a positive number, so the
+rotation's early return never fired and every scheduled copy was deleted.
 
 `/etc/9router-go` survives sysupgrade with "keep settings", so the default backup
 location comes back after the flash. Copy the file off the device before

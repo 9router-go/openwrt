@@ -1966,6 +1966,36 @@ def main():
                  for suffix in ("", "-wal", ".uploads.tar")
              ),
              "left: %r" % (left,))
+        # The magnitude gap the port read and the healthcheck's own port read
+        # were fixed for, one option down: `[ "$keep" -lt 1 ]` parses its
+        # operands as integers, so a 20-digit backup_keep fails the test with
+        # "integer expected" instead of answering and keeps its 20-digit value.
+        # The `-le 0` early return below then never fires, because busybox
+        # arithmetic wraps `total - keep` to a positive number, and the
+        # rotation deletes every scheduled copy - the operator asked for a
+        # rotation and gets none, with the newest backup gone. The magnitude
+        # bound goes in before the range test, like mem_limit and nofile_limit.
+        for btime in ("99999999999999999999", "18446744073709551615",
+                      "9223372036854775807", "2147483648"):
+            set_uci_option("backup_keep", btime)
+            # Re-add three copies the rotation would delete if the clamp does
+            # not run: a failed prune removes every scheduled copy, so the
+            # three files below are the whole defect expressed on disk.
+            day_dir = os.path.join(backup_dir, "data-2020010%d-0300.sqlite")
+            fresh = set()
+            for day in range(1, 4):
+                p = day_dir % day
+                if not os.path.exists(p):
+                    write(p, "copy-%d\n" % day, 0o644)
+                    fresh.add(os.path.basename(p))
+            r = run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+            left2 = set(os.listdir(backup_dir))
+            case("an oversized backup_keep (%s) keeps every scheduled copy" % btime,
+                 not (fresh - left2) and r.returncode == 0,
+                 "missing: %r, exit %d, stderr %r" % (sorted(fresh - left2), r.returncode, r.stderr[-200:]))
+            case("an oversized backup_keep (%s) leaves stderr clean" % btime,
+                 r.stderr.strip() == "",
+                 "stderr: %r" % (r.stderr[-200:],))
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is
