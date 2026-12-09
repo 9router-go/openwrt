@@ -1091,22 +1091,83 @@ func keys(m map[string][]byte) []string {
 // still names the two assets the default build downloads.
 var releaseAssetDocPath = filepath.Join("..", "..", "docs", "RELEASE-ASSETS.md")
 
+// makefilePath is where the mapping a real build actually uses lives. The
+// defect this test exists to catch was a Makefile value (`x86_64=linux/amd64`),
+// so the suffixes under assertion have to be read from it: an assertion over
+// strings a test carries with it can never fail, and that is what the loop
+// below replaced.
+var makefilePath = filepath.Join("..", "..", "Makefile")
+
+// ipkArchSuffixes returns the right-hand side of every IPK_ARCHES entry in the
+// Makefile — the release asset suffix `make ipk-bins` turns into a download
+// URL. Continuation lines are joined first, because the default list spans
+// three. A local path (/*, dist/*, ./*) is returned as-is: it is the caller's
+// own build, which the release-asset checks deliberately do not judge, the
+// same carve-out the ipk-bins recipe makes.
+func ipkArchSuffixes(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile(makefilePath)
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	var suffixes []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\\\n", " "), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.TrimRight(strings.TrimSpace(name), " ?:") != "IPK_ARCHES" {
+			continue
+		}
+		for _, entry := range strings.Fields(value) {
+			if _, suffix, ok := strings.Cut(entry, "="); ok && suffix != "" {
+				suffixes = append(suffixes, suffix)
+			}
+		}
+	}
+	if len(suffixes) == 0 {
+		t.Fatal("no IPK_ARCHES entries in the Makefile; the default mapping is what this test pins")
+	}
+	return suffixes
+}
+
 func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
-	for _, suffix := range []string{"linux-amd64", "linux-amd64-noavx", "linux-arm64"} {
-		if strings.ContainsAny(suffix, "/:") {
-			t.Errorf("suffix %q is not a release asset name", suffix)
+	suffixes := ipkArchSuffixes(t)
+	for _, suffix := range suffixes {
+		if strings.ContainsAny(suffix, ":") ||
+			(strings.Contains(suffix, "/") &&
+				!strings.HasPrefix(suffix, "/") &&
+				!strings.HasPrefix(suffix, "dist/") &&
+				!strings.HasPrefix(suffix, "./")) {
+			t.Errorf("IPK_ARCHES suffix %q is not a release asset name: make ipk-bins "+
+				"builds .../releases/download/v$(VERSION)/9router-go-%s from it",
+				suffix, suffix)
 		}
 	}
 	if _, err := os.ReadFile(releaseAssetDocPath); err != nil {
 		t.Fatalf("release asset list missing at %s: %v", releaseAssetDocPath, err)
 	}
+	body, err := os.ReadFile(releaseAssetDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", releaseAssetDocPath, err)
+	}
 	for _, want := range []string{"9router-go-linux-amd64", "9router-go-linux-arm64"} {
-		body, err := os.ReadFile(releaseAssetDocPath)
-		if err != nil {
-			t.Fatalf("read %s: %v", releaseAssetDocPath, err)
-		}
 		if !strings.Contains(string(body), want) {
 			t.Errorf("%s no longer lists %q, the asset make ipk-bins downloads", releaseAssetDocPath, want)
+		}
+	}
+	// The other edge: an asset name the Makefile maps but the release does not
+	// publish is the same 404 one level later, where the failure arrives as a
+	// download that names neither the asset nor the tag. A local path is the
+	// caller's own build and stays exempt.
+	for _, suffix := range suffixes {
+		if strings.HasPrefix(suffix, "/") || strings.HasPrefix(suffix, "dist/") ||
+			strings.HasPrefix(suffix, "./") {
+			continue
+		}
+		if !strings.Contains(string(body), "9router-go-"+suffix) {
+			t.Errorf("IPK_ARCHES names asset %q, which docs/RELEASE-ASSETS.md "+
+				"does not list as published: the download 404s", suffix)
 		}
 	}
 }
