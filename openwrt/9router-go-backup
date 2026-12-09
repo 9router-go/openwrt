@@ -203,6 +203,18 @@ do_prune() {
 	while [ "${#keep}" -gt 1 ] && [ "${keep#0}" != "$keep" ]; do
 		keep="${keep#0}"
 	done
+	# The range test below reads its operands as integers, and `[` fails a value
+	# it cannot parse instead of answering: a 20-digit numeric option is then
+	# not clamped, and because busybox arithmetic wraps `total - keep` to a
+	# positive number the early return below never fires, so the rotation
+	# deletes every scheduled copy - the operator asked for a rotation and lost
+	# every backup. Bound the magnitude first, exactly the way the init script
+	# bounds mem_limit and nofile_limit: a seven-digit copy count is already far
+	# more backups than a box holds, so the length test both guards the parse
+	# and settles the range.
+	if [ "${#keep}" -gt 7 ]; then
+		keep=7
+	fi
 	if [ "$keep" -lt 1 ]; then keep=1; fi
 	total=0
 	for f in "$BACKUP_DIR"/data-*.sqlite; do
