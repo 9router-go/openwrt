@@ -304,6 +304,9 @@ stops answering is caught by the health check, which is installed automatically:
 ```sh
 uci get 9router-go.main.healthcheck          # 1 (default) or 0
 uci get 9router-go.main.healthcheck_threshold # failures before restart, 3
+# 0 is not a threshold: the restart compare is `fails -ge threshold`, so zero
+# restarts the service on the first failed probe and then once a minute after.
+# The probe runs with the shipped 3.
 uci get 9router-go.main.healthcheck_timeout   # seconds per probe, 5
 # 0 is not a timeout: busybox wget reads a zero deadline as no deadline at
 # all, so the probe would hang forever on a listener that accepts the
