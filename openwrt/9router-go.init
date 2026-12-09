@@ -198,8 +198,13 @@ start_service() {
 	# to the packaged default (all interfaces), so the two cannot disagree.
 	# Colons are the hard case: an IPv6 literal ('::', '2001:db8::1') is a
 	# bind address, while 'localhost:20130' is a host:port pair that is not.
-	# The rule is that a colon may only appear among hex digits, which is what
-	# keeps the fallback from overriding a deliberate dual-stack bind.
+	# The rule is that a colon-containing value is a bind address only when
+	# every character is a hex digit or a colon AND it carries two colons or
+	# more: one colon is a host:port pair whatever the host part is spelled
+	# with ('abcd:20130' is all hex digits and is still a pair, and exporting
+	# it exits the gateway on start), and a zone id ('fe80::1%eth0') fails
+	# the charset test. That is what keeps the fallback from overriding a
+	# deliberate dual-stack bind.
 	case "$host" in
 		*[' 	'/=]*)
 			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
@@ -208,6 +213,11 @@ start_service() {
 			case "$host" in
 				*[!0-9a-fA-F:]*)
 					logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
+					host='' ;;
+				*:*:*)
+					: ;; # two colons or more: an IPv6 literal
+				*)
+					logger -t "$NAME" "host '$host' is a host:port pair, using '' (all interfaces)"
 					host='' ;;
 			esac ;;
 	esac
