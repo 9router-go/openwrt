@@ -83,6 +83,14 @@ port=${port:-20130}
 # threshold and timeout above are already guarded for the same reason; this
 # one was the gap.
 case "$port" in ''|*[!0-9]*) port=20130 ;; esac
+# The same magnitude bound the service applies: an unbindable number in the
+# probe URL fails every probe, and the watchdog restarts a healthy gateway
+# every THRESHOLD minutes forever. Any 6-digit number is already above 65535,
+# so the length test both guards the parse and settles the range.
+if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+	port=20130
+fi
+
 # Probe unless procd reports the service as stopped. This gate covers two cases
 # the probe used to punish:
 #   - 9router-go-backup stops the gateway to copy the database. A probe

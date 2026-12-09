@@ -57,8 +57,14 @@ start_service() {
 		''|*[!0-9]*)
 			logger -t "$NAME" "port '$port' is not a number, using 20130"
 			port=20130 ;;
-		esac
-	if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+	esac
+	# The range test below reads its operands as integers, and `[` fails a value
+	# it cannot parse ("out of range") instead of answering: a 20-digit numeric
+	# option then skips the clamp and is exported, which is the respawn loop the
+	# clamp exists to prevent. Bound the magnitude first, exactly the way
+	# mem_limit and nofile_limit below do - any 6-digit number is already above
+	# 65535, so the length test both guards the parse and settles the range.
+	if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
 		logger -t "$NAME" "port $port is outside 1-65535, using 20130"
 		port=20130
 	fi

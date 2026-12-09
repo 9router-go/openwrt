@@ -911,6 +911,28 @@ def main():
         r = start(0, "20131")
         case("a valid port passes through unchanged", "env PORT=20131" in r.procd,
              "procd params: %r" % (r.procd,))
+        # 4g. a numeric port too long for the shell: `[` parses its operands as
+        # integers, so a 20-digit option makes the range test fail with "out of
+        # range" instead of answering - the clamp never runs and the unbindable
+        # value is exported, which is the respawn loop the clamp exists to
+        # prevent. mem_limit and nofile_limit bound their magnitude first; the
+        # port read did not. stderr is asserted clean because the arithmetic
+        # error is the tell.
+        r = start(0, "99999999999999999999")
+        case("an oversized port falls back to 20130", "env PORT=20130" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("the oversized port fallback does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start(0, "99999999999999999999")
+        case("an oversized port leaves stderr clean", r.stderr.strip() == "",
+             "stderr: %r" % (r.stderr[-200:],))
+
+        # 4h. the firewall rule carries the clamped port, not the raw value: an
+        # oversized dest_port is a rule uci accepts and the kernel rejects.
+        start(1, "99999999999999999999")
+        case("an oversized port writes the default into the firewall rule",
+             ports_named(db, "9router-go-allow-lan") == ["20130"],
+             "ports: %r" % (ports_named(db, "9router-go-allow-lan"),))
 
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())
@@ -1344,6 +1366,16 @@ def main():
         run([sh, hc_path], env3)
         probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
         case("a non-numeric port falls back to the default URL",
+             probed.endswith(":20130/health"), "probed: %r" % (probed,))
+        # The same magnitude bound on the probe's read: the option is only used
+        # to build a URL, but an unbindable number in that URL fails every probe
+        # and restarts a healthy gateway every healthcheck_threshold minutes
+        # forever. The service clamps it, so the two must not disagree.
+        write(running_flag, "1\n", 0o644)
+        env3["UCI_PORT"] = "99999999999999999999"
+        run([sh, hc_path], env3)
+        probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+        case("an oversized port probes the default URL",
              probed.endswith(":20130/health"), "probed: %r" % (probed,))
         # 7e. an un-bindable host must not fail every probe: the watchdog would
         # restart the wedged gateway every healthcheck_threshold minutes
