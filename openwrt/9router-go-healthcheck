@@ -145,10 +145,28 @@ case "$host" in
 	''|0.0.0.0|'::') host=127.0.0.1 ;;
 	# The same un-bindable spellings the init script refuses: probing one of
 	# them fails every minute, so the watchdog restarts the wedged gateway
-	# every healthcheck_threshold minutes forever. An IPv6 literal survives
-	# this guard (colons among hex digits are an address, not a host:port).
-	*[' 	'/=]*|*[!:0-9a-fA-F]*:*)
+	# every healthcheck_threshold minutes forever. The rule is the init
+	# script's, exactly: a value with a colon is a bind address only when
+	# every character is a hex digit or a colon AND it carries two colons or
+	# more. The charset test runs only on values with a colon, because an
+	# IPv4 host carries dots, which are not hex digits. One colon is a
+	# host:port pair, the documented non-bindable spelling, whatever the host
+	# part is spelled with: 'abcd:20130' is all hex digits and is still a pair,
+	# and it produced http://[abcd:20130]:<port>/health — an address busybox
+	# wget cannot parse. A zone id ('fe80::1%eth0') fails the charset test here
+	# while the old rule read it as an address, because its non-hex characters
+	# all sit after the last colon.
+	*[' 	'/=]*)
 		host=127.0.0.1 ;;
+	*:*)
+		case "$host" in
+			*[!0-9a-fA-F:]*)
+				host=127.0.0.1 ;;
+			*:*:*)
+				: ;; # two colons or more: an IPv6 literal
+			*)
+				host=127.0.0.1 ;;
+		esac ;;
 esac
 
 # With no HTTP client there is nothing to probe. Exiting 0 rather than treating

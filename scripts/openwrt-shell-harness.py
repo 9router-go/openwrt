@@ -897,9 +897,12 @@ def main():
         # an hour with nothing in the log but a line nobody reads. The health
         # check probes the same option, so the service clamps it too — and an
         # IPv6 literal is a bind address, not a host:port pair, so the guard
-        # has to let '::' and '2001:db8::1' through.
+        # has to let '::' and '2001:db8::1' through. A host:port pair whose
+        # host part is hex-only ('abcd:20130') is still a host:port pair — the
+        # documented non-bindable spelling — and the old rule read it as an
+        # IPv6 literal because every character was a hex digit.
         for bad in ("localhost:20130", "http://192.168.1.10", "192.168.1.10 ",
-                    "not a host", "/opt/9router"):
+                    "not a host", "/opt/9router", "abcd:20130"):
             r = start(0, "20130", host=bad)
             case("an un-bindable host (%r) exports no HOST" % bad.strip(),
                  "env HOST=" not in r.procd and r.returncode == 0,
@@ -1401,8 +1404,16 @@ def main():
         # 7e. an un-bindable host must not fail every probe: the watchdog would
         # restart the wedged gateway every healthcheck_threshold minutes
         # forever. The probe falls back to loopback, the same way the empty
-        # and wildcard spellings already do.
-        for bad in ("not a host", "localhost:20130", "http://192.168.1.10"):
+        # and wildcard spellings already do. Two spellings the old rule read as
+        # bind addresses: a hex-only host:port pair ('abcd:20130', every
+        # character a hex digit, so the "a colon may only appear among hex
+        # digits" rule let it through) and an IPv6 zone id ('fe80::1%eth0',
+        # whose non-hex characters all sit after the last colon). The probe
+        # builds http://[<host>]:<port>/health for either, an address busybox
+        # wget cannot parse, so every probe fails and the watchdog restarts a
+        # gateway the service binds fine — the init script refuses both values.
+        for bad in ("not a host", "localhost:20130", "http://192.168.1.10",
+                    "abcd:20130", "fe80::1%eth0"):
             env5 = dict(env)
             env5["UCI_HOST"] = bad
             run([sh, hc_path], env5)
