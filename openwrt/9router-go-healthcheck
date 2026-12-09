@@ -54,10 +54,20 @@ done
 # watchdog restarts it every healthcheck_threshold minutes. Each value is
 # bounded to the widest number that still means anything, which both guards
 # the parse and settles the range.
-if [ "${#THRESHOLD}" -gt 4 ]; then
+# The threshold needs a floor as well. Zero passes the numeric guard above and
+# the length test - it is one digit and not above four - so without the lower
+# bound the compare below (`fails -ge THRESHOLD`) is already true on the first
+# failed probe, and the restart that is meant to need a run of failures fires on
+# a single one. The restart clears the counter, so it fires again on the next
+# failing probe: a healthy gateway restarted once a minute on a box that was
+# never wedged, the exact flap the threshold exists to prevent. The LuCI form
+# stores 0 without complaint (its uinteger datatype starts at 0), and an
+# operator who reads `healthcheck = 0` as "watchdog off" has that intent
+# nowhere else to put. The packaged 3 is the answer.
+if [ "${#THRESHOLD}" -gt 4 ] || [ "$THRESHOLD" -lt 1 ]; then
 	THRESHOLD=3
 fi
-# The timeout is the one bound that also has a floor. Zero passes the numeric
+# The timeout is the other bound that also has a floor. Zero passes the numeric
 # guard above and both length tests - it is one digit and not above five - so
 # without the lower bound the probe runs as `wget -q -T 0`, and busybox wget
 # reads a zero deadline as no deadline at all: the read alarm behind -T is

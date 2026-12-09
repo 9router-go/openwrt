@@ -1651,6 +1651,34 @@ def main():
              "rc %d, stderr %r, probed %r, marker %r" % (
                  r.returncode, r.stderr[-200:], os.path.exists(wget_args),
                  os.path.exists(backoff_file)))
+        # 7i. healthcheck_threshold=0 is not a threshold. The magnitude guard
+        # above bounds this read from above only, and 0 clears every test it
+        # has: it is one digit, so the length test passes, and the numeric
+        # guard sees digits. The restart compare below is `fails -ge
+        # THRESHOLD`, so a first failed probe already satisfies it — the
+        # restart that needs a run of failures fires on the very first one,
+        # and since the restart clears the counter it fires again on the next
+        # probe that fails: a healthy gateway restarting once a minute on a
+        # box that was never wedged. That is exactly what the comment under
+        # the compare rules out ("one is treated as load"), and the LuCI form
+        # stores 0 happily — its uinteger datatype accepts 0, and an operator
+        # reading `healthcheck = 0` as "watchdog off" types 0 here too. The
+        # shipped 3 is the answer, the same way the timeout floor answers 5.
+        backoff_state()
+        envTH = dict(env2)
+        envTH["UCI_THRESHOLD"] = "0"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        r = run([sh, hc_path], envTH)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("a zero healthcheck_threshold does not restart on the first failure",
+             r.returncode == 0 and open(restart_log).read().strip() == ""
+             and got == "1",
+             "rc %d, restarted %r, counter %r" % (
+                 r.returncode, open(restart_log).read().strip(), got))
+        case("a zero healthcheck_threshold leaves stderr clean",
+             r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+        backoff_state()
         # 8. 9router-go-backup and the SQLite WAL.
         #
         # The gateway sets `journal_mode = WAL` (internal/db/client.go), which is
