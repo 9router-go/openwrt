@@ -189,6 +189,10 @@ case "$*" in
     if [ -n "$UCI_HOST" ]; then printf '%s\n' "$UCI_HOST"; exit 0; fi ;;
 *9router-go.main.healthcheck_backoff*)
     if [ -n "$UCI_BACKOFF" ]; then printf '%s\n' "$UCI_BACKOFF"; exit 0; fi ;;
+*9router-go.main.healthcheck_threshold*)
+    if [ -n "$UCI_THRESHOLD" ]; then printf '%s\n' "$UCI_THRESHOLD"; exit 0; fi ;;
+*9router-go.main.healthcheck_timeout*)
+    if [ -n "$UCI_TIMEOUT" ]; then printf '%s\n' "$UCI_TIMEOUT"; exit 0; fi ;;
 esac
 exec "{python}" "{stub}" "$@"
 '''
@@ -1557,6 +1561,61 @@ def main():
              armed.isdigit()
              and 540 <= int(armed) - int(time.time()) <= 660,
              "marker %r (%d minutes out)" % (armed, (int(armed) - int(time.time())) // 60 if armed.isdigit() else -1))
+        # 7g. a stuck key in a magnitude-read option. Both ranges the probe
+        # uses are arithmetic, and every POSIX shell - busybox ash included -
+        # answers an operand it cannot parse with an error instead of an
+        # answer, so `[ 1 -ge 99999999999999999999 ]` prints "integer
+        # expected" and takes the false branch. That is two live defects, and
+        # the shipped script carried neither bound the init script applies to
+        # port, mem_limit and nofile_limit:
+        #   - healthcheck_threshold: the restart below never fires, so a
+        #     wedged gateway stays wedged forever while cron mails the shell
+        #     error to root every minute;
+        #   - healthcheck_timeout: busybox wget refuses a value it cannot
+        #     parse outright ("wget: invalid number") and exits non-zero, so
+        #     every probe of a healthy gateway counts as a failure and the
+        #     watchdog restarts it every healthcheck_threshold minutes.
+        # The backoff read follows the same shape, and an oversized one there
+        # is ignored the way a non-numeric one is: the probe runs, the window
+        # is not armed, and no error reaches the log. Each case asserts the
+        # behaviour the bound buys, so it fails against the unguarded script
+        # with the shell's own error text as the tell.
+        backoff_state()
+        envT = dict(env2)
+        envT["UCI_THRESHOLD"] = "99999999999999999999"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(3):
+            r = run([sh, hc_path], envT)
+        case("an oversized healthcheck_threshold still restarts a wedged gateway",
+             "x" in open(restart_log).read() and r.returncode == 0,
+             "rc %d, restarted %r" % (r.returncode,
+                                      open(restart_log).read().strip()))
+        case("an oversized healthcheck_threshold leaves stderr clean",
+             r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+        backoff_state()
+        envS = dict(env2)
+        envS["UCI_TIMEOUT"] = "99999999999999999999"
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], envS)
+        probed = open(wget_args).read().strip() if os.path.exists(wget_args) else ""
+        case("an oversized healthcheck_timeout probes with the default timeout",
+             "-T 5 " in probed and probed.endswith(":20130/health"),
+             "probed: %r" % (probed,))
+        case("an oversized healthcheck_timeout leaves stderr clean",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "rc %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        backoff_state()
+        envB = dict(env2)
+        envB["UCI_BACKOFF"] = "99999999999999999999"
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], envB)
+        case("an oversized healthcheck_backoff is ignored rather than tested",
+             r.returncode == 0 and r.stderr.strip() == ""
+             and os.path.exists(wget_args) and not os.path.exists(backoff_file),
+             "rc %d, stderr %r, probed %r, marker %r" % (
+                 r.returncode, r.stderr[-200:], os.path.exists(wget_args),
+                 os.path.exists(backoff_file)))
         # 8. 9router-go-backup and the SQLite WAL.
         #
         # The gateway sets `journal_mode = WAL` (internal/db/client.go), which is

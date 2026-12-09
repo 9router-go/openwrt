@@ -41,6 +41,28 @@ done
 while [ "${#BACKOFF}" -gt 1 ] && [ "${BACKOFF#0}" != "$BACKOFF" ]; do
 	BACKOFF="${BACKOFF#0}"
 done
+# Magnitude bounds, the shape port and the limits in 9router-go.init already
+# carry. Both reads below are arithmetic ones, and a POSIX shell - busybox ash
+# included - answers a value it cannot parse with an error instead of an
+# answer: `[ 1 -ge 99999999999999999999 ]` prints "integer expected" and takes
+# the false branch, so a stuck key in healthcheck_threshold leaves a wedged
+# gateway running forever while cron mails that error to root every minute,
+# and one in healthcheck_backoff leaves the quiet window that restart was
+# supposed to buy unarmed. The timeout carries no test of its own, but busybox
+# wget refuses a value it cannot parse outright ("wget: invalid number"), so
+# every probe of a perfectly healthy gateway counts as a failure and the
+# watchdog restarts it every healthcheck_threshold minutes. Each value is
+# bounded to the widest number that still means anything, which both guards
+# the parse and settles the range.
+if [ "${#THRESHOLD}" -gt 4 ]; then
+	THRESHOLD=3
+fi
+if [ "${#TIMEOUT}" -gt 5 ]; then
+	TIMEOUT=5
+fi
+if [ "${#BACKOFF}" -gt 6 ]; then
+	BACKOFF=0
+fi
 
 # A restart is not a recovery. A gateway replaying a large database, or one
 # whose provider stalls on start, needs minutes to answer /health: probing
