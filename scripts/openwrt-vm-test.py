@@ -394,11 +394,19 @@ def main():
         # The data dir is the only tree that needs the room, so mount it on a
         # tmpfs sized for the copy; the install tree still goes to flash, which
         # is what the package has to prove.
+        # A marker the command itself prints cannot fail: the guest's tty
+        # echoes every byte sent to the serial console, and command() strips
+        # only its own completion token out of the returned text, so
+        # `"DATADIR_OK" in out` is satisfied by the echo of this very line and
+        # a failed mount walks the rest of the suite into a degraded install.
+        # Assert the chain's exit status, the way the INSTALL_RC and
+        # NETCFG_RC checks below do.
         ok, out = ser.command(
             "mkdir -p /opt && mount -t tmpfs -o size=256M tmpfs /opt "
-            "&& echo DATADIR_OK", "#")
+            "&& echo DATADIR_OK; echo DATADIR_RC=$?", "#")
+        got = re.search(r"DATADIR_RC=(\d+)", out)
         check("guest has room for the runtime copy",
-              "DATADIR_OK" in out, out, fatal=True)
+              got is not None and got.group(1) == "0", out, fatal=True)
 
         # The stock image holds br-lan at 192.168.1.1/24, so the slirp network
         # the packages are served over (10.0.2.0/24, host gateway 10.0.2.2) is
@@ -506,8 +514,14 @@ def main():
               ok and "Collected errors" not in out and "Configuring luci-app-9router-go" in out, out)
 
         ok, out = ser.command(
-            "test -f /usr/lib/lua/luci/controller/9router-go.lua && echo LUCI_OK", "#")
-        check("luci controller installed", ok and "LUCI_OK" in out, out)
+            "test -f /usr/lib/lua/luci/controller/9router-go.lua; echo rc=$?", "#")
+        got = re.search(r"rc=(\d+)", out)
+        # The echo trap that made the DATADIR_OK check above unfalsifiable:
+        # `&& echo LUCI_OK` prints a marker this very command line already
+        # contains, so the assertion passed with the Lua tree missing. The
+        # exit status of `test` is the fact the check is about.
+        check("luci controller installed",
+              got is not None and got.group(1) == "0", out)
 
         # --- the postinst logged the install ---
         ok, out = ser.command("logread | grep -c '9router-go: installed'", "#")
@@ -673,8 +687,14 @@ def main():
         check("removal clears the LAN rule",
               ok and out.strip().splitlines()[-1].strip() == "0", out)
         ok, out = ser.command(
-            "test -f /opt/9router/db/data.sqlite && echo DBKEPT", "#")
-        check("removal keeps the database", ok and "DBKEPT" in out, out)
+            "test -f /opt/9router/db/data.sqlite; echo rc=$?", "#")
+        got = re.search(r"rc=(\d+)", out)
+        # The same echo trap as the two checks above: `&& echo DBKEPT` names
+        # a marker the console echo of the command carries whether or not the
+        # database survived, so docs/OPENWRT.md's "a database left in place"
+        # was an assertion that could not fail. Read the exit status.
+        check("removal keeps the database",
+              got is not None and got.group(1) == "0", out)
 
     except BootFailure:
         # The summary below reports the failure and exits non-zero; this handler
