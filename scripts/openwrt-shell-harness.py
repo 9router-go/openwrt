@@ -1616,6 +1616,30 @@ def main():
         case("an oversized healthcheck_timeout leaves stderr clean",
              r.returncode == 0 and r.stderr.strip() == "",
              "rc %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 7h. healthcheck_timeout=0 is not a timeout. The numeric guard above
+        # lets 0 through and both magnitude bounds look upward only, so the
+        # probe runs as `wget -q -T 0 ...` and busybox wget reads a zero
+        # deadline as no deadline at all (its read alarm is cancelled): a
+        # listener that accepts the connection and never answers hangs the
+        # probe for as long as the kernel keeps the socket open. That is the
+        # one failure the watchdog exists to catch, and it never fires — and
+        # since cron runs its jobs one at a time, the scheduled backup never
+        # runs either. Every other bound in this guard, and every one the init
+        # script applies to port, mem_limit and nofile_limit, reads a value
+        # that cannot mean what the option says as the option's default, so
+        # the shipped 5 is what must reach the probe.
+        backoff_state()
+        envZ = dict(env2)
+        envZ["UCI_TIMEOUT"] = "0"
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], envZ)
+        probed = open(wget_args).read().strip() if os.path.exists(wget_args) else ""
+        case("a zero healthcheck_timeout probes with the shipped deadline",
+             "-T 5 " in probed and probed.endswith(":20130/health"),
+             "probed: %r" % (probed,))
+        case("a zero healthcheck_timeout leaves stderr clean",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "rc %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         backoff_state()
         envB = dict(env2)
         envB["UCI_BACKOFF"] = "99999999999999999999"

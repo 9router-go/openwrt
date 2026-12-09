@@ -57,7 +57,17 @@ done
 if [ "${#THRESHOLD}" -gt 4 ]; then
 	THRESHOLD=3
 fi
-if [ "${#TIMEOUT}" -gt 5 ]; then
+# The timeout is the one bound that also has a floor. Zero passes the numeric
+# guard above and both length tests - it is one digit and not above five - so
+# without the lower bound the probe runs as `wget -q -T 0`, and busybox wget
+# reads a zero deadline as no deadline at all: the read alarm behind -T is
+# cancelled, so a listener that accepts the connection and never answers hangs
+# the probe for as long as the kernel keeps the socket open. A gateway with a
+# wedged listener is exactly the case this script exists to catch, and it never
+# fires; and because cron runs its jobs one at a time, the scheduled backup
+# behind it never runs either. The packaged default is the answer, the same way
+# the init script's port clamp answers 20130 for a port it cannot use.
+if [ "${#TIMEOUT}" -gt 5 ] || [ "$TIMEOUT" -lt 1 ]; then
 	TIMEOUT=5
 fi
 if [ "${#BACKOFF}" -gt 6 ]; then
