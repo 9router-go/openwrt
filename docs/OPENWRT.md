@@ -277,7 +277,13 @@ uci commit 9router-go
 when it is a positive number. `0` (the default) exports nothing and leaves the
 gateway's own interval in place, and a value that is not a whole number —
 `daily`, `1.5`, an empty option — is ignored the same way, so an operator typo
-never reaches the runtime. A shorter interval means more GitHub requests and
+never reaches the runtime. A value wider than five digits (more than eleven
+years of checking) is read as the default `0` too, the same clamp `port`,
+`mem_limit` and `nofile_limit` carry: the export test reads its operand as an
+integer, and a 20-digit option makes it answer with an error rather than a
+verdict, which logged the shell's complaint on every start while the option
+silently did nothing and the LuCI page still showed the typed value. A shorter
+interval means more GitHub requests and
 more chances to pull a build you have not reviewed; the check only runs when
 `auto_update` is `1`.
 
