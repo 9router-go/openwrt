@@ -1,0 +1,5 @@
+### fix(host): bind the dotted-quad IPv6 literals the runtime reads
+
+- `host` now accepts RFC 4291's dotted-quad IPv6 spellings (`::ffff:192.168.1.1`, `2001:db8::192.168.1.1`): the quad is expanded to the two hex groups it stands for before the charset test, so the service binds the address the operator chose instead of falling back to all interfaces. `netip` parses these spellings and Go's listener binds the IPv4-mapped form to the IPv4 address, so the old guard refused values the runtime reads.
+- The health probe reaches the IPv4-mapped spelling as plain IPv4 (`http://192.168.1.1:<port>/health`) instead of loopback, so the watchdog no longer restarts a healthy gateway every `healthcheck_threshold` minutes for a mapped bind.
+- A quad with a leading-zero or out-of-range octet, one that is not the address's final fields, and a zone id are still refused — the same spellings `netip` refuses.

@@ -940,6 +940,37 @@ def main():
             case("a bindable host (%s) still exports HOST" % good,
                  ("env HOST=%s" % good) in r.procd,
                  "procd params: %r" % (r.procd,))
+        # 4f-2. RFC 4291's alternative spelling of an address's low 32 bits:
+        # '::ffff:192.168.1.1', '2001:db8::192.168.1.1'. Go's netip parses
+        # every one of them (netip.ParseAddr) and Go's listener binds the
+        # IPv4-mapped form to the IPv4 address itself - net.Listen("tcp",
+        # "[::ffff:127.0.0.1]:0") listens on 127.0.0.1 and answers there.
+        # The guard judged a colon-spelled value with a hex-only charset
+        # test first, and a dot is not a hex digit, so these spellings
+        # failed the charset and the bind silently fell back to all
+        # interfaces: the operator who narrowed the dashboard to one
+        # address got it on every interface. The same matcher the LuCI
+        # trusted_proxies guard uses (expand the quad to the two hex groups
+        # it stands for, then judge both spellings with one test set) is
+        # what keeps the bind deliberate.
+        for good in ("::ffff:192.168.1.1", "::FFFF:192.168.1.1",
+                     "2001:db8::192.168.1.1", "1:2:3:4:5:6:192.168.1.1",
+                     "::192.168.1.1", "64:ff9b::10.0.0.1"):
+            r = start(0, "20130", host=good)
+            case("a dotted-quad IPv6 host (%s) still exports HOST" % good,
+                 ("env HOST=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        # The spellings netip refuses must still fall back: an octet with a
+        # leading zero ('001') or above 255, a quad that is not the
+        # address's final fields ('1:2:3:4:5:6:7:192.168.1.1' expands to
+        # nine groups), a zone id, and a quad that is not four fields.
+        for bad in ("::ffff:192.168.001.1", "::ffff:999.1.1.1",
+                    "1:2:3:4:5:6:7:192.168.1.1", "fe80::192.168.1.1%eth0",
+                    "::ffff:192.168.1.1.5", "192.168.1.1.5:80"):
+            r = start(0, "20130", host=bad)
+            case("an un-bindable dotted-quad host (%r) exports no HOST" % bad.strip(),
+                 "env HOST=" not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
         r = start(0, "65535")
         case("the port ceiling passes through unchanged", "env PORT=65535" in r.procd,
              "procd params: %r" % (r.procd,))
@@ -1470,6 +1501,47 @@ def main():
             case("an IPv6 host (%s) is probed bracketed" % v6,
                  probed.split()[-1:] == ["http://[%s]:20130/health" % v6],
                  "probed: %r" % (probed,))
+        # 7g. the same guard in the probe, and the dotted-quad IPv6 spelling
+        # is the case the two guards disagreed with the runtime on. The
+        # IPv4-mapped form ('::ffff:192.168.1.1') is bound by the kernel as
+        # the IPv4 address, so the probe reaches it plain - the bracketed
+        # spelling is reserved for the addresses that are IPv6 all the way
+        # through, and a probe aimed at loopback for a mapped bind fails
+        # every minute, so the watchdog restarts a healthy gateway every
+        # healthcheck_threshold minutes forever.
+        for mapped, want in (("::ffff:192.168.1.1", "192.168.1.1"),
+                             ("::FFFF:192.168.1.1", "192.168.1.1"),
+                             ("::ffff:127.0.0.1", "127.0.0.1")):
+            env7 = dict(env)
+            env7["UCI_HOST"] = mapped
+            run([sh, hc_path], env7)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an IPv4-mapped host (%s) is probed as plain IPv4" % mapped,
+                 probed.split()[-1:] == ["http://%s:20130/health" % want],
+                 "probed: %r" % (probed,))
+        # A dotted-quad tail that is not the IPv4-mapped prefix is an IPv6
+        # address all the way through, so it keeps the bracketed form every
+        # other literal gets.
+        for v6 in ("2001:db8::192.168.1.1", "1:2:3:4:5:6:192.168.1.1",
+                   "::192.168.1.1"):
+            env7 = dict(env)
+            env7["UCI_HOST"] = v6
+            run([sh, hc_path], env7)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("a dotted-quad IPv6 host (%s) is probed bracketed" % v6,
+                 probed.split()[-1:] == ["http://[%s]:20130/health" % v6],
+                 "probed: %r" % (probed,))
+        # The spellings netip refuses still probe loopback, beside the hex
+        # spellings above.
+        for bad in ("::ffff:192.168.001.1", "::ffff:999.1.1.1",
+                    "1:2:3:4:5:6:7:192.168.1.1",
+                    "fe80::192.168.1.1%eth0", "::ffff:192.168.1.1.5"):
+            env7 = dict(env)
+            env7["UCI_HOST"] = bad
+            run([sh, hc_path], env7)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an un-bindable dotted-quad host (%s) probes loopback" % bad.strip(),
+                 "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
         # 7d. healthcheck_backoff: a watchdog restart buys the gateway minutes
         # of quiet. Without it, the probe runs one minute after the restart,
         # counts healthcheck_threshold more failures, and restarts the gateway

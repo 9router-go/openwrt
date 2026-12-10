@@ -48,6 +48,54 @@ v6_group_count() {
 	printf '%s\n' "$n"
 }
 
+# v6_octet_ok answers whether the field is one dotted-quad octet: 0-255
+# with no leading zero, which is what Go's netip accepts of the octets in
+# an address it parses.
+v6_octet_ok() {
+	case "$1" in
+		0|[1-9]|[1-9][0-9]|[1-9][0-9][0-9])
+			[ "$1" -le 255 ] ;;
+		*)
+			return 1 ;;
+	esac
+}
+
+# v6_expand_quad answers with the value rewritten so that RFC 4291's
+# trailing dotted quad - the alternative spelling of an address's low 32
+# bits, '::ffff:192.168.1.1' - is the two hex groups it stands for
+# ('::ffff:c0a8:101'). Go's netip parses the form, and Go's listener binds
+# the IPv4-mapped spelling to the IPv4 address itself, so the hex-only
+# charset test below refused addresses the gateway binds fine and the bind
+# fell back to all interfaces. The quad must be the value's final field,
+# every octet must be 0-255 with no leading zero (netip refuses those), and
+# the head before it must end in a colon - its separator is kept, so the
+# expansion of '2001:db8::192.168.1.1' keeps its compression run and stays
+# the same address. Anything else is answered unchanged, so the caller's
+# own tests refuse it exactly as netip refuses it.
+v6_expand_quad() {
+	local addr="$1" tail head o1 o2 o3 o4 rest
+	case "$addr" in
+		*:*) ;;
+		*) printf '%s\n' "$addr"; return 0 ;;
+	esac
+	tail="${addr##*:}"
+	case "$tail" in
+		*.*.*.*.*|*[!0-9.]*|*..*)
+			printf '%s\n' "$addr"; return 0 ;;
+		*.*.*.*) ;;
+		*) printf '%s\n' "$addr"; return 0 ;;
+	esac
+	o1=${tail%%.*}; rest=${tail#*.}
+	o2=${rest%%.*}; rest=${rest#*.}
+	o3=${rest%%.*}; o4=${rest#*.}
+	v6_octet_ok "$o1" && v6_octet_ok "$o2" &&
+		v6_octet_ok "$o3" && v6_octet_ok "$o4" || {
+			printf '%s\n' "$addr"; return 0
+		}
+	head="${addr%$tail}"
+	printf '%s%x:%x\n' "$head" "$((o1 * 256 + o2))" "$((o3 * 256 + o4))"
+}
+
 # is_ipv6_literal answers whether the value is an address the gateway can
 # bind: eight groups of one to four hex digits, or fewer with exactly one
 # "::". The rule this replaces ("two colons or more is an IPv6 literal") also
@@ -77,7 +125,7 @@ start_service() {
 	local mem_limit nofile_limit
 	local backup_schedule backup_time
 	local trust_proxy trusted_proxies
-	local auto_update_interval_hours
+	local auto_update_interval_hours expanded
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -261,12 +309,26 @@ start_service() {
 			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
 			host='' ;;
 		*:*)
-			case "$host" in
+			# A trailing dotted quad is RFC 4291's alternative spelling of an
+			# address's low 32 bits ('::ffff:192.168.1.1'). The charset test
+			# that settles a colon-spelled value is a hex-only one and a dot
+			# is not a hex digit, so these spellings failed it and the bind
+			# fell back to all interfaces - the exposure the option exists to
+			# prevent, taken on a value the gateway reads: Go's netip parses
+			# the form and Go's listener binds the IPv4-mapped spelling to the
+			# IPv4 address itself. The quad is expanded to the two hex groups
+			# it stands for first, so one charset test and one
+			# is_ipv6_literal call judge both spellings; a quad with a
+			# leading-zero or out-of-range octet, or one that is not the
+			# address's final fields, is not expanded and the dot fails the
+			# charset test, exactly as netip refuses it.
+			expanded=$(v6_expand_quad "$host")
+			case "$expanded" in
 				*[!0-9a-fA-F:]*)
 					logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
 					host='' ;;
 				*)
-					is_ipv6_literal "$host" || {
+					is_ipv6_literal "$expanded" || {
 						logger -t "$NAME" "host '$host' is not an address, using '' (all interfaces)"
 						host=''
 					} ;;
