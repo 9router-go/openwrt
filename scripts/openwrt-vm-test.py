@@ -539,9 +539,26 @@ def main():
         ok, out = ser.command(
             f"9router-go-feed add http://10.0.2.2:{feed_port}; echo rc=$?", "#")
         check("9router-go-feed add", ok and "rc=0" in out, out)
-        ok, out = ser.command("opkg update 2>&1 | tail -5", "#")
+        # The verdict, not a window over it. `2>&1 | tail -5` let opkg's
+        # fully-buffered stdout flush after the unbuffered stderr had already
+        # gone down the pipe, which moved the whole error summary out of the
+        # last five lines (measured on 18.06.9 and 23.05.5: opkg update exits 1
+        # on the unsigned feed's .sig 404, and the piped text ends on the
+        # stock telephony lines). Absence of an error string in a five-line
+        # window is not a verdict, so the update runs observed instead: the
+        # guest's own record that it read the served index — the Downloading
+        # line for the feed port and opkg's list-cache line for it, both
+        # spelled the same on the two releases this CI boots — and its exit
+        # status. The drop itself is what opkg does with an unsigned feed by
+        # decision, so the status is recorded, not asserted.
+        ok, out = ser.command(
+            "opkg update 2>&1; echo OPKGUPD_RC=$?", "#", 300)
+        got = re.search(r"OPKGUPD_RC=(\d+)", out)
         check("opkg update reads the served feed",
-              ok and "Collected errors" not in out, out)
+              ok and got is not None
+              and f"Downloading http://10.0.2.2:{feed_port}/" in out
+              and "Updated list of available packages in /var/opkg-lists/9router-go" in out,
+              out)
         # The generated secret must survive an upgrade: postinst only generates
         # one when the option is empty, and a reinstall that minted a new secret
         # would invalidate every dashboard session on the device.
@@ -672,8 +689,16 @@ def main():
         # luci-app-9router-go Depends on the gateway, so it has to be removed
         # first or opkg refuses with a dependency error.
         ser.command("opkg remove luci-app-9router-go 2>&1 | tail -2", "#")
-        ok, out = ser.command("opkg remove 9router-go 2>&1 | tail -3", "#")
-        check("opkg remove 9router-go", ok and "Collected errors" not in out, out)
+        ok, out = ser.command("opkg remove 9router-go 2>&1; echo REMOVE_RC=$?", "#", 300)
+        # The exit status cannot carry this one: busybox opkg answers 0 both
+        # for a real removal and for "No packages removed." (measured on
+        # 18.06.9 and 23.05.5), and the absence of an error string says
+        # nothing either — a remove that removed nothing passes it. The
+        # success line is the observable, the way the install checks above
+        # read "Configuring <package>".
+        check("opkg remove 9router-go",
+              ok and "Removing package 9router-go" in out
+              and "Collected errors" not in out, out)
         ok, out = ser.command(
             f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; echo rc=$?", "#")
         check("removal stops the gateway",
