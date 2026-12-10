@@ -170,22 +170,34 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // they read as the newest work, leaving every released section untouched.
 //
 // A changelog with no `[Unreleased]` section — everything already folded into a
-// release — gets the fragments prepended instead. Dropping them would silently
-// hide shipped work, which is the one failure mode this split was meant to
-// avoid.
+// release — gets the fragments spliced under the file's title instead, the way
+// merge.go's insertRelease puts a release heading there. Dropping them would
+// silently hide shipped work, which is the one failure mode this split was
+// meant to avoid, and prepending them above the title would leave `# Changelog`
+// heading nothing.
 func splice(changelog string, frags []string) string {
 	if len(frags) == 0 {
 		return changelog
 	}
 
-	// Blank-line separated, not newline separated. A fragment usually ends on a
-	// list item and the next one opens with `###`; without the blank line, a
+	// Blank-line separated, not newline separated. A fragment usually ends on
+	// a list item and the next one opens with `###`; without the blank line, a
 	// markdown renderer keeps that heading inside the list item, so the entry
 	// renders as body text of the previous bullet instead of as its own heading.
 	block := unreleasedHeading + "\n\n" + strings.Join(frags, "\n\n") + "\n"
 
-	at := strings.Index(changelog, unreleasedHeading)
+	// The heading is matched as a whole line, never as a substring: a released
+	// entry that quotes the marker mid-sentence ("the shared `## [Unreleased]`
+	// section is gone") is prose about the old workflow, not the section, and
+	// treating the quote as one splices the fragment into the middle of that
+	// sentence. merge.go's unreleasedHeadingIndex is line-anchored for the same
+	// reason, so both renderers agree on where the section is.
+	at := unreleasedHeadingIndex(changelog)
 	if at < 0 {
+		if end, ok := titleEnd(changelog); ok {
+			return strings.TrimRight(changelog[:end], "\n") + "\n\n" + block + "\n" +
+				strings.TrimLeft(changelog[end:], "\n")
+		}
 		return block + "\n" + strings.TrimLeft(changelog, "\n")
 	}
 
