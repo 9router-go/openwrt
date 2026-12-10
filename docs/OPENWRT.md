@@ -162,7 +162,11 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # 'aa:bb:cc:dd:ee:ff', a truncated 'fe80:12:34') falls back to all interfaces
 # the same way, and the health check probes loopback for it; an IPv6 literal
 # ('::', '2001:db8::1') is a bind address and passes through untouched, and
-# the health probe reaches it as http://[<host>]:<port>/health
+# the health probe reaches it as http://[<host>]:<port>/health. An IPv6
+# literal written with its low 32 bits as a dotted quad ('::ffff:192.168.1.1',
+# '2001:db8::192.168.1.1') is a bind address too — the runtime parses it and
+# the IPv4-mapped form listens on the IPv4 address — and the probe reaches
+# that one as plain IPv4, http://192.168.1.1:<port>/health
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
