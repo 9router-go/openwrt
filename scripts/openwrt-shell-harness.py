@@ -2643,6 +2643,17 @@ def main():
                 ("192.168.1.0/024", None),
                 ("fd00::/08", None),
                 ("2001:db8::192.168.001.1/64", None),
+                # The unspecified address and its catch-all CIDR. netip reads
+                # both ("::" as the bare address, "::/0" as the prefix), and
+                # the IPv4 counterparts of each already pass this guard below;
+                # refusing the IPv6 spelling is the same defect the dotted-quad
+                # case above was: a form the runtime reads is an error on the
+                # page, so an operator cannot store "trust every peer" for
+                # IPv6 while the identical 0.0.0.0/0 goes through.
+                ("0.0.0.0", "0.0.0.0"),
+                ("0.0.0.0/0", "0.0.0.0/0"),
+                ("::", "::"),
+                ("::/0", "::/0"),
                 # A dotted quad that is not the trailing 32 bits, or an octet
                 # outside 0-255, is not an address in either spelling.
                 ("1.2.3.4::", None),

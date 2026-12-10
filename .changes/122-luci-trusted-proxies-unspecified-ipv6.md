@@ -1,0 +1,3 @@
+### Fixed
+
+- **LuCI `trusted_proxies` refused the unspecified IPv6 address and its catch-all CIDR.** The form's guard counted non-empty groups before judging a colon-spelled address, so `::` and `::/0` were answered with "Trusted proxy entry is not an IPv4 or IPv6 address or CIDR" — spellings the gateway reads with netip, and the exact counterparts of the `0.0.0.0` / `0.0.0.0/0` the same field already stores. Both spellings are now accepted; every other refusal (over-long groups, doubled `::`, a lone trailing colon, leading-zero octets and prefix lengths) is unchanged.
