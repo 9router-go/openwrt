@@ -84,6 +84,48 @@ if [ "${#BACKOFF}" -gt 6 ]; then
 	BACKOFF=0
 fi
 
+# v6_group_count prints how many colon-separated groups the string has and
+# fails when a group is empty (what "::" leaves on either side) or longer
+# than four hex digits, which is the shape a MAC (aa:bb:cc:dd:ee:ff) or a
+# truncated address (fe80:12:34) has.
+v6_group_count() {
+	rest="$1"; head=""; n=0
+	while [ -n "$rest" ]; do
+		case "$rest" in
+			*:*) head="${rest%%:*}"; rest="${rest#*:}" ;;
+			*) head="$rest"; rest="" ;;
+		esac
+		[ -n "$head" ] && [ "${#head}" -le 4 ] || return 1
+		n=$((n + 1))
+	done
+	printf '%s\n' "$n"
+}
+
+# is_ipv6_literal answers whether the value is an address the gateway can
+# bind: eight groups of one to four hex digits, or fewer with exactly one
+# "::". The rule this replaces ("two colons or more is an IPv6 literal") also
+# accepted spellings that are neither an address nor a pair — a MAC's six hex
+# groups, a truncated address, ":::" — and the probe URL for one of those
+# fails every minute, so the watchdog restarts the gateway every
+# healthcheck_threshold minutes forever.
+is_ipv6_literal() {
+	case "$1" in
+		*:::*) return 1 ;;
+	esac
+	case "$1" in
+		*::*)
+			# a second "::" run is not an address either
+			case "$1" in
+				*::*::*) return 1 ;;
+			esac
+			left=$(v6_group_count "${1%%::*}") || return 1
+			right=$(v6_group_count "${1#*::}") || return 1
+			[ $((left + right)) -le 7 ] ;;
+		*)
+			[ "$(v6_group_count "$1")" = "8" ] ;;
+	esac
+}
+
 # A restart is not a recovery. A gateway replaying a large database, or one
 # whose provider stalls on start, needs minutes to answer /health: probing
 # one minute later counts THRESHOLD more failures and restarts it again,
@@ -166,26 +208,25 @@ case "$host" in
 	# The same un-bindable spellings the init script refuses: probing one of
 	# them fails every minute, so the watchdog restarts the wedged gateway
 	# every healthcheck_threshold minutes forever. The rule is the init
-	# script's, exactly: a value with a colon is a bind address only when
-	# every character is a hex digit or a colon AND it carries two colons or
-	# more. The charset test runs only on values with a colon, because an
-	# IPv4 host carries dots, which are not hex digits. One colon is a
-	# host:port pair, the documented non-bindable spelling, whatever the host
-	# part is spelled with: 'abcd:20130' is all hex digits and is still a pair,
-	# and it produced http://[abcd:20130]:<port>/health — an address busybox
-	# wget cannot parse. A zone id ('fe80::1%eth0') fails the charset test here
-	# while the old rule read it as an address, because its non-hex characters
-	# all sit after the last colon.
+	# script's, exactly: the charset test settles the spelling, and
+	# is_ipv6_literal settles whether a colon-spelled value is an address at
+	# all. One colon is a host:port pair, the documented non-bindable
+	# spelling, whatever the host part is spelled with: 'abcd:20130' is all
+	# hex digits and is still a pair, and it produced
+	# http://[abcd:20130]:<port>/health — an address busybox wget cannot
+	# parse. A zone id ('fe80::1%eth0') fails the charset test here while the
+	# old rule read it as an address, because its non-hex characters all sit
+	# after the last colon. So does a MAC's spelling (aa:bb:cc:dd:ee:ff) and
+	# a truncated address (fe80:12:34): two colons or more is not an address,
+	# it is only the shape of one.
 	*[' 	'/=]*)
 		host=127.0.0.1 ;;
 	*:*)
 		case "$host" in
 			*[!0-9a-fA-F:]*)
 				host=127.0.0.1 ;;
-			*:*:*)
-				: ;; # two colons or more: an IPv6 literal
 			*)
-				host=127.0.0.1 ;;
+				is_ipv6_literal "$host" || host=127.0.0.1 ;;
 		esac ;;
 esac
 

@@ -920,14 +920,22 @@ def main():
         # has to let '::' and '2001:db8::1' through. A host:port pair whose
         # host part is hex-only ('abcd:20130') is still a host:port pair — the
         # documented non-bindable spelling — and the old rule read it as an
-        # IPv6 literal because every character was a hex digit.
+        # IPv6 literal because every character was a hex digit. The same rule
+        # also accepted spellings that are neither an address nor a pair: a
+        # MAC's six hex groups ('aa:bb:cc:dd:ee:ff') and a truncated address
+        # ('fe80:12:34') carry two colons or more, so "two colons is an IPv6
+        # literal" exported them as HOST, the gateway could not bind either,
+        # and procd respawned it every 5 seconds for an hour — the exact loop
+        # the clamp exists to prevent.
         for bad in ("localhost:20130", "http://192.168.1.10", "192.168.1.10 ",
-                    "not a host", "/opt/9router", "abcd:20130"):
+                    "not a host", "/opt/9router", "abcd:20130",
+                    "aa:bb:cc:dd:ee:ff", "fe80:12:34", ":::", "12345:1:2"):
             r = start(0, "20130", host=bad)
             case("an un-bindable host (%r) exports no HOST" % bad.strip(),
                  "env HOST=" not in r.procd and r.returncode == 0,
                  "procd params: %r" % (r.procd,))
-        for good in ("::", "2001:db8::1", "192.168.1.10", "gateway.lan"):
+        for good in ("::", "2001:db8::1", "192.168.1.10", "gateway.lan",
+                     "2001:db8:0:0:0:0:0:1", "1::"):
             r = start(0, "20130", host=good)
             case("a bindable host (%s) still exports HOST" % good,
                  ("env HOST=%s" % good) in r.procd,
@@ -1432,8 +1440,14 @@ def main():
         # builds http://[<host>]:<port>/health for either, an address busybox
         # wget cannot parse, so every probe fails and the watchdog restarts a
         # gateway the service binds fine — the init script refuses both values.
+        # The "two colons or more is an IPv6 literal" half of the rule let a
+        # MAC's spelling through the same way: the probe URL
+        # http://[aa:bb:cc:dd:ee:ff]:<port>/health fails forever, so the
+        # watchdog restarts the gateway every threshold minutes on top of the
+        # respawn loop the service is already in.
         for bad in ("not a host", "localhost:20130", "http://192.168.1.10",
-                    "abcd:20130", "fe80::1%eth0"):
+                    "abcd:20130", "fe80::1%eth0",
+                    "aa:bb:cc:dd:ee:ff", "fe80:12:34", "1:2:3"):
             env5 = dict(env)
             env5["UCI_HOST"] = bad
             run([sh, hc_path], env5)
@@ -1445,8 +1459,10 @@ def main():
         # unbracketed: "http://2001:db8::1:20130" is one bad address, so every
         # probe fails and the watchdog restarts a healthy gateway every
         # healthcheck_threshold minutes forever. Brackets are the form busybox
-        # parses, so the bracketed URL is what must reach the stub wget.
-        for v6 in ("::1", "2001:db8::1"):
+        # parses, so the bracketed URL is what must reach the stub wget. The
+        # full eight-group spelling is the uncompressed form of the same
+        # address and has to survive it too.
+        for v6 in ("::1", "2001:db8::1", "2001:db8:0:0:0:0:0:1"):
             env6 = dict(env)
             env6["UCI_HOST"] = v6
             run([sh, hc_path], env6)
