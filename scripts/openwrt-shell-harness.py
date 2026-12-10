@@ -2632,6 +2632,17 @@ def main():
                 ("2001:db8::/129", None),
                 ("fe80::1%eth0", None),
                 ("a:b:c:", None),
+                # netip refuses an octet or a prefix length written with a
+                # leading zero ("192.168.001.1", "192.168.1.0/024" - Go's
+                # ParseAddr/ParsePrefix reject both), and the gateway reads
+                # this list with netip. Storing one leaves the page showing a
+                # saved list whose entry the runtime never parses, so the
+                # refusal belongs here, beside the /33 and /129 cases.
+                ("192.168.001.1", None),
+                ("192.168.001.0/24", None),
+                ("192.168.1.0/024", None),
+                ("fd00::/08", None),
+                ("2001:db8::192.168.001.1/64", None),
                 # A dotted quad that is not the trailing 32 bits, or an octet
                 # outside 0-255, is not an address in either spelling.
                 ("1.2.3.4::", None),
