@@ -170,6 +170,9 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # written all in hex ('::ffff:c0a8:101' for 192.168.1.1) binds the same
 # address and is probed as the ordinary IPv6 literal it is,
 # http://[::ffff:c0a8:101]:<port>/health
+# The LuCI page accepts the same spellings and refuses the same ones with an
+# error beside the field, so a Listen address the service would drop is never
+# stored while the page keeps showing it.
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
