@@ -811,6 +811,40 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 			"submission: a malformed value would be stored and rewritten by " +
 			"the runtime, and an empty one would keep the stored time")
 	}
+	// The listen address is validated at the surface that accepts it, with
+	// the service's own rule. 9router-go.init exports HOST for an IPv4
+	// address, a hostname or an IPv6 literal - RFC 4291's dotted-quad
+	// spelling of an address's low 32 bits included, which the listener binds
+	// to the IPv4 address itself - and falls back to every interface for
+	// every other spelling; the probe's stop-gate reads the same option with
+	// the same rule. The platform's `host` datatype is a generic validator
+	// this package does not own and cannot tune, so the field carries the
+	// runtime's rule the way trusted_proxies and backup_time do: what the
+	// page accepts is what the service exports. Without it the page stores a
+	// host:port pair, a MAC's six hex groups or a truncated address - all of
+	// which the service refuses - and keeps showing one while the bind
+	// silently fell back to every interface. The shape is pinned on the
+	// shipped bytes because the CBI tree is the only place this repo can see
+	// it.
+	h := strings.Index(cbi, "\"host\"")
+	if h < 0 {
+		t.Fatal("host has no LuCI field")
+	}
+	for _, shaped := range []struct{ what, want string }{
+		{"validate a wrong address loudly", "o.validate = function"},
+		{"keep the write guard", "o.write = function"},
+		{"delete the option on an empty submission", "self:remove(section)"},
+		{"settle a colon-spelled value as an address", "is_ipv6_literal"},
+		{"expand the trailing dotted quad", "v6_expand_quad"},
+		{"count the hex groups", "v6_group_count"},
+	} {
+		if !strings.Contains(cbi[h:], shaped.want) {
+			t.Errorf("the host field no longer validates the listen "+
+				"address: it must %s (wants %q): a spelling the service "+
+				"refuses would be stored and the bind would silently fall "+
+				"back to every interface", shaped.what, shaped.want)
+		}
+	}
 }
 
 // TestAbsoluteBaseURL feeds the release layout: the index lives on Pages while

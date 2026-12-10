@@ -2838,6 +2838,99 @@ def main():
                      "stored=%r uci=%r parse=%r" % (
                          f.get("STORED"), f.get("UCI"), f.get("PARSE")))
 
+            # The listen address carries the same dual-arity guard, and the
+            # rule is the service's own. 9router-go.init exports HOST for an
+            # IPv4 address, a hostname or an IPv6 literal - RFC 4291's
+            # dotted-quad spelling of an address's low 32 bits included, which
+            # the listener binds to the IPv4 address itself - and falls back
+            # to every interface for every other spelling; the probe reads the
+            # same option with the same rule. The page's platform `host`
+            # datatype is a generic validator this package does not own and
+            # cannot tune, so the field carries the runtime's rule the way
+            # trusted_proxies and backup_time do: what the page accepts is
+            # what the service exports. Without the guard the page stores the
+            # spellings the service refuses - a host:port pair, a MAC's six
+            # hex groups, a truncated address - and keeps showing one while
+            # the bind silently fell back to every interface.
+            for spelling, expected in [
+                ("::", "::"),
+                ("::1", "::1"),
+                ("2001:db8::1", "2001:db8::1"),
+                ("2001:db8:0:0:0:0:0:1", "2001:db8:0:0:0:0:0:1"),
+                ("1::", "1::"),
+                ("192.168.1.10", "192.168.1.10"),
+                ("127.0.0.1", "127.0.0.1"),
+                ("gateway.lan", "gateway.lan"),
+                # RFC 4291's alternative form: the low 32 bits written as a
+                # dotted quad, which netip parses and the listener binds.
+                ("::ffff:192.168.1.1", "::ffff:192.168.1.1"),
+                ("::FFFF:192.168.1.1", "::FFFF:192.168.1.1"),
+                ("2001:db8::192.168.1.1", "2001:db8::192.168.1.1"),
+                ("1:2:3:4:5:6:192.168.1.1", "1:2:3:4:5:6:192.168.1.1"),
+                ("::192.168.1.1", "::192.168.1.1"),
+                ("64:ff9b::10.0.0.1", "64:ff9b::10.0.0.1"),
+                # the spellings the service refuses, the same list the init
+                # and probe cases above are pinned against
+                ("localhost:20130", None),
+                ("abcd:20130", None),
+                ("aa:bb:cc:dd:ee:ff", None),
+                ("fe80:12:34", None),
+                (":::", None),
+                ("12345:1:2", None),
+                ("http://192.168.1.10", None),
+                ("not a host", None),
+                ("/opt/9router", None),
+                ("::ffff:192.168.001.1", None),
+                ("::ffff:999.1.1.1", None),
+                ("1:2:3:4:5:6:7:192.168.1.1", None),
+                ("fe80::192.168.1.1%eth0", None),
+                ("::ffff:192.168.1.1.5", None),
+                ("192.168.1.1.5:80", None),
+            ]:
+                f = cbi_round("host", spelling)
+                label = "luci host %r" % (spelling,)
+                if f.get("PARSE"):
+                    case(label, False, "the CBI tree does not parse: %s"
+                         % f["PARSE"])
+                elif expected is None:
+                    case(label, f.get("STORED") == "-" and
+                         f.get("ERROR") != "-",
+                         "stored=%r error=%r" % (f.get("STORED"),
+                                                 f.get("ERROR")))
+                else:
+                    case(label, f.get("STORED") == expected and
+                         f.get("ERROR") == "-" and f.get("UCI") == expected,
+                         "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                        f.get("ERROR"),
+                                                        f.get("UCI")))
+            # A refused submission must not disturb what is stored: a typo
+            # beside a good address cannot drop it silently.
+            f = cbi_round("host", "aa:bb:cc:dd:ee:ff", uci="192.168.1.10")
+            case("luci host keeps the stored address when the submission is refused",
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "192.168.1.10",
+                 "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                f.get("ERROR"), f.get("UCI")))
+            # Clearing the field and saving deletes the option: the service
+            # reads an absent host as its own default (every interface), so
+            # the page has to be able to reach that state.
+            for label, kw in [
+                ("an empty submission", {}),
+                ("write with no value", {"dual": True}),
+            ]:
+                f = cbi_round("host", "", uci="192.168.1.10", **kw)
+                case("luci host %s clears the stored option" % label,
+                     f.get("STORED") == "-" and f.get("ERROR") == "-"
+                     and f.get("UCI") == "-" and not f.get("PARSE"),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
+            f = cbi_round("host", "2001:db8::1", dual=True)
+            case("luci host write with no value stores the submitted address",
+                 f.get("STORED") == "2001:db8::1"
+                 and f.get("UCI") == "2001:db8::1",
+                 "stored=%r parse=%r" % (f.get("STORED"), f.get("PARSE")))
+
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
         # the user's database, uploads and secret untouched.

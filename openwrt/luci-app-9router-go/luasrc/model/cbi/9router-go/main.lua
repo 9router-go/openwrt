@@ -32,8 +32,141 @@ o.rmempty = false
 
 o = s:option(Value, "host", translate("Listen address"),
 	translate("Leave empty to listen on every interface. 127.0.0.1 keeps the dashboard off the LAN."))
-o.datatype = "host"
+o.datatype = "string"
 o.placeholder = translate("all interfaces")
+-- What is accepted here is what the service exports. The platform's `host`
+-- datatype is a generic validator this package does not own and cannot tune:
+-- it knows nothing of the bind rule 9router-go.init and
+-- 9router-go-healthcheck carry (whitespace, a path or an assignment
+-- character, a host:port pair, a colon-spelled value that is not an address
+-- at all) and nothing of RFC 4291's dotted-quad spelling of an address's low
+-- 32 bits, which the runtime parses and binds. The helpers below are that
+-- rule, ported: v6_group_count and is_ipv6_literal settle whether a
+-- colon-spelled value is an address (a MAC's six hex groups and a truncated
+-- address are not), and v6_expand_quad rewrites a trailing dotted quad to the
+-- two hex groups it stands for, so one charset test and one literal test
+-- judge both spellings - the same order the init script uses.
+local function v6_group_count(part)
+	if part == "" then
+		return 0
+	end
+	local n = 0
+	local rest = part
+	while rest ~= "" do
+		local head
+		local colon = rest:find(":", 1, true)
+		if colon then
+			head = rest:sub(1, colon - 1)
+			rest = rest:sub(colon + 1)
+		else
+			head = rest
+			rest = ""
+		end
+		-- an empty group is what "::" leaves on either side of the run, and
+		-- a group longer than four hex digits is the shape a MAC
+		-- (aa:bb:cc:dd:ee:ff) or a truncated address (fe80:12:34) has
+		if head == "" or #head > 4 then
+			return nil
+		end
+		n = n + 1
+	end
+	return n
+end
+
+local function v6_octet_ok(octet)
+	-- 0-255 with no leading zero, which is what Go's netip accepts of the
+	-- octets in an address it parses
+	if octet == "0" then
+		return true
+	end
+	if not octet:match("^[1-9][0-9]?[0-9]?$") then
+		return false
+	end
+	return tonumber(octet) <= 255
+end
+
+local function v6_expand_quad(addr)
+	if not addr:find(":", 1, true) then
+		return addr
+	end
+	local tail = addr:match("^.*:([^:]*)$")
+	if not tail:match("^%d+%.%d+%.%d+%.%d+$") then
+		return addr
+	end
+	local o1, o2, o3, o4 = tail:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not (v6_octet_ok(o1) and v6_octet_ok(o2)
+		and v6_octet_ok(o3) and v6_octet_ok(o4)) then
+		return addr
+	end
+	return addr:sub(1, #addr - #tail) .. ("%x:%x"):format(o1 * 256 + o2, o3 * 256 + o4)
+end
+
+local function is_ipv6_literal(addr)
+	if addr:find(":::", 1, true) then
+		return false
+	end
+	if addr:find("::", 1, true) then
+		-- a second "::" run is not an address either
+		if addr:find("::", addr:find("::", 1, true) + 2, true) then
+			return false
+		end
+		local left = v6_group_count(addr:match("^(.-)::"))
+		local right = v6_group_count(addr:match("::(.-)$"))
+		if left == nil or right == nil then
+			return false
+		end
+		return left + right <= 7
+	end
+	return v6_group_count(addr) == 8
+end
+
+local function parse_host(submitted)
+	-- whitespace, a path and an assignment character: the service refuses
+	-- them before anything else, because none of them is a bind address
+	if submitted:match("[ 	/=]") then
+		return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
+	end
+	if submitted:find(":", 1, true) then
+		local expanded = v6_expand_quad(submitted)
+		if expanded:match("[^0-9a-fA-F:]") or not is_ipv6_literal(expanded) then
+			return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
+		end
+	end
+	return submitted
+end
+
+o.validate = function(self, value, section)
+	local normalized, refused = parse_host(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted == nil then
+		-- nothing was submitted at all, so the stored value stands
+		return
+	end
+	if submitted == "" then
+		-- An empty submission clears it: the service reads an absent host as
+		-- its own default (every interface), so the field has to be able to
+		-- delete what is stored - an operator who wants the default back
+		-- empties the field and saves, instead of the page keeping an address
+		-- it no longer shows.
+		self:remove(section)
+		return
+	end
+	local normalized, refused = parse_host(submitted)
+	if refused or normalized == nil then
+		return
+	end
+	Value.write(self, section, normalized)
+end
 
 o = s:option(Value, "data_dir", translate("Data directory"),
 	translate("Writable storage for the database, downloaded cloudflared and the runtime binary."))
