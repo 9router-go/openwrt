@@ -31,6 +31,47 @@ EXTRA_HELP="	sync_cron <0|1>	Install or remove the health-check cron entry
 	sync_backup_cron <0|1>	Install or remove the scheduled-backup cron entry
 	status	Print running or not running"
 
+# v6_group_count prints how many colon-separated groups the string has and
+# fails when a group is empty (what "::" leaves on either side) or longer
+# than four hex digits, which is the shape a MAC (aa:bb:cc:dd:ee:ff) or a
+# truncated address (fe80:12:34) has.
+v6_group_count() {
+	local rest="$1" head n=0
+	while [ -n "$rest" ]; do
+		case "$rest" in
+			*:*) head="${rest%%:*}"; rest="${rest#*:}" ;;
+			*) head="$rest"; rest="" ;;
+		esac
+		[ -n "$head" ] && [ "${#head}" -le 4 ] || return 1
+		n=$((n + 1))
+	done
+	printf '%s\n' "$n"
+}
+
+# is_ipv6_literal answers whether the value is an address the gateway can
+# bind: eight groups of one to four hex digits, or fewer with exactly one
+# "::". The rule this replaces ("two colons or more is an IPv6 literal") also
+# accepted spellings that are neither an address nor a pair — a MAC's six hex
+# groups, a truncated address, ":::" — and exporting one exits the gateway on
+# start, which is the respawn loop the clamp exists to prevent.
+is_ipv6_literal() {
+	case "$1" in
+		*:::*) return 1 ;;
+	esac
+	case "$1" in
+		*::*)
+			# a second "::" run is not an address either
+			case "$1" in
+				*::*::*) return 1 ;;
+			esac
+			left=$(v6_group_count "${1%%::*}") || return 1
+			right=$(v6_group_count "${1#*::}") || return 1
+			[ $((left + right)) -le 7 ] ;;
+		*)
+			[ "$(v6_group_count "$1")" = "8" ] ;;
+	esac
+}
+
 start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
 	local mem_limit nofile_limit
@@ -210,13 +251,11 @@ start_service() {
 	# to the packaged default (all interfaces), so the two cannot disagree.
 	# Colons are the hard case: an IPv6 literal ('::', '2001:db8::1') is a
 	# bind address, while 'localhost:20130' is a host:port pair that is not.
-	# The rule is that a colon-containing value is a bind address only when
-	# every character is a hex digit or a colon AND it carries two colons or
-	# more: one colon is a host:port pair whatever the host part is spelled
-	# with ('abcd:20130' is all hex digits and is still a pair, and exporting
-	# it exits the gateway on start), and a zone id ('fe80::1%eth0') fails
-	# the charset test. That is what keeps the fallback from overriding a
-	# deliberate dual-stack bind.
+	# The charset test settles the spelling (a zone id 'fe80::1%eth0' fails
+	# it); is_ipv6_literal settles whether a colon-spelled value is an address
+	# at all — 'abcd:20130' is all hex digits and is still a pair, and a
+	# MAC's spelling or a truncated address is neither. That is what keeps the
+	# fallback from overriding a deliberate dual-stack bind.
 	case "$host" in
 		*[' 	'/=]*)
 			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
@@ -226,11 +265,11 @@ start_service() {
 				*[!0-9a-fA-F:]*)
 					logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
 					host='' ;;
-				*:*:*)
-					: ;; # two colons or more: an IPv6 literal
 				*)
-					logger -t "$NAME" "host '$host' is a host:port pair, using '' (all interfaces)"
-					host='' ;;
+					is_ipv6_literal "$host" || {
+						logger -t "$NAME" "host '$host' is not an address, using '' (all interfaces)"
+						host=''
+					} ;;
 			esac ;;
 	esac
 	if [ -n "$host" ]; then
