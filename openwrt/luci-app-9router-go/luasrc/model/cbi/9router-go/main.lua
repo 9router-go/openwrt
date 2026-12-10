@@ -246,26 +246,35 @@ local function parse_trusted_proxies(submitted)
 			for _ in v6:gmatch(":") do
 				colons = colons + 1
 			end
-			local ok = v6:match("^[%x:]+$") == v6 and groups > 0
+			local ok = v6:match("^[%x:]+$") == v6 and (groups > 0 or v6 == "::")
 			for group in v6:gmatch("[^:]+") do
 				if #group > 4 then
 					ok = false
 				end
 			end
 			if ok then
-				local extra = colons - (groups - 1)
-				if extra == 0 then
-					ok = groups == 8
-				elseif extra == 1 then
-					-- one "::" between two groups; a lone trailing colon
-					-- ("a:b:c:") has no such run and is not an address
-					ok = groups <= 7 and v6:find("::", 1, true) ~= nil
-				elseif extra == 2 then
-					-- "::x" or "x::": the compression run sits at an edge
-					ok = groups <= 7 and
-						(v6:sub(1, 2) == "::" or v6:sub(-2) == "::")
+				if groups == 0 then
+					-- "::" is the unspecified address: the one address with
+					-- no non-empty group, which neither the group count above
+					-- nor the "::" run tests below can see. netip reads it, and
+					-- the IPv4 catch-all this field already accepts (0.0.0.0/0)
+					-- is its exact counterpart, so the page must store it.
+					ok = v6 == "::"
 				else
-					ok = false
+					local extra = colons - (groups - 1)
+					if extra == 0 then
+						ok = groups == 8
+					elseif extra == 1 then
+						-- one "::" between two groups; a lone trailing colon
+						-- ("a:b:c:") has no such run and is not an address
+						ok = groups <= 7 and v6:find("::", 1, true) ~= nil
+					elseif extra == 2 then
+						-- "::x" or "x::": the compression run sits at the edge
+						ok = groups <= 7 and
+							(v6:sub(1, 2) == "::" or v6:sub(-2) == "::")
+					else
+						ok = false
+					end
 				end
 			end
 			if not ok or (bits and tonumber(bits) > 128) then
