@@ -1519,6 +1519,26 @@ def main():
             case("an IPv4-mapped host (%s) is probed as plain IPv4" % mapped,
                  probed.split()[-1:] == ["http://%s:20130/health" % want],
                  "probed: %r" % (probed,))
+        # The same mapped address written all in hex. RFC 4291 allows both
+        # spellings, Go's netip parses both, and the guard above - like the
+        # init script's - binds both as the IPv4 address. The URL case below
+        # special-cased the mapped form on the assumption that its tail is a
+        # dotted quad, and the all-hex spelling has none: `${host##*:}` then
+        # yields the last group alone, so the probed URL was
+        # http://101:20130/health - a host nothing serves, once a minute,
+        # which is exactly the restart churn healthcheck_threshold exists to
+        # prevent. A mapped spelling with no dotted quad is an IPv6 literal
+        # like any other, so it gets the bracketed URL that names the address
+        # the gateway binds.
+        for mapped in ("::ffff:c0a8:101", "::FFFF:C0A8:101",
+                       "0:0:0:0:0:ffff:c0a8:101", "::ffff:0a00:0001"):
+            envm = dict(env)
+            envm["UCI_HOST"] = mapped
+            run([sh, hc_path], envm)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an all-hex IPv4-mapped host (%s) is probed as the address it binds" % mapped,
+                 probed.split()[-1:] == ["http://[%s]:20130/health" % mapped],
+                 "probed: %r" % (probed,))
         # A dotted-quad tail that is not the IPv4-mapped prefix is an IPv6
         # address all the way through, so it keeps the bracketed form every
         # other literal gets.

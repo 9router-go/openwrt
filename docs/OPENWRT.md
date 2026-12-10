@@ -166,7 +166,10 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # literal written with its low 32 bits as a dotted quad ('::ffff:192.168.1.1',
 # '2001:db8::192.168.1.1') is a bind address too — the runtime parses it and
 # the IPv4-mapped form listens on the IPv4 address — and the probe reaches
-# that one as plain IPv4, http://192.168.1.1:<port>/health
+# that one as plain IPv4, http://192.168.1.1:<port>/health. The mapped address
+# written all in hex ('::ffff:c0a8:101' for 192.168.1.1) binds the same
+# address and is probed as the ordinary IPv6 literal it is,
+# http://[::ffff:c0a8:101]:<port>/health
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
