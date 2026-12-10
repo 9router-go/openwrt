@@ -585,8 +585,18 @@ backup_cron_line() {
 	if [ "${#mm}" -gt 2 ] || [ "$mm" -gt 59 ]; then mm=30; fi
 	# One leading zero is dropped per field: `03:30` is the form an
 	# operator types, `3 30` is the form every other crontab line uses.
-	hh="${hh#0}"
-	mm="${mm#0}"
+	# The length guard keeps the strip from eating a lone `0`, the way
+	# port, mem_limit, nofile_limit and the health check's threshold and
+	# timeout above keep theirs: `0:0` is midnight, and a field that
+	# renders empty shifts every later cron field one place left - a line
+	# cron cannot parse, so the scheduled backup silently never runs. This
+	# is the one strip in the package that lost the guard.
+	while [ "${#hh}" -gt 1 ] && [ "${hh#0}" != "$hh" ]; do
+		hh="${hh#0}"
+	done
+	while [ "${#mm}" -gt 1 ] && [ "${mm#0}" != "$mm" ]; do
+		mm="${mm#0}"
+	done
 	printf '%s %s * * %s %s scheduled\n' "$mm" "$hh" "$dow" "$BACKUP_HELPER"
 }
 

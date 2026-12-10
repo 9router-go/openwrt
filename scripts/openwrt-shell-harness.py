@@ -1367,6 +1367,23 @@ def main():
                  "lines: %r" % (lines,))
             case("an oversized backup_time field (%s) leaves stderr clean" % btime,
                  r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+        # A single zero is a time, not a typo: `0:0` is midnight and `10:0`
+        # is ten o'clock. The leading zero is dropped with a plain
+        # parameter expansion, which also eats a lone one, so a field that
+        # was zero renders empty and every later cron field shifts one
+        # place left - cron cannot parse the line, and the scheduled backup
+        # silently never runs while every start reports success. Every
+        # other numeric strip in the package (port, mem_limit, nofile_limit,
+        # the health check's threshold and timeout) keeps its length guard;
+        # this is the one that lost it.
+        for btime, want in (("0:0", "0 0 * * *"),
+                            ("0:30", "30 0 * * *"),
+                            ("10:0", "0 10 * * *")):
+            backup_cron_command("sync_backup_cron", "1", btime=btime)
+            lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
+            case("a lone-zero backup_time field (%s) keeps both cron fields" % btime,
+                 lines == [want + " /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
+                 "lines: %r" % (lines,))
         backup_cron_command("sync_backup_cron", "0")
         case("sync_backup_cron 0 removes the entry",
              not owned("backup"),
