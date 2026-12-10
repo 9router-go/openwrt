@@ -305,9 +305,18 @@ mkdir -p "$RUN_DIR"
 # restarts a healthy gateway every healthcheck_threshold minutes forever.
 # The IPv4-mapped spelling ('::ffff:192.168.1.1') is the exception: the
 # kernel listens on the IPv4 address for it, so the probe reaches it plain,
-# and the bracketed URL is not what busybox wget needs for a v4 socket.
+# and the bracketed URL is not what busybox wget needs for a v4 socket. That
+# branch reads the address out of the value's last field, which is only the
+# address when the value ends in a dotted quad. The same mapped address
+# written all in hex ('::ffff:c0a8:101' for 192.168.1.1) is parsed and bound
+# by the gateway just the same, and it carries no dot: the last field is then
+# one group of the address, so the probe URL became "http://101:20130/health"
+# — a host nothing serves, once a minute, the restart churn the threshold
+# exists to prevent. A mapped spelling with no dotted quad is an IPv6 literal
+# like any other, so it gets the bracketed URL that names the address the
+# gateway binds.
 case "$host" in
-	"::"[fF][fF][fF][fF]":"*|0:0:0:0:0:[fF][fF][fF][fF]":"*)
+	"::"[fF][fF][fF][fF]":"*"."*|0:0:0:0:0:[fF][fF][fF][fF]":"*"."*)
 		url="http://${host##*:}:$port/health" ;;
 	*:*)
 		url="http://[$host]:$port/health" ;;
