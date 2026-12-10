@@ -77,6 +77,33 @@ func TestAssemble(t *testing.T) {
 			wantParts: []string{"## [Unreleased]", "### chat fix", "## [v1.9.9] - 2026-10-01"},
 		},
 		{
+			// The pending section belongs under the file's title, the way
+			// merge.go's insertRelease puts a release heading there. Prepending
+			// the block instead leaves `# Changelog` sitting in the middle of
+			// the document, below an entry it is supposed to head.
+			name: "a folded changelog keeps its title above the pending section",
+			files: map[string]string{
+				"CHANGELOG.md":         "# Changelog\n\n## [v1.9.9] - 2026-10-01\n\n- initial\n",
+				".changes/219-chat.md": "### chat fix",
+			},
+			wantParts: []string{"# Changelog", "## [Unreleased]", "### chat fix", "## [v1.9.9] - 2026-10-01"},
+		},
+		{
+			// A released entry that quotes the marker mid-sentence is not the
+			// section: merge.go's unreleasedHeadingIndex is line-anchored for
+			// exactly this reason, and splice() searched for the same string as
+			// a substring. The fragment then landed inside the quoted text and
+			// split the entry's own sentence in half.
+			name: "a quoted [Unreleased] mention is not a section",
+			files: map[string]string{
+				"CHANGELOG.md": "# Changelog\n\n## [v1.9.9] - 2026-10-01\n\n" +
+					"- the shared `## [Unreleased]` section is gone\n",
+				".changes/219-chat.md": "### chat fix",
+			},
+			wantParts: []string{"# Changelog", "## [Unreleased]", "### chat fix",
+				"## [v1.9.9] - 2026-10-01", "- the shared `## [Unreleased]` section is gone"},
+		},
+		{
 			// Before the first release CHANGELOG.md may not exist yet.
 			name: "fragments alone are enough",
 			files: map[string]string{
