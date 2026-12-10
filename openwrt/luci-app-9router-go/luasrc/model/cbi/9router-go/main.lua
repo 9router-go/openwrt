@@ -182,13 +182,27 @@ local function parse_trusted_proxies(submitted)
 		return nil,
 			translate("Trusted proxy entry is not an IPv4 or IPv6 address or CIDR: ") .. entry
 	end
+	-- Go's netip - the parser the gateway reads this list with - treats a
+	-- leading zero as malformed, not as the digit it would spell: "01" is
+	-- not the octet one, and "/08" is not the length eight. The page has to
+	-- refuse the same spellings, because a stored value the runtime cannot
+	-- parse is a page that shows a saved list the gateway never reads.
+	local function leading_zero(field)
+		return #field > 1 and field:sub(1, 1) == "0"
+	end
 	for _, entry in ipairs(entries) do
 		local bits = entry:match("/(%d%d?%d?)$")
 		local addr = (entry:gsub("/%d%d?%d?$", ""))
 		local quad = addr:match("^(%d+%.%d+%.%d+%.%d+)$")
+		if bits and leading_zero(bits) then
+			return refused(entry)
+		end
 		if quad then
 			local octets = {}
 			for octet in quad:gmatch("%d+") do
+				if leading_zero(octet) then
+					return refused(entry)
+				end
 				octets[#octets + 1] = tonumber(octet)
 			end
 			if #octets ~= 4 then
@@ -215,6 +229,10 @@ local function parse_trusted_proxies(submitted)
 			-- two groups, leaves text the charset refuses — as netip refuses it.
 			local v6 = (addr:gsub("%d+%.%d+%.%d+%.%d+$", function(quad)
 				local a, b, c, d = quad:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+				if leading_zero(a) or leading_zero(b)
+					or leading_zero(c) or leading_zero(d) then
+					return nil
+				end
 				if tonumber(a) > 255 or tonumber(b) > 255
 					or tonumber(c) > 255 or tonumber(d) > 255 then
 					return nil
