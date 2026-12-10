@@ -1,0 +1,1 @@
+- `fix(init)`: `auto_update_interval_hours` is now bounded for magnitude before the `AUTO_UPDATE_INTERVAL_HOURS` export test reads it, like every other numeric UCI option; a wider-than-five-digit value reads as 0 (the gateway's own interval) instead of making busybox `[` fail the compare with `integer expected` and silently exporting nothing.
