@@ -113,6 +113,25 @@ v6_octet_ok() {
 	esac
 }
 
+# v4_quad_ok answers whether the value is a dotted quad the runtime reads:
+# four fields, each 0-255 with no leading zero, which is what Go's netip
+# accepts of an IPv4 address.
+v4_quad_ok() {
+	case "$1" in
+		''|*[!0-9.]*) return 1 ;;
+	esac
+	local rest="$1" field n=0
+	while [ -n "$rest" ]; do
+		case "$rest" in
+			*.*) field="${rest%%.*}"; rest="${rest#*.}" ;;
+			*) field="$rest"; rest="" ;;
+		esac
+		v6_octet_ok "$field" || return 1
+		n=$((n + 1))
+	done
+	[ "$n" -eq 4 ]
+}
+
 # v6_expand_quad answers with the value rewritten so that RFC 4291's
 # trailing dotted quad - the alternative spelling of an address's low 32
 # bits, '::ffff:192.168.1.1' - is the two hex groups it stands for
@@ -299,7 +318,26 @@ case "$host" in
 				*)
 					is_ipv6_literal "$expanded" || host=127.0.0.1 ;;
 			esac ;;
-		esac
+		*.*)
+			# A colon-free value the runtime reads as an address only when it
+			# is a canonical dotted quad: four fields, each 0-255 with no
+			# leading zero, which is what Go's netip accepts of an IPv4
+			# address. Every other digits-and-dots spelling — an octet with a
+			# leading zero ('192.168.001.1'), one above 255 ('192.168.1.999'),
+			# a quad that is not four fields ('1.2.3.4.5'), an empty field at
+			# either end ('192.168.1.') — passes the charset test above, and
+			# a lookup that then fails takes the gateway down on start. The
+			# probe reports that as a failed /health every minute, so the
+			# watchdog restarts the wedged gateway every
+			# healthcheck_threshold minutes forever. The probe falls back to
+			# loopback instead, the same way the charset-refused spellings
+			# above do. A value carrying any other byte is a hostname the
+			# runtime resolves, and it is not this guard's to judge.
+			case "$host" in
+				*[!0-9.]*) ;;
+				*) v4_quad_ok "$host" || host=127.0.0.1 ;;
+			esac ;;
+	esac
 
 # With no HTTP client there is nothing to probe. Exiting 0 rather than treating
 # the missing client as a failure keeps a box without busybox wget from

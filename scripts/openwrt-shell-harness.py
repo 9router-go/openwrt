@@ -989,6 +989,31 @@ def main():
             case("an un-bindable dotted-quad host (%r) exports no HOST" % bad.strip(),
                  "env HOST=" not in r.procd and r.returncode == 0,
                  "procd params: %r" % (r.procd,))
+        # 4f-4. a colon-free value the runtime reads as an address only when
+        # it is a canonical dotted quad: four fields, each 0-255 with no
+        # leading zero. Go's netip refuses every other digits-and-dots
+        # spelling - an octet with a leading zero ('192.168.001.1'), one
+        # above 255 ('192.168.1.999'), a quad that is not four fields
+        # ('1.2.3.4.5', '192.168.1.1.5'), an empty field at either end
+        # ('192.168.1.', '.192.168.1') - and net.Listen then fails the
+        # lookup, so each exported HOST kills the gateway on start and
+        # procd respawns it every 5 seconds for an hour. The charset test
+        # above lets all of them through: every byte is a digit or a dot.
+        for bad in ("192.168.001.1", "192.168.01.1", "192.168.1.999",
+                    "1.2.3.4.5", "192.168.1.1.5", "192.168.1.",
+                    ".192.168.1", "192.168.1.9999"):
+            r = start(0, "20130", host=bad)
+            case("an un-bindable IPv4 host (%r) exports no HOST" % bad.strip(),
+                 "env HOST=" not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+        # the canonical quads still export: the guard must not eat the
+        # addresses it exists to keep.
+        for good in ("192.168.1.10", "10.0.0.1", "127.0.0.1",
+                     "0.0.0.0", "255.255.255.255"):
+            r = start(0, "20130", host=good)
+            case("a bindable IPv4 host (%s) still exports HOST" % good,
+                 ("env HOST=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
         r = start(0, "65535")
         case("the port ceiling passes through unchanged", "env PORT=65535" in r.procd,
              "procd params: %r" % (r.procd,))
@@ -1641,6 +1666,21 @@ def main():
             run([sh, hc_path], env7)
             probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
             case("an un-bindable dotted-quad host (%s) probes loopback" % bad.strip(),
+                 "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
+        # The colon-free half of the same divergence: netip reads a
+        # digits-and-dots value as an address only when it is a canonical
+        # dotted quad, and a lookup that fails takes the gateway down on
+        # start - which the probe then reports as a failed /health every
+        # minute, restarting the wedged gateway every
+        # healthcheck_threshold minutes forever. The probe falls back to
+        # loopback for these spellings, the way the service refuses them.
+        for bad in ("192.168.001.1", "192.168.1.999", "1.2.3.4.5",
+                    "192.168.1.1.5", "192.168.1.", ".192.168.1"):
+            env7 = dict(env)
+            env7["UCI_HOST"] = bad
+            run([sh, hc_path], env7)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an un-bindable IPv4 host (%s) probes loopback" % bad.strip(),
                  "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
         # 7d. healthcheck_backoff: a watchdog restart buys the gateway minutes
         # of quiet. Without it, the probe runs one minute after the restart,
@@ -2966,6 +3006,18 @@ def main():
                 ("fe80::192.168.1.1%eth0", None),
                 ("::ffff:192.168.1.1.5", None),
                 ("192.168.1.1.5:80", None),
+                # the colon-free half of the same divergence: the runtime
+                # reads a digits-and-dots value as an address only when it is
+                # a canonical dotted quad, so these spellings are refused by
+                # netip and the lookup fails on start — the page must not
+                # store an address the bind never uses.
+                ("192.168.001.1", None),
+                ("192.168.01.1", None),
+                ("192.168.1.999", None),
+                ("1.2.3.4.5", None),
+                ("192.168.1.1.5", None),
+                ("192.168.1.", None),
+                (".192.168.1", None),
                 # the same reject-list gap the service carried: the page's
                 # charset refused a space, a tab, '/' and '=', so a value
                 # whose only sin is a character outside the hostname/address
