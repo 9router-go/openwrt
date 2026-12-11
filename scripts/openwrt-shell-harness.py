@@ -1584,6 +1584,25 @@ def main():
             case("a dotted-quad IPv6 host (%s) is probed bracketed" % v6,
                  probed.split()[-1:] == ["http://[%s]:20130/health" % v6],
                  "probed: %r" % (probed,))
+        # A dotted-quad tail that is not the IPv4-mapped low 32 bits. The URL
+        # case above special-cased every value starting with `::ffff:` that
+        # carries a dot as the mapped spelling, and netip reads only the quad
+        # in the final two groups after an exact `::ffff:` as mapped:
+        # '::ffff:0:192.168.1.1' is the IPv6 address ::ffff:0:c0a8:101, the
+        # listener binds that IPv6 address, and the probe aimed plain IPv4 at
+        # 192.168.1.1 - a host nothing answers on, once a minute, the restart
+        # churn healthcheck_threshold exists to prevent. The bracketed URL
+        # names the address the gateway actually binds, the same form every
+        # other literal gets.
+        for v6 in ("::ffff:0:192.168.1.1", "::ffff:10:192.168.1.1",
+                   "::ffff:0:0:192.168.1.1"):
+            env7 = dict(env)
+            env7["UCI_HOST"] = v6
+            run([sh, hc_path], env7)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("a dotted-quad IPv6 host (%s) is probed bracketed" % v6,
+                 probed.split()[-1:] == ["http://[%s]:20130/health" % v6],
+                 "probed: %r" % (probed,))
         # The spellings netip refuses still probe loopback, beside the hex
         # spellings above.
         for bad in ("::ffff:192.168.001.1", "::ffff:999.1.1.1",
