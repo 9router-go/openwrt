@@ -316,12 +316,36 @@ mkdir -p "$RUN_DIR"
 # like any other, so it gets the bracketed URL that names the address the
 # gateway binds.
 case "$host" in
-	"::"[fF][fF][fF][fF]":"*"."*|0:0:0:0:0:[fF][fF][fF][fF]":"*"."*)
-		url="http://${host##*:}:$port/health" ;;
-	*:*)
-		url="http://[$host]:$port/health" ;;
+*:*)
+	case "$host" in
+	*.*)
+		# A trailing dotted quad is probed as plain IPv4 only when it is RFC
+		# 4291's IPv4-mapped low 32 bits: the quad is the value's final field
+		# (v6_expand_quad above refuses it otherwise) and the groups before
+		# the two it stands for are exactly '::ffff:' or '0:0:0:0:0:ffff:' -
+		# which is what Go's netip reads as the mapped form and what the
+		# listener binds to the IPv4 address. A quad further forward
+		# ('::ffff:0:192.168.1.1', '::ffff:10:192.168.1.1') starts with the
+		# same prefix and carries a dot, and the old rule read it as mapped on
+		# that alone: netip parses it as an ordinary IPv6 address, the
+		# listener binds that IPv6 address, and the probe aimed plain IPv4 at
+		# the quad - a host nothing answers on, once a minute, the restart
+		# churn healthcheck_threshold exists to prevent. The expanded spelling
+		# is the one the guard above already computed, so its last two fields
+		# are stripped and what precedes them is the test.
+		mapped_head=${expanded%:*}
+		mapped_head=${mapped_head%:*}
+		case "$mapped_head" in
+		"::"[fF][fF][fF][fF]|0:0:0:0:0:[fF][fF][fF][fF])
+			url="http://${host##*:}:$port/health" ;;
+		*)
+			url="http://[$host]:$port/health" ;;
+		esac ;;
 	*)
-		url="http://$host:$port/health" ;;
+		url="http://[$host]:$port/health" ;;
+	esac ;;
+*)
+	url="http://$host:$port/health" ;;
 esac
 
 if wget -q -T "$TIMEOUT" -O /dev/null "$url" 2>/dev/null; then

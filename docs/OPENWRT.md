@@ -164,9 +164,13 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # ('::', '2001:db8::1') is a bind address and passes through untouched, and
 # the health probe reaches it as http://[<host>]:<port>/health. An IPv6
 # literal written with its low 32 bits as a dotted quad ('::ffff:192.168.1.1',
-# '2001:db8::192.168.1.1') is a bind address too — the runtime parses it and
-# the IPv4-mapped form listens on the IPv4 address — and the probe reaches
-# that one as plain IPv4, http://192.168.1.1:<port>/health. The mapped address
+# '2001:db8::192.168.1.1') is a bind address too — the runtime parses both.
+# The mapped one, whose last 32 bits are the dotted quad
+# ('::ffff:192.168.1.1'), listens on the IPv4 address itself, so the probe
+# reaches that one as plain IPv4, http://192.168.1.1:<port>/health. A quad that
+# is not the mapped form's low 32 bits ('2001:db8::192.168.1.1',
+# '::ffff:0:192.168.1.1') is an IPv6 address all the way through and is probed
+# bracketed, http://[2001:db8::192.168.1.1]:<port>/health. The mapped address
 # written all in hex ('::ffff:c0a8:101' for 192.168.1.1) binds the same
 # address and is probed as the ordinary IPv6 literal it is,
 # http://[::ffff:c0a8:101]:<port>/health
