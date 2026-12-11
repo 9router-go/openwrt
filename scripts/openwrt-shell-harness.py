@@ -934,8 +934,26 @@ def main():
             case("an un-bindable host (%r) exports no HOST" % bad.strip(),
                  "env HOST=" not in r.procd and r.returncode == 0,
                  "procd params: %r" % (r.procd,))
+        # 4f-3. the charset test was a reject-list of four characters (a
+        # space, a tab, '/', '='), and every other byte Go's net reads as a
+        # non-host sailed through it: a pasted 'user@192.168.1.1', a stray
+        # '192.168.1.1;reboot', a glob 'host*', a trailing '~', a brace, a
+        # comma-separated pair. netip.ParseAddr refuses every one of them and
+        # net.Listen fails the lookup, so each was exported as HOST and the
+        # gateway died on start — the respawn loop the clamp exists to
+        # prevent, taken on a value that is neither an address nor a
+        # hostname. The charset now names what a bind address may carry
+        # (letters, digits, '.', '-', and ':' for IPv6) and refuses the rest,
+        # the way netip reads a value the runtime binds.
+        for bad in ("192.168.1.1;reboot", "user@192.168.1.1",
+                    "192.168.1.1,10.0.0.1", "192.168.1.1#x", "host*",
+                    "a'b", "192.168.1.1~", "{a}"):
+            r = start(0, "20130", host=bad)
+            case("an un-bindable host (%r) exports no HOST" % bad.strip(),
+                 "env HOST=" not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
         for good in ("::", "2001:db8::1", "192.168.1.10", "gateway.lan",
-                     "2001:db8:0:0:0:0:0:1", "1::"):
+                     "2001:db8:0:0:0:0:0:1", "1::", "my-router"):
             r = start(0, "20130", host=good)
             case("a bindable host (%s) still exports HOST" % good,
                  ("env HOST=%s" % good) in r.procd,
@@ -1511,7 +1529,17 @@ def main():
         # respawn loop the service is already in.
         for bad in ("not a host", "localhost:20130", "http://192.168.1.10",
                     "abcd:20130", "fe80::1%eth0",
-                    "aa:bb:cc:dd:ee:ff", "fe80:12:34", "1:2:3"):
+                    "aa:bb:cc:dd:ee:ff", "fe80:12:34", "1:2:3",
+                    # the same reject-list gap the service carried: a value
+                    # whose only sin is a character outside the hostname/
+                    # address set (a pasted userinfo prefix, a stray ';', a
+                    # glob, a trailing '~'). The probe URL is built from the
+                    # stored value, so each of them is an address busybox wget
+                    # cannot parse — every minute, the restart churn
+                    # healthcheck_threshold exists to prevent.
+                    "192.168.1.1;reboot", "user@192.168.1.1",
+                    "192.168.1.1,10.0.0.1", "192.168.1.1#x", "host*",
+                    "a'b", "192.168.1.1~", "{a}"):
             env5 = dict(env)
             env5["UCI_HOST"] = bad
             run([sh, hc_path], env5)
@@ -2938,6 +2966,20 @@ def main():
                 ("fe80::192.168.1.1%eth0", None),
                 ("::ffff:192.168.1.1.5", None),
                 ("192.168.1.1.5:80", None),
+                # the same reject-list gap the service carried: the page's
+                # charset refused a space, a tab, '/' and '=', so a value
+                # whose only sin is a character outside the hostname/address
+                # set was stored — and the service then dropped it, the page
+                # showing an address the bind never used. What the page
+                # accepts is what the service exports.
+                ("192.168.1.1;reboot", None),
+                ("user@192.168.1.1", None),
+                ("192.168.1.1,10.0.0.1", None),
+                ("192.168.1.1#x", None),
+                ("host*", None),
+                ("a'b", None),
+                ("192.168.1.1~", None),
+                ("{a}", None),
             ]:
                 f = cbi_round("host", spelling)
                 label = "luci host %r" % (spelling,)

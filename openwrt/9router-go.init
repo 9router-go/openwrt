@@ -293,19 +293,29 @@ start_service() {
 		procd_set_param env AUTO_UPDATE_INTERVAL_HOURS="$auto_update_interval_hours"
 	fi
 	# The same respawn loop as the port above, one option down: a host that
-	# cannot bind (a URL, a path, a value with whitespace) exits the gateway
-	# on start, and procd restarts it every 5 seconds for an hour. The health
-	# check falls back to 127.0.0.1 for the same value; the service falls back
-	# to the packaged default (all interfaces), so the two cannot disagree.
-	# Colons are the hard case: an IPv6 literal ('::', '2001:db8::1') is a
-	# bind address, while 'localhost:20130' is a host:port pair that is not.
-	# The charset test settles the spelling (a zone id 'fe80::1%eth0' fails
-	# it); is_ipv6_literal settles whether a colon-spelled value is an address
-	# at all — 'abcd:20130' is all hex digits and is still a pair, and a
-	# MAC's spelling or a truncated address is neither. That is what keeps the
-	# fallback from overriding a deliberate dual-stack bind.
+	# cannot bind exits the gateway on start, and procd restarts it every 5
+	# seconds for an hour. The health check falls back to 127.0.0.1 for the
+	# same value; the service falls back to the packaged default (all
+	# interfaces), so the two cannot disagree.
+	# The charset test names what a bind address may carry and refuses every
+	# other byte — the set Go's own parsers read: letters, digits, '.', '-'
+	# and ':' (an IPv6 literal's separator). It used to be a reject-list of
+	# four characters — a space, a tab, '/' and '=' — so everything else that
+	# is neither an address nor a hostname sailed through it: a pasted
+	# 'user@192.168.1.1', a stray '192.168.1.1;reboot', a glob 'host*', a
+	# trailing '~'. netip.ParseAddr refuses each of those and net.Listen
+	# fails the lookup, so the exported HOST killed the gateway on start —
+	# the respawn loop this clamp exists to prevent, taken on a value that
+	# looks almost like an address.
+	# Colons are the hard case inside that set: an IPv6 literal ('::',
+	# '2001:db8::1') is a bind address, while 'localhost:20130' is a host:port
+	# pair that is not. The charset test settles the spelling (a zone id
+	# 'fe80::1%eth0' fails it); is_ipv6_literal settles whether a colon-spelled
+	# value is an address at all — 'abcd:20130' is all hex digits and is still
+	# a pair, and a MAC's spelling or a truncated address is neither. That is
+	# what keeps the fallback from overriding a deliberate dual-stack bind.
 	case "$host" in
-		*[' 	'/=]*)
+		*[!0-9A-Za-z.:-]*)
 			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
 			host='' ;;
 		*:*)

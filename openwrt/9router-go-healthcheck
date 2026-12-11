@@ -267,7 +267,16 @@ case "$host" in
 	# after the last colon. So does a MAC's spelling (aa:bb:cc:dd:ee:ff) and
 	# a truncated address (fe80:12:34): two colons or more is not an address,
 	# it is only the shape of one.
-	*[' 	'/=]*)
+	# The charset test is the init script's allow-list: letters, digits,
+	# '.', '-' and ':' — the characters Go's own parsers read — with every
+	# other byte refused. A reject-list of four characters (a space, a tab,
+	# '/' and '=') used to stand here, so a value whose only sin was one byte
+	# outside the hostname set — a pasted 'user@192.168.1.1', a stray
+	# '192.168.1.1;reboot' — built a URL nothing can fetch,
+	# http://user@192.168.1.1:<port>/health, once a minute: the restart churn
+	# healthcheck_threshold exists to prevent, on a gateway the service binds
+	# fine on every interface.
+	*[!0-9A-Za-z.:-]*)
 		host=127.0.0.1 ;;
 	*:*)
 			# The same rule the init script applies, extended the same way: a

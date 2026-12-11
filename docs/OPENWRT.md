@@ -157,9 +157,11 @@ uci set 9router-go.main.port='20130'      # dashboard is served here too
 # a non-numeric or out-of-range port falls back to 20130 with a logd line:
 # procd's respawn turns an unbindable port into a restart loop nobody reads
 uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = LAN-off
-# a host that cannot bind (a URL, a path, whitespace, a host:port pair, or a
-# colon-spelled value that is not an address at all — a MAC's spelling
-# 'aa:bb:cc:dd:ee:ff', a truncated 'fe80:12:34') falls back to all interfaces
+# a host that cannot bind (a URL, a path, whitespace, any byte outside the
+# address/hostname set — a pasted 'user@192.168.1.1', a stray ';', a glob
+# 'host*' —, a host:port pair, or a colon-spelled value that is not an
+# address at all — a MAC's spelling 'aa:bb:cc:dd:ee:ff', a truncated
+# 'fe80:12:34') falls back to all interfaces
 # the same way, and the health check probes loopback for it; an IPv6 literal
 # ('::', '2001:db8::1') is a bind address and passes through untouched, and
 # the health probe reaches it as http://[<host>]:<port>/health. An IPv6
