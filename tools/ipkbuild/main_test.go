@@ -837,6 +837,7 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 		{"settle a colon-spelled value as an address", "is_ipv6_literal"},
 		{"expand the trailing dotted quad", "v6_expand_quad"},
 		{"count the hex groups", "v6_group_count"},
+		{"refuse a dotted quad the runtime cannot read", "v4_quad_ok"},
 	} {
 		if !strings.Contains(cbi[h:], shaped.want) {
 			t.Errorf("the host field no longer validates the listen "+

@@ -85,6 +85,25 @@ local function v6_octet_ok(octet)
 	return tonumber(octet) <= 255
 end
 
+local function v4_quad_ok(addr)
+	-- A dotted quad the runtime reads: four fields, each 0-255 with no
+	-- leading zero, which is what Go's netip accepts of an IPv4 address.
+	-- Every other digits-and-dots spelling is refused by the parser the
+	-- gateway binds HOST with, and a lookup that then fails takes the
+	-- gateway down on start.
+	if addr == "" or addr:match("[^0-9.]") then
+		return false
+	end
+	local n = 0
+	for field in addr:gmatch("[^.]+") do
+		if not v6_octet_ok(field) then
+			return false
+		end
+		n = n + 1
+	end
+	return n == 4
+end
+
 local function v6_expand_quad(addr)
 	if not addr:find(":", 1, true) then
 		return addr
@@ -137,6 +156,18 @@ local function parse_host(submitted)
 		if expanded:match("[^0-9a-fA-F:]") or not is_ipv6_literal(expanded) then
 			return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
 		end
+	end
+	-- A colon-free value the runtime reads as an address only when it is a
+	-- canonical dotted quad: four fields, each 0-255 with no leading zero.
+	-- Every other digits-and-dots spelling ('192.168.001.1',
+	-- '192.168.1.999', '1.2.3.4.5', '192.168.1.') passes the charset test
+	-- above, is refused by the parser the gateway binds with, and a lookup
+	-- that then fails takes the gateway down on start - so the page must
+	-- not store an address the bind never uses. A value carrying any other
+	-- byte is a hostname the runtime resolves, and it is not this guard's
+	-- to judge.
+	if submitted:match("^[0-9.]+$") and not v4_quad_ok(submitted) then
+		return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
 	end
 	return submitted
 end
