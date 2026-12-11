@@ -1350,6 +1350,22 @@ def main():
         case("a non-numeric backup_time falls back to 03:30",
              lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
              "lines: %r" % (lines,))
+        # A value that is not exactly HH:MM is malformed by the same
+        # contract, and the split that reads the two fields is what makes it
+        # dangerous: `${hhmm%%:*}` takes the FIRST field and `${hhmm##*:}` the
+        # LAST, so '12:30:45' - a time with seconds pasted from a clock -
+        # rendered the backup at 12:45, '12:' at 12:30 and '9:30:00' at 09:00.
+        # Every one of those is a valid cron time, so nothing logged and
+        # nothing failed: the scheduled backup silently ran at an hour nobody
+        # asked for, while the LuCI page refuses the same value on the spot
+        # and the runtime's own comment promises the 03:30 fallback for a
+        # malformed value.
+        for btime in ("12:30:45", "12:", "9:30:00"):
+            backup_cron_command("sync_backup_cron", "1", btime=btime)
+            lines = [l.strip() for l in open(crontab) if "# 9router-go:backup" in l]
+            case("a backup_time that is not HH:MM (%r) falls back to 03:30" % btime,
+                 lines == ["30 3 * * * /usr/bin/9router-go-backup scheduled # 9router-go:backup"],
+                 "lines: %r" % (lines,))
         # A numeric backup_time too long for the shell: the range tests read
         # their operands as integers, and `[` fails a 20-digit field - a stuck
         # key in backup_time - with "integer expected" instead of answering,
