@@ -121,9 +121,15 @@ local function is_ipv6_literal(addr)
 end
 
 local function parse_host(submitted)
-	-- whitespace, a path and an assignment character: the service refuses
-	-- them before anything else, because none of them is a bind address
-	if submitted:match("[ 	/=]") then
+	-- The service's own charset, the same allow-list: letters, digits,
+	-- '.', '-' and ':' (an IPv6 literal's separator), everything else
+	-- refused — the characters Go's own parsers read. A reject-list of
+	-- whitespace, a path and an assignment character used to guard this
+	-- field, so a value whose only sin was one byte outside the hostname
+	-- set — a pasted 'user@192.168.1.1', a stray ';' — was stored here and
+	-- then dropped by the service, the page showing an address the bind
+	-- never used. That is the disagreement this field's guard prevents.
+	if submitted:match("[^0-9A-Za-z.:-]") then
 		return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
 	end
 	if submitted:find(":", 1, true) then
