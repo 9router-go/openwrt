@@ -1,0 +1,6 @@
+### fix(host): the host guard refused four characters and accepted every other one
+
+- The `host` guard in the init script, the health check and the LuCI page was a reject-list of four characters (a space, a tab, `/`, `=`), so any other byte that is neither an address nor a hostname reached `HOST`: a pasted `user@192.168.1.1`, a stray `192.168.1.1;reboot`, a glob `host*`, a trailing `~`.
+- `netip.ParseAddr` refuses each of those and `net.Listen` fails the lookup, so the exported value exited the gateway on start and procd restarted it every 5 seconds for an hour — the respawn loop the clamp exists to prevent. The probe built `http://user@192.168.1.1:<port>/health` out of the same value, an address busybox wget cannot parse, so the watchdog restarted a healthy gateway every `healthcheck_threshold` minutes. The LuCI page stored the spelling and kept showing it while the service dropped it.
+- The test is now the allow-list all three layers share — letters, digits, `.`, `-` and `:` (an IPv6 literal's separator), the set Go's own parsers read. Every accepted spelling is unchanged: a dotted quad, a hostname, an IPv6 literal and its RFC 4291 dotted-quad forms, zone ids and bracketed forms still refused.
+- A harness case per layer pins each of the eight spellings that used to pass (`366/366` after, 24 red before).
