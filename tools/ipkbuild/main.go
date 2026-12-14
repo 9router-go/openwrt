@@ -259,6 +259,19 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 	sorted := make([]archTarget, len(targets))
 	copy(sorted, targets)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].arch < sorted[j].arch })
+	// A repeated name is refused before any file is written: the list is
+	// packed as given, so two entries with one arch name build twice into the
+	// same <out>/<arch>/ directory, the second .ipk overwrites the first and
+	// the last Packages rewrite hides the fact — the shipped package can
+	// carry the other target's binary while the earlier validation already
+	// passed for a file that is gone.
+	seen := make(map[string]bool, len(sorted))
+	for _, t := range sorted {
+		if seen[t.arch] {
+			return fmt.Errorf("-arch %q given twice; one architecture name per binary", t.arch)
+		}
+		seen[t.arch] = true
+	}
 
 	// One read per distinct binary, however many architecture names point at
 	// it: the same 40 MB file is packed under several names, and re-reading it
