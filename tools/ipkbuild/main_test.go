@@ -1796,6 +1796,7 @@ var (
 	buildWorkflowPath   = filepath.Join("..", "..", ".github", "workflows", "build-ipk.yml")
 	releaseWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "release.yml")
 	operatorDocPath     = filepath.Join("..", "..", "docs", "OPENWRT.md")
+	vmWorkflowPath      = filepath.Join("..", "..", ".github", "workflows", "openwrt-vm-test.yml")
 )
 
 // TestReleaseNotesExtractorReturnsTheTaggedSection runs the awk program the
@@ -1974,6 +1975,57 @@ func TestTextFilesEndWithOneNewline(t *testing.T) {
 			t.Errorf("%s has no final newline: an appended line continues the last one (control.in's `License: MIT` swallows the next field)", r)
 		case strings.HasSuffix(text, "\n\n"):
 			t.Errorf("%s ends with a blank line: exactly one trailing newline, not two", r)
+		}
+	}
+}
+
+// TestVMScopeRegexCoversTheSuiteInputs pins the filter that decides whether
+// the VM job runs at all. The skip-regex named `scripts/openwrt-` (the two
+// harnesses), `scripts/bump-version.sh` and `scripts/release.sh`, but not the
+// bare `scripts/python` launcher both suites run through — so a PR editing
+// the launcher's candidate order, self-match guard or exit-127 path matched
+// nothing, the VM job skipped, and the only step that executes the launcher
+// never ran. The release helpers whose only coverage is the Go tests that
+// drive them (collect-ipk-assets.sh, verify-release-checksums.sh) were in
+// the same gap.
+//
+// The regex is extracted from the workflow the way grep sees it, and every
+// path the suite depends on must match it. A widened-to-`.*` filter would
+// pass those rows, so a path nothing depends on must still be skipped.
+func TestVMScopeRegexCoversTheSuiteInputs(t *testing.T) {
+	workflow, err := os.ReadFile(vmWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", vmWorkflowPath, err)
+	}
+	// The alternation is the single-quoted argument of the scope step's
+	// `grep -Eq`, wrapped across two lines with a backslash.
+	line := regexp.MustCompile(`(?s)grep -Eq\s+\\\s*'([^']+)'`)
+	m := line.FindStringSubmatch(string(workflow))
+	if m == nil {
+		t.Fatalf("%s carries no `grep -Eq '<alternation>'` scope filter", vmWorkflowPath)
+	}
+	scope, err := regexp.Compile(m[1])
+	if err != nil {
+		t.Fatalf("the scope filter is not a valid regexp (%q): %v", m[1], err)
+	}
+
+	for _, path := range []string{
+		"scripts/python",
+		"scripts/openwrt-shell-harness.py",
+		"scripts/openwrt-vm-test.py",
+		"tools/ipkbuild/main.go",
+		"openwrt/postinst",
+		"CHANGELOG.md",
+		"scripts/collect-ipk-assets.sh",
+		"scripts/verify-release-checksums.sh",
+	} {
+		if !scope.MatchString(path) {
+			t.Errorf("the VM scope filter does not match %s: a PR touching it skips the only job that exercises it", path)
+		}
+	}
+	for _, path := range []string{"README.md", "web/src/App.svelte", "scripts/README.md"} {
+		if scope.MatchString(path) {
+			t.Errorf("the VM scope filter matches %s, which the suite does not depend on", path)
 		}
 	}
 }
