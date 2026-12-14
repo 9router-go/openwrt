@@ -473,15 +473,31 @@ def main():
         # `:-` would hand back the init script's own default instead, which is
         # the one thing the stub must not do: it hides the empty read, so no
         # case could ever assert what the script does with one.
+        #
+        # config_load is the one stub that must be faithful rather than
+        # permissive. rc.common's load is what fills the <section>_<option>
+        # variables every config_get reads, and it is the whole difference
+        # between a box configured `daily` and one reading the default: a
+        # no-op made every read answer its default even when the case had
+        # injected the value, which is the box state sync_backup_cron
+        # mishandled — so its verb could not be pinned here at all. The load
+        # copies the harness's CFG_* values under the rc.common names, so a
+        # function dispatched without the call (what rc.common does to an
+        # EXTRA_COMMANDS verb) reads defaults exactly as on a router, and one
+        # that makes the call reads what the config holds.
         prelude = (
             "procd_open_instance() { :; }\n"
             "procd_close_instance() { :; }\n"
             "procd_set_param() { printf '%s\\n' \"$*\" >> \"${PROCD_LOG:-/dev/null}\"; }\n"
             "procd_add_reload_trigger() { :; }\n"
             "logger() { :; }\n"
-            "config_load() { :; }\n"
-            'config_get() { eval "$1=\\${CFG_$3-$4}"; }\n'
-            'config_get_bool() { eval "$1=\\${CFG_$3-$4}"; }\n'
+            "config_load() {\n"
+            # `set` lists the injected CFG_* values as single-quoted literals,
+            # so the eval is safe for a value carrying a space, a quote or a `$`.
+            "  eval \"$(set | sed -n 's/^CFG_\\([A-Za-z0-9_]*\\)=\\(.*\\)$/export main_\\1=\\2/p')\"\n"
+            "}\n"
+            'config_get() { eval "$1=\\${$2_$3-$4}"; }\n'
+            'config_get_bool() { eval "$1=\\${$2_$3-$4}"; }\n'
         )
 
         # Route the script's `uci`/`wget`/`firewall reload` calls at the stubs by

@@ -667,6 +667,16 @@ backup_cron_line() {
 # entry, one idempotent write path.
 sync_backup_cron() {
 	local want="$1" schedule hhmm line
+	# config_load is the call that fills the <section>_<option> variables the
+	# two option reads below resolve, and only start_service made it.
+	# rc.common dispatches an EXTRA_COMMANDS verb by shifting the command name
+	# away and calling the function directly — no config_load of its own — so
+	# `9router-go sync_backup_cron 1` read the defaults 'off' and '03:30' on a
+	# box configured daily/weekly and REMOVED the entry. postinst calls it
+	# before start, so every install/upgrade deleted the entry and recreated
+	# it: two crontab rewrites and two cron restarts each time. The reads have
+	# to see the config wherever the verb is dispatched from.
+	config_load "$NAME"
 	case "$want" in
 	1)
 		config_get schedule main backup_schedule 'off'
