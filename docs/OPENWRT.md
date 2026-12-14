@@ -122,6 +122,10 @@ The postinst starts the service and prints the dashboard URL. Open
 /var/run/9router-go.pid                  pid file, written by the launcher
 ```
 
+`/etc/9router-go/backup/` is flash-resident: one scheduled copy is a few
+hundred kilobytes, scheduled runs prune to the newest `backup_keep` copies, and
+the manual `save <file>` target is never pruned.
+
 The split between the package binary and the runtime copy is deliberate. On
 squashfs the package file cannot be rewritten, so a self-update would either
 fail or corrupt the image. The launcher prefers `/opt/9router/bin/9router-go`,
