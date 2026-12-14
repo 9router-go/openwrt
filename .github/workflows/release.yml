@@ -120,9 +120,17 @@ jobs:
           # replaces collected release directories, found no .ipk under them,
           # and ended every tag push red with no assets.
           scripts/collect-ipk-assets.sh ipk-packages ipk-assets
-      # The release page's notes come from the curated section, then the
-      # pending fragments, then the commit log. A page of bare commit subjects
-      # is the worst possible answer for the build people are asked to test.
+      # The release page's notes come from the tag's curated CHANGELOG section
+      # and, only when the tag has none, the commit log. A page of bare commit
+      # subjects is the worst possible answer for the build people are asked to
+      # test.
+      #
+      # The fragment fallback that used to sit here re-implemented the fragment
+      # order in shell and could disagree with changelogfrag's own sort. It was
+      # also unreachable: scripts/release.sh folds the fragments and deletes
+      # them before it cuts the tag, so on a tag push .changes/ is empty.
+      # Deleting it leaves the curated section and the commit-log fallback,
+      # which cover the one release path there is.
       - name: Build the release notes
         run: |
           set -euo pipefail
@@ -139,15 +147,6 @@ jobs:
           fi
           if [ -z "$NOTES" ] && [ -f CHANGELOG.md ]; then
             NOTES="$(awk '/^## \[Unreleased\]/{flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md)"
-          fi
-          if [ -z "$NOTES" ] && compgen -G ".changes/*.md" > /dev/null; then
-            ORDERED="$(for f in .changes/*.md; do
-              if [ "$(basename "$f")" = "README.md" ]; then continue; fi
-              printf '%s %s\n' "$(basename "$f" .md | cut -d- -f1)" "$f"
-            done | sort -rn | cut -d' ' -f2-)"
-            NOTES="$(while IFS= read -r f; do
-              if [ -n "$f" ]; then cat "$f"; fi
-            done <<< "$ORDERED")"
           fi
           if [ -z "$NOTES" ]; then
             PREV_TAG="$(git tag --sort=-version:refname | { grep '^v' || true; } | head -2 | tail -1)"
