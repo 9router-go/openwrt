@@ -64,6 +64,22 @@ jobs:
             sleep 5
           done
       - run: go test ./tools/ipkbuild/
+      # A checkout made on Windows (core.filemode=false) silently commits its
+      # scripts as 0644, and a runner then fails `./scripts/release.sh` with
+      # "Permission denied" (exit 126) — the shape of every failed gateway
+      # dispatch before this check existed. Assert the git index, not the
+      # working tree: that is what a fresh clone on Linux receives.
+      - name: Assert scripts are executable in the index
+        run: |
+          set -euo pipefail
+          bad="$(git ls-files -s -- 'scripts/*.sh' | awk '$1 != "100755" {print $4}')"
+          if [ -n "$bad" ]; then
+            echo "::error::these scripts are 0644 in git and would not run:"
+            echo "$bad" | sed 's/^/  /'
+            echo "Fix: git update-index --chmod=+x <file>, then commit the mode change."
+            exit 1
+          fi
+          echo "all scripts/*.sh are 100755 in the index"
   build:
     name: OpenWrt ${{ matrix.openwrt }}
     needs: test

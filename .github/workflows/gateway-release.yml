@@ -141,11 +141,17 @@ jobs:
       # can arrive earlier; both 64-bit binaries are checked here.
       - name: Verify the gateway release and its binaries
         if: steps.order.outputs.older == 'false'
+        env:
+          # Unauthenticated, this call shares the runner IP's 60-requests-an-hour
+          # budget with every other job on GitHub's fleet and answers 403 - seen
+          # in practice, and it reads as "no such release" because curl -f
+          # collapses both into a failed fetch. The workflow token is enough.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${{ steps.resolve.outputs.tag }}"
           API="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
-          JSON="$(curl -fsSL "$API")" || {
+          JSON="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API")" || {
             echo "::error::no luqman-v1/9router-go release tagged $TAG"
             exit 1
           }
@@ -181,7 +187,12 @@ jobs:
             echo "tagged=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ./scripts/release.sh --yes "${{ steps.resolve.outputs.version }}"
+          # `bash`, not `./`: the script is committed 100755 and that is the
+          # documented way to run it, but CI detaches HEAD and a Windows
+          # checkout with core.filemode=false had silently stripped the bit,
+          # turning this line into "Permission denied" (exit 126) on a runner
+          # that never asked. Bash reads it regardless of the mode.
+          bash ./scripts/release.sh --yes "${{ steps.resolve.outputs.version }}"
           echo "tagged=true" >> "$GITHUB_OUTPUT"
 
       # A tag pushed with GITHUB_TOKEN starts no workflow, so the package build
