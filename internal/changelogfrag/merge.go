@@ -21,11 +21,16 @@ func Merge(root, tag string, now time.Time) (string, error) {
 	if strings.TrimSpace(tag) == "" {
 		return "", errors.New("changelogfrag: tag is required")
 	}
-	if strings.ContainsAny(tag, "[]") {
-		// The heading is later extracted by awk on /## \[<tag>\]/ in the release
-		// workflow; a bracket in the tag would break that match and the release
-		// notes would silently fall back to the commit log.
-		return "", fmt.Errorf("changelogfrag: tag %q contains a bracket", tag)
+	// The check runs on the tag as given, not on a trimmed copy: a byte
+	// outside this set builds a heading the release page
+	// can never match — the notes are extracted with `awk "/## \[$TAG\]/"`,
+	// and a space or newline in the tag makes the file's `## [tag ] - date`
+	// line differ from the tag the workflow searches for, so the page
+	// silently falls back to the commit log. The bracket guard above catches
+	// one shape of that; this is the rest of the set, mirroring the
+	// Makefile's VERSION case.
+	if !isTagBytes(tag) {
+		return "", fmt.Errorf("changelogfrag: tag %q is not a usable heading: use only 0-9 A-Z a-z . _ + -", tag)
 	}
 
 	frags := readFragments(root)
@@ -144,6 +149,23 @@ func unreleasedHeadingIndex(changelog string) int {
 		offset += len(line)
 	}
 	return -1
+}
+
+// isTagBytes reports whether tag holds only bytes that may appear in a release
+// tag. It mirrors the Makefile's VERSION case, which is the definition every
+// other tag-shaped check in this repository uses: a tag the Makefile rejects
+// would build a heading the release workflow cannot match.
+func isTagBytes(tag string) bool {
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		case c == '.', c == '_', c == '+', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // titleEnd reports the offset just past the changelog's H1 title. A changelog

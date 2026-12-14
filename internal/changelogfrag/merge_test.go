@@ -15,12 +15,19 @@ var mergeTime = time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC)
 // back to raw commit subjects.
 func TestMergeRejectsUnusableTag(t *testing.T) {
 	tests := []struct {
-		name string
-		tag  string
+		name    string
+		tag     string
+		wantErr bool
 	}{
-		{name: "empty tag", tag: "   "},
-		{name: "tag with an open bracket", tag: "v1.9.11[1]"},
-		{name: "tag with a close bracket", tag: "v1.9.11]"},
+		{name: "empty tag", tag: "   ", wantErr: true},
+		{name: "tag with an open bracket", tag: "v1.9.11[1]", wantErr: true},
+		{name: "tag with a close bracket", tag: "v1.9.11]", wantErr: true},
+		// A space inside the tag writes `## [v1.9.11 ] - date`, which the
+		// release workflow's awk match never finds, so the notes fall back to
+		// the commit log. A newline is worse: it ends the heading line.
+		{name: "tag with a trailing space", tag: "v1.9.11 ", wantErr: true},
+		{name: "tag with an embedded newline", tag: "v1.9.11\nx", wantErr: true},
+		{name: "plain tag", tag: "v1.9.11", wantErr: false},
 	}
 
 	for _, tt := range tests {
@@ -30,8 +37,15 @@ func TestMergeRejectsUnusableTag(t *testing.T) {
 				".changes/219-chat.md": "### chat fix",
 			})
 
-			if _, err := Merge(root, tt.tag, mergeTime); err == nil {
-				t.Fatalf("Merge(%q) succeeded, want error", tt.tag)
+			_, err := Merge(root, tt.tag, mergeTime)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("Merge(%q) succeeded, want error", tt.tag)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Merge(%q): %v, want success", tt.tag, err)
 			}
 		})
 	}
