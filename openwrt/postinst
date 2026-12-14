@@ -187,9 +187,18 @@ recorded=$(cat "$STATE_DIR/runtime-version" 2>/dev/null)
 
 # The package wins: an upgrade must be able to move a self-updated install
 # forward, and a consumer cannot be left running a build opkg did not install.
-if [ ! -x "$runtime" ] || [ "$recorded" != "$PKG_VERSION" ]; then
+# The gate also probes a copy that already carries the x bit: `-x` is a
+# permission test, so a truncated or wrong-architecture binary passed it
+# whenever the version record already matched, and the launcher prefers that
+# copy unconditionally - postinst reported installed while procd respawned a
+# broken binary forever. A copy that cannot answer `version` is replaced
+# whatever the record says.
+if [ ! -x "$runtime" ] || [ "$recorded" != "$PKG_VERSION" ] ||
+	! "$runtime" version >/dev/null 2>&1; then
 	if [ -x "$runtime" ] && [ -n "$recorded" ] && [ "$recorded" != "$PKG_VERSION" ]; then
 		logger -t 9router-go "runtime copy was $recorded, replacing with package $PKG_VERSION"
+	elif [ -x "$runtime" ]; then
+		logger -t 9router-go "runtime copy cannot run, replacing with package $PKG_VERSION"
 	fi
 	if cp -f "$PKG_BIN" "$runtime.tmp"; then
 		# No chmod call: `cp` keeps the source mode, and /usr/libexec/... is
