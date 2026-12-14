@@ -75,7 +75,16 @@ fi
 # fails to fetch the binary a package would ship.
 if command -v curl >/dev/null 2>&1; then
   URL="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
-  if ! curl -fsSL "$URL" >/dev/null; then
+  # Unauthenticated API calls share the caller IP's 60/hour budget and answer
+  # 403 on a busy CI runner, which is indistinguishable here from a missing
+  # tag. Use the token when one is exported; a local run without one still
+  # works as long as the budget is not exhausted.
+  AUTH=()
+  TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+  if [ -n "$TOKEN" ]; then
+    AUTH=(-H "Authorization: Bearer $TOKEN")
+  fi
+  if ! curl -fsSL "${AUTH[@]}" "$URL" >/dev/null; then
     echo "ERROR: no luqman-v1/9router-go release tagged $TAG." >&2
     echo "       make ipk-bins downloads its 9router-go-<goos>-<goarch> assets," >&2
     echo "       so a package cannot be built against a tag that does not exist." >&2
@@ -135,8 +144,10 @@ fi
 # --- Execute ------------------------------------------------------------------
 
 # 1. Version bump: VERSION, and version.json for a stable bump. bump-version.sh
-#    owns the sed/BSD-sed quirks and the prerelease guard.
-./scripts/bump-version.sh "$VER"
+#    owns the sed/BSD-sed quirks and the prerelease guard. Invoked through
+#    bash so a checkout that lost the executable bit (a Windows clone, see the
+#    guard in build-ipk.yml) still runs it.
+bash ./scripts/bump-version.sh "$VER"
 
 # 2. Changelog: fold pending fragments under "## [$TAG]". Skipped when there is
 #    nothing to fold.
