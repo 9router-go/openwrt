@@ -45,6 +45,19 @@ SERIAL_TIMEOUT = 240  # seconds to wait for the login prompt after boot
 CMD_TIMEOUT = 90      # seconds per in-guest command
 
 
+def last_line(out):
+    """The last line of a command's output, or '' when there was none.
+
+    `splitlines()[-1]` raises IndexError on an empty result, and the guard on
+    most of these reads is `ok` — a prompt byte was seen, not that anything
+    printed. A dead console or a trimmed log slice then ends the run in a
+    traceback that skips the summary, losing which check failed after twenty
+    minutes of boot.
+    """
+    lines = out.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
 def have_kvm():
     return os.path.exists("/dev/kvm")
 
@@ -485,7 +498,7 @@ def main():
         # --- UCI config was created by postinst ---
         ok, out = ser.command("uci get 9router-go.main.port", "#")
         check("uci config present",
-              ok and out.strip().splitlines()[-1].strip().isdigit(), out)
+              ok and last_line(out).strip().isdigit(), out)
 
         # --- the helper scripts run without error ---
         ok, out = ser.command("9router-go-backup save >/dev/null 2>&1; echo rc=$?", "#")
@@ -526,7 +539,7 @@ def main():
         # --- the postinst logged the install ---
         ok, out = ser.command("logread | grep -c '9router-go: installed'", "#")
         check("postinst logged the install",
-              ok and out.strip().splitlines()[-1].strip() != "0", out)
+              ok and last_line(out).strip() != "0", out)
         # --- the documented update path: feed add, opkg update, reinstall ---
         # Everything above installs from a file path, which bypasses the feed
         # entirely: the Packages index, the URL layout `9router-go-feed add`
@@ -563,10 +576,10 @@ def main():
         # one when the option is empty, and a reinstall that minted a new secret
         # would invalidate every dashboard session on the device.
         ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
-        secret_before = out.strip().splitlines()[-1].strip() if ok else ""
+        secret_before = last_line(out).strip() if ok else ""
         ok, out = ser.command(
             "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_before = out.strip().splitlines()[-1].strip() if ok else "?"
+        cron_before = last_line(out).strip() if ok else "?"
         # opkg 2022 — 22.03 and later, 23.05.5 included — verifies
         # Packages.sig and discards a list that has none: measured on 23.05.5,
         # where the feed fetch returns 200 for Packages.gz, 404 for
@@ -628,7 +641,7 @@ def main():
                   "install output: %r\nserved index: %r" % (out[:200], idx[-500:]))
         ok, out = ser.command(
             "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_after = out.strip().splitlines()[-1].strip() if ok else "?"
+        cron_after = last_line(out).strip() if ok else "?"
         check("a reinstall keeps exactly one probe cron line",
               cron_after == "1" and cron_before == "1",
               f"before={cron_before!r} after={cron_after!r}")
@@ -641,7 +654,7 @@ def main():
         # before anything is set.
         ok, out = ser.command(
             "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_default = out.strip().splitlines()[-1].strip() if ok else "?"
+        backup_cron_default = last_line(out).strip() if ok else "?"
         check("the default (off) schedule installs no backup cron line",
               backup_cron_default == "0",
               f"count={backup_cron_default!r}")
@@ -650,7 +663,7 @@ def main():
         ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
         ok, out = ser.command(
             "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_set = out.strip().splitlines()[-1].strip() if ok else "?"
+        backup_cron_set = last_line(out).strip() if ok else "?"
         check("a daily schedule installs exactly one backup cron line",
               backup_cron_set == "1", f"count={backup_cron_set!r}")
         # Turning the schedule off must remove the line: an operator who turned
@@ -661,11 +674,11 @@ def main():
         ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
         ok, out = ser.command(
             "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_off = out.strip().splitlines()[-1].strip() if ok else "?"
+        backup_cron_off = last_line(out).strip() if ok else "?"
         check("schedule=off removes the backup cron line",
               backup_cron_off == "0", f"count={backup_cron_off!r}")
         ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
-        secret_after = out.strip().splitlines()[-1].strip() if ok else ""
+        secret_after = last_line(out).strip() if ok else ""
         check("a reinstall keeps the generated JWT secret",
               secret_before != "" and secret_before == secret_after,
               f"before={len(secret_before)} chars, after={len(secret_after)} chars")
@@ -678,13 +691,13 @@ def main():
         ok, out = ser.command(
             "uci show firewall | grep -c 9router-go-allow-lan", "#")
         check("open_lan=1 adds one LAN rule",
-              ok and out.strip().splitlines()[-1].strip() == "1", out)
+              ok and last_line(out).strip() == "1", out)
         ser.command("uci set 9router-go.main.open_lan=0; uci commit 9router-go", "#")
         ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
         ok, out = ser.command(
             "uci show firewall | grep -c 9router-go-allow-lan", "#")
         check("open_lan=0 removes it again",
-              ok and out.strip().splitlines()[-1].strip() == "0", out)
+              ok and last_line(out).strip() == "0", out)
         # --- removal leaves no daemon, no cron line, no rule, and the database ---
         # luci-app-9router-go Depends on the gateway, so it has to be removed
         # first or opkg refuses with a dependency error.
@@ -702,15 +715,15 @@ def main():
         ok, out = ser.command(
             f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; echo rc=$?", "#")
         check("removal stops the gateway",
-              "rc=0" not in out.strip().splitlines()[-1], out)
+              "rc=0" not in last_line(out), out)
         ok, out = ser.command(
             "grep -q 9router-go-healthcheck /etc/crontabs/root; echo rc=$?", "#")
         check("removal clears the probe cron entry",
-              "rc=1" in out.strip().splitlines()[-1], out)
+              "rc=1" in last_line(out), out)
         ok, out = ser.command(
             "uci show firewall | grep -c 9router-go-allow-lan", "#")
         check("removal clears the LAN rule",
-              ok and out.strip().splitlines()[-1].strip() == "0", out)
+              ok and last_line(out).strip() == "0", out)
         ok, out = ser.command(
             "test -f /opt/9router/db/data.sqlite; echo rc=$?", "#")
         got = re.search(r"rc=(\d+)", out)
