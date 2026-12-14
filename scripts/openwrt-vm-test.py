@@ -313,475 +313,480 @@ def main():
     # fine under TCG (verified locally: SeaBIOS -> GRUB -> login in ~17 s). If a
     # KVM boot yields no serial output after a short probe, relaunch under TCG
     # so the suite can actually run instead of failing on an unusable machine.
-    tmp = os.path.join(tempfile.gettempdir(), "vm-9router-go")
-    os.makedirs(tmp, exist_ok=True)
-
-    def boot_and_wait(accel):
-        p, err_path, err_fh = launch(accel)
-        s = Serial(p)
-        # The serial console is a busybox `askfirst` console: it prints
-        # "Please press Enter to activate this console." and blocks until a key
-        # arrives. Then these images drop straight to a root shell
-        # (`root@OpenWrt:/#`) instead of prompting `login:`, so waiting for a
-        # login prompt was why no image ever "booted" in this suite. Accept
-        # either outcome: a login prompt (some images do ask) or the shell.
-        at_login, at_shell = b"login:", b"root@"
-        first = s.wait_any([b"Please press Enter", at_login, at_shell],
-                           SERIAL_TIMEOUT)
-        if first is not None and first.startswith(b"Please press Enter"):
-            s.send_key()
-            first = s.wait_any([at_login, at_shell], CMD_TIMEOUT)
-        if first == at_login:
-            s.send("root")
-            first = s.wait_any([at_shell], CMD_TIMEOUT)
-        return p, s, err_path, err_fh, first == at_shell
-
-    proc, ser, qemu_err_path, qemu_err_fh, boot_ok = boot_and_wait(
-        "kvm" if have_kvm() else "tcg")
-    accel_note = ""
-    if not boot_ok and have_kvm():
-        # KVM is present but the guest produced no serial output. That is an
-        # environment property, not a package failure, so retry under TCG and
-        # let the suite run. The QEMU stderr captured by launch() is the only
-        # record of why, so surface it.
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        qemu_err_fh.close()
-        sys.stderr.write(
-            "[warn] no login prompt under accel=kvm, retrying with tcg\n"
-            f"[warn] qemu stderr: {open(qemu_err_path).read()[-2000:]}\n")
-        accel_note = " (kvm boot produced no login prompt; retried with tcg)"
-        proc, ser, qemu_err_path, qemu_err_fh, boot_ok = boot_and_wait("tcg")
-    boot_out = ser.dump()
-
-    failures = []
-
-    class BootFailure(Exception):
-        """Raised by a fatal check to abort the boot/lifecycle sequence.
-
-        A boot or login that never reached its prompt means none of the
-        post-login assertions can run, so there is no point walking the rest of
-        the sequence — but the failure still has to reach the summary. Raising
-        here (instead of `return`-ing out of main) unwinds through the `finally`
-        teardown and lands in the summary, which reports the failure and exits
-        non-zero. Without this the job reported success while nothing was
-        actually tested.
-        """
-
-    def check(name, ok, out, fatal=False):
-        status = "PASS" if ok else "FAIL"
-        print(f"[{status}] {name}", flush=True)
-        if not ok:
-            failures.append(name)
-            print("---- output ----")
-            print(out[-3000:])
-            print("----------------", flush=True)
-            if fatal:
-                raise BootFailure(name)
-
+    # One directory per run: a fixed $TMPDIR/vm-9router-go is shared by
+    # every concurrent run, so two runs overwrite each other's
+    # diagnostic stderr file and the file a diagnosis reads can be the
+    # other run's. The directory is removed once the summary is printed.
+    tmp = tempfile.mkdtemp(prefix="vm-9router-go-")
     try:
-        # --- boot to a root shell ---
-        # boot_and_wait already drove the console to a root shell (or a login
-        # prompt it answered) and consumed that match, so there is nothing left
-        # to wait for here — re-waiting was the double-wait bug that made this
-        # always fail. Report the result the handshake captured.
-        check("boot to root shell" + accel_note, boot_ok, boot_out, fatal=True)
-        # Flush anything left from the boot banner so the first command's
-        # wait('#') cannot match a stale prompt and return before it has run.
-        with ser.lock:
-            ser.buf = b""
-        # A root shell appears ~6 s into boot, while procd has not finished
-        # /etc/rc.d/S10boot: config_generate has not written /etc/config/network
-        # yet, so `uci set network.lan...` answers "Entry not found" and every
-        # edit below is silently dropped, leaving no br-lan and an unroutable
-        # guest. Wait for the boot to actually finish before touching the
-        # config, and treat a prompt that never gets there as a boot failure
-        # rather than walking the rest of the sequence against a half-booted
-        # system.
-        ready = False
-        deadline = time.time() + CMD_TIMEOUT
-        while time.time() < deadline:
-            _, probe_out = ser.command(
-                "uci -q get network.lan >/dev/null 2>&1 && "
-                "ip link show br-lan >/dev/null 2>&1; echo READY=$?", "#", 30)
-            if "READY=0" in probe_out:
-                ready = True
-                break
-            time.sleep(3)
-        check("guest finishes boot initialization", ready, probe_out, fatal=True)
+        def boot_and_wait(accel):
+            p, err_path, err_fh = launch(accel)
+            s = Serial(p)
+            # The serial console is a busybox `askfirst` console: it prints
+            # "Please press Enter to activate this console." and blocks until a key
+            # arrives. Then these images drop straight to a root shell
+            # (`root@OpenWrt:/#`) instead of prompting `login:`, so waiting for a
+            # login prompt was why no image ever "booted" in this suite. Accept
+            # either outcome: a login prompt (some images do ask) or the shell.
+            at_login, at_shell = b"login:", b"root@"
+            first = s.wait_any([b"Please press Enter", at_login, at_shell],
+                               SERIAL_TIMEOUT)
+            if first is not None and first.startswith(b"Please press Enter"):
+                s.send_key()
+                first = s.wait_any([at_login, at_shell], CMD_TIMEOUT)
+            if first == at_login:
+                s.send("root")
+                first = s.wait_any([at_shell], CMD_TIMEOUT)
+            return p, s, err_path, err_fh, first == at_shell
 
-        # The combined image is 98 MB with ~80 MB free, while the package binary
-        # is 50 MB and postinst keeps a second runtime copy of it under the data
-        # dir. Both copies do not fit on the rootfs: `cp` fails with "No space
-        # left on device", postinst falls back to the read-only package binary
-        # and every later lifecycle assertion runs against a degraded install.
-        # The data dir is the only tree that needs the room, so mount it on a
-        # tmpfs sized for the copy; the install tree still goes to flash, which
-        # is what the package has to prove.
-        # A marker the command itself prints cannot fail: the guest's tty
-        # echoes every byte sent to the serial console, and command() strips
-        # only its own completion token out of the returned text, so
-        # `"DATADIR_OK" in out` is satisfied by the echo of this very line and
-        # a failed mount walks the rest of the suite into a degraded install.
-        # Assert the chain's exit status, the way the INSTALL_RC and
-        # NETCFG_RC checks below do.
-        ok, out = ser.command(
-            "mkdir -p /opt && mount -t tmpfs -o size=256M tmpfs /opt "
-            "&& echo DATADIR_OK; echo DATADIR_RC=$?", "#")
-        got = re.search(r"DATADIR_RC=(\d+)", out)
-        check("guest has room for the runtime copy",
-              got is not None and got.group(1) == "0", out, fatal=True)
+        proc, ser, qemu_err_path, qemu_err_fh, boot_ok = boot_and_wait(
+            "kvm" if have_kvm() else "tcg")
+        accel_note = ""
+        if not boot_ok and have_kvm():
+            # KVM is present but the guest produced no serial output. That is an
+            # environment property, not a package failure, so retry under TCG and
+            # let the suite run. The QEMU stderr captured by launch() is the only
+            # record of why, so surface it.
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            qemu_err_fh.close()
+            sys.stderr.write(
+                "[warn] no login prompt under accel=kvm, retrying with tcg\n"
+                f"[warn] qemu stderr: {open(qemu_err_path).read()[-2000:]}\n")
+            accel_note = " (kvm boot produced no login prompt; retried with tcg)"
+            proc, ser, qemu_err_path, qemu_err_fh, boot_ok = boot_and_wait("tcg")
+        boot_out = ser.dump()
 
-        # The stock image holds br-lan at 192.168.1.1/24, so the slirp network
-        # the packages are served over (10.0.2.0/24, host gateway 10.0.2.2) is
-        # unreachable. Adding the address ad-hoc is not enough: fw4 still binds
-        # the lan zone to 192.168.1.0/24 and rejects the foreign source with
-        # "Operation not permitted" (wget RC=4). Move the LAN interface onto the
-        # slirp subnet through uci so the zone, the address and the default
-        # route all agree.
-        ok, out = ser.command(
-            "uci set network.lan.ipaddr='10.0.2.15' && "
-            "uci set network.lan.netmask='255.255.255.0' && "
-            "uci set network.lan.gateway='10.0.2.2' && "
-            "uci set network.lan.dns='10.0.2.3' && "
-            "uci commit network; echo NETCFG_RC=$?; "
-            "/etc/init.d/network restart >/dev/null 2>&1; "
-            "sleep 5; echo NETDONE; ip -4 addr show br-lan", "#")
-        # Split on the marker so the echoed command line cannot satisfy this,
-        # and require the uci chain to have reported success: chaining the
-        # edits with `;` previously let four failed `uci set` calls still pass
-        # as long as the address happened to show up later.
-        netcfg_rc = re.search(r"NETCFG_RC=(\d+)", out)
-        check("guest moves its LAN onto the slirp network",
-              netcfg_rc is not None and netcfg_rc.group(1) == "0"
-              and "10.0.2.15" in out.split("NETDONE")[-1], out, fatal=True)
+        failures = []
 
-        # --- install the gateway package ---
-        # Assert the transfer by byte size: a check that only looks for the
-        # file name matches the echoed command line and passes on a truncated
-        # or 404 body, which then fails later as a malformed package.
-        gw_size = os.path.getsize(ipk)
-        ok, out = ser.command(
-            f"wget -O /tmp/gw.ipk http://10.0.2.2:{http_port}/"
-            f"9router-go_{args.version}_x86_64.ipk >/dev/null 2>&1; "
-            "echo SZ=$(wc -c </tmp/gw.ipk)", "#", 300)
-        got = re.search(r"SZ=(\d+)", out)
-        check("fetch gateway ipk over slirp",
-              got is not None and int(got.group(1)) == gw_size, out)
+        class BootFailure(Exception):
+            """Raised by a fatal check to abort the boot/lifecycle sequence.
 
-        # Extracting a 21 MB package on an emulated CPU is slow, and the marker
-        # makes the result observable: a bare `opkg install` can return on a
-        # stale prompt with no output, which then looks like a silent success.
-        ok, out = ser.command("opkg install /tmp/gw.ipk 2>&1; "
-                              "echo INSTALL_RC=$?", "#", timeout=300)
-        got = re.search(r"INSTALL_RC=(\d+)", out)
-        check("opkg install 9router-go",
-              got is not None and got.group(1) == "0", out)
+            A boot or login that never reached its prompt means none of the
+            post-login assertions can run, so there is no point walking the rest of
+            the sequence — but the failure still has to reach the summary. Raising
+            here (instead of `return`-ing out of main) unwinds through the `finally`
+            teardown and lands in the summary, which reports the failure and exits
+            non-zero. Without this the job reported success while nothing was
+            actually tested.
+            """
 
-        # --- the service must actually run ---
-        # procd's status line is the single word the init script prints; a bare
-        # \d+ would match the "9router" in the echoed command and pass without
-        # the service, and "is running" never matches what busybox prints.
-        ok, out = ser.command_retry(
-            "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
-        check("init.d status reports running", ok, out)
+        def check(name, ok, out, fatal=False):
+            status = "PASS" if ok else "FAIL"
+            print(f"[{status}] {name}", flush=True)
+            if not ok:
+                failures.append(name)
+                print("---- output ----")
+                print(out[-3000:])
+                print("----------------", flush=True)
+                if fatal:
+                    raise BootFailure(name)
 
-        # The process is up before the listener is: Go's crypto/rand blocks until
-        # the kernel CSPRNG is seeded, which a guest with no entropy source only
-        # reaches minutes into boot (18.06 logged "crng init done" at 263 s).
-        # Poll for the answer instead of spending a fixed handful of retries on
-        # it, and report the wait when it never arrives.
-        # The loop's outcome has to be recorded, not just its duration: echoing
-        # WAITED=<n> on every path made the assertion textually true for a
-        # gateway that never answered - the one thing a 25-minute boot proves,
-        # passing silently. `ok=0` before the loop and `ok=1` on the break
-        # distinguish "answered after waiting" from "gave up", and the check
-        # names both.
-        ok, out = ser.command(
-            "i=0; ok=0; while [ $i -lt 60 ]; do "
-            "wget -qO- http://127.0.0.1:%s/health 2>/dev/null "
-            "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
-            "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % args.port,
-            "#", 300)
-        check("gateway answers /health",
-              ok and "OK=1" in out, out)
+        try:
+            # --- boot to a root shell ---
+            # boot_and_wait already drove the console to a root shell (or a login
+            # prompt it answered) and consumed that match, so there is nothing left
+            # to wait for here — re-waiting was the double-wait bug that made this
+            # always fail. Report the result the handshake captured.
+            check("boot to root shell" + accel_note, boot_ok, boot_out, fatal=True)
+            # Flush anything left from the boot banner so the first command's
+            # wait('#') cannot match a stale prompt and return before it has run.
+            with ser.lock:
+                ser.buf = b""
+            # A root shell appears ~6 s into boot, while procd has not finished
+            # /etc/rc.d/S10boot: config_generate has not written /etc/config/network
+            # yet, so `uci set network.lan...` answers "Entry not found" and every
+            # edit below is silently dropped, leaving no br-lan and an unroutable
+            # guest. Wait for the boot to actually finish before touching the
+            # config, and treat a prompt that never gets there as a boot failure
+            # rather than walking the rest of the sequence against a half-booted
+            # system.
+            ready = False
+            deadline = time.time() + CMD_TIMEOUT
+            while time.time() < deadline:
+                _, probe_out = ser.command(
+                    "uci -q get network.lan >/dev/null 2>&1 && "
+                    "ip link show br-lan >/dev/null 2>&1; echo READY=$?", "#", 30)
+                if "READY=0" in probe_out:
+                    ready = True
+                    break
+                time.sleep(3)
+            check("guest finishes boot initialization", ready, probe_out, fatal=True)
 
-        # --- UCI config was created by postinst ---
-        ok, out = ser.command("uci get 9router-go.main.port", "#")
-        check("uci config present",
-              ok and last_line(out).strip().isdigit(), out)
-
-        # --- the helper scripts run without error ---
-        ok, out = ser.command("9router-go-backup save >/dev/null 2>&1; echo rc=$?", "#")
-        check("9router-go-backup save", ok and "rc=0" in out, out)
-
-        # status reports the current registry, and nothing is registered yet —
-        # the feed add below is what registers it. The documented answer to that
-        # state is the "not registered" message plus rc=1, so asserting rc=0
-        # tested an intent the tool never had.
-        ok, out = ser.command("9router-go-feed status 2>&1; echo rc=$?", "#")
-        check("9router-go-feed status reports the unregistered state",
-              ok and "not registered" in out and "rc=1" in out, out)
-
-        # --- LuCI package installs and the Lua tree lands ---
-        luci_size = os.path.getsize(luci)
-        ok, out = ser.command(
-            f"wget -O /tmp/luci.ipk http://10.0.2.2:{http_port}/"
-            f"luci-app-9router-go_{args.version}_all.ipk >/dev/null 2>&1; "
-            "echo SZ=$(wc -c </tmp/luci.ipk)", "#")
-        got = re.search(r"SZ=(\d+)", out)
-        check("fetch luci ipk",
-              got is not None and int(got.group(1)) == luci_size, out)
-
-        ok, out = ser.command("opkg install /tmp/luci.ipk", "#")
-        check("opkg install luci-app-9router-go",
-              ok and "Collected errors" not in out and "Configuring luci-app-9router-go" in out, out)
-
-        ok, out = ser.command(
-            "test -f /usr/lib/lua/luci/controller/9router-go.lua; echo rc=$?", "#")
-        got = re.search(r"rc=(\d+)", out)
-        # The echo trap that made the DATADIR_OK check above unfalsifiable:
-        # `&& echo LUCI_OK` prints a marker this very command line already
-        # contains, so the assertion passed with the Lua tree missing. The
-        # exit status of `test` is the fact the check is about.
-        check("luci controller installed",
-              got is not None and got.group(1) == "0", out)
-
-        # --- the postinst logged the install ---
-        ok, out = ser.command("logread | grep -c '9router-go: installed'", "#")
-        check("postinst logged the install",
-              ok and last_line(out).strip() != "0", out)
-        # --- the documented update path: feed add, opkg update, reinstall ---
-        # Everything above installs from a file path, which bypasses the feed
-        # entirely: the Packages index, the URL layout `9router-go-feed add`
-        # builds, and opkg's own resolution are never exercised. The feed needs
-        # the architecture directory under the served root, and /tmp/gw.ipk came
-        # from the arch dir directly, so serve the parent on its own port.
-        feed_root = os.path.dirname(os.path.abspath(args.ipk_dir))
-        feed_port = free_port()
-        serve_dir(feed_root, feed_port)
-        ok, out = ser.command(
-            f"9router-go-feed add http://10.0.2.2:{feed_port}; echo rc=$?", "#")
-        check("9router-go-feed add", ok and "rc=0" in out, out)
-        # The verdict, not a window over it. `2>&1 | tail -5` let opkg's
-        # fully-buffered stdout flush after the unbuffered stderr had already
-        # gone down the pipe, which moved the whole error summary out of the
-        # last five lines (measured on 18.06.9 and 23.05.5: opkg update exits 1
-        # on the unsigned feed's .sig 404, and the piped text ends on the
-        # stock telephony lines). Absence of an error string in a five-line
-        # window is not a verdict, so the update runs observed instead: the
-        # guest's own record that it read the served index — the Downloading
-        # line for the feed port and opkg's list-cache line for it, both
-        # spelled the same on the two releases this CI boots — and its exit
-        # status. The drop itself is what opkg does with an unsigned feed by
-        # decision, so the status is recorded, not asserted.
-        ok, out = ser.command(
-            "opkg update 2>&1; echo OPKGUPD_RC=$?", "#", 300)
-        got = re.search(r"OPKGUPD_RC=(\d+)", out)
-        check("opkg update reads the served feed",
-              ok and got is not None
-              and f"Downloading http://10.0.2.2:{feed_port}/" in out
-              and "Updated list of available packages in /var/opkg-lists/9router-go" in out,
-              out)
-        # The generated secret must survive an upgrade: postinst only generates
-        # one when the option is empty, and a reinstall that minted a new secret
-        # would invalidate every dashboard session on the device.
-        ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
-        secret_before = last_line(out).strip() if ok else ""
-        ok, out = ser.command(
-            "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_before = last_line(out).strip() if ok else "?"
-        # opkg 2022 — 22.03 and later, 23.05.5 included — verifies
-        # Packages.sig and discards a list that has none: measured on 23.05.5,
-        # where the feed fetch returns 200 for Packages.gz, 404 for
-        # Packages.sig, opkg logs "Signature file download failed. Remove wrong
-        # Signature file.", /var/opkg-lists stays empty and `opkg install
-        # <name>` answers "Unknown package". Setting `option check_signature 0`
-        # does not change any of that on that image, measured the same way.
-        # The feed is unsigned by decision, so record what this opkg does with
-        # it rather than assert a working upgrade on every release.
-        # The decisive test is remove-then-install-by-name: while the package is
-        # installed opkg answers from its own record ("is up to date"), so a
-        # feed that served nothing looks healthy.
-        ser.command("opkg remove 9router-go 2>&1 | tail -2", "#", 300)
-        ok, out = ser.command("opkg install 9router-go 2>&1", "#", 900)
-        if "Configuring 9router-go" in out:
-            # The served feed is the only place this install can have come
-            # from: the package was removed two commands above, so `opkg
-            # install 9router-go` resolves the name against the list `opkg
-            # update` fetched from the URL `9router-go-feed add` wrote. Read
-            # the guest's own record instead of passing `True` as the
-            # condition, which no guest output could ever fail — an index
-            # naming another build (a stale Filename, a Version from the
-            # previous release, a Size that does not match the .ipk) printed
-            # "Configuring 9router-go" just the same and still reported PASS,
-            # so the documented update path was never actually proven.
-            ok2, rec = ser.command(
-                "opkg list-installed 9router-go", "#", 120)
-            check("opkg installs 9router-go from the feed",
-                  ok and ok2 and "9router-go" in rec and args.version in rec,
-                  out + "\n" + rec)
-        else:
-            check("this opkg drops the unsigned feed (no Packages.sig)",
-                  ok and "Unknown package '9router-go'" in out, out)
-            # postinst idempotency is still worth pinning: reinstall from the
-            # file the suite fetched, which runs the same postinst a feed
-            # download would have.
+            # The combined image is 98 MB with ~80 MB free, while the package binary
+            # is 50 MB and postinst keeps a second runtime copy of it under the data
+            # dir. Both copies do not fit on the rootfs: `cp` fails with "No space
+            # left on device", postinst falls back to the read-only package binary
+            # and every later lifecycle assertion runs against a degraded install.
+            # The data dir is the only tree that needs the room, so mount it on a
+            # tmpfs sized for the copy; the install tree still goes to flash, which
+            # is what the package has to prove.
+            # A marker the command itself prints cannot fail: the guest's tty
+            # echoes every byte sent to the serial console, and command() strips
+            # only its own completion token out of the returned text, so
+            # `"DATADIR_OK" in out` is satisfied by the echo of this very line and
+            # a failed mount walks the rest of the suite into a degraded install.
+            # Assert the chain's exit status, the way the INSTALL_RC and
+            # NETCFG_RC checks below do.
             ok, out = ser.command(
-                "opkg install /tmp/gw.ipk 2>&1 | tail -4", "#", 900)
-            check("a reinstall from file still runs postinst",
-                  ok and "Configuring 9router-go" in out, out)
-            # The install by name is unreachable on both images CI boots
-            # (measured on 18.06.9 and 23.05.5: an unsigned list is dropped
-            # and `opkg install <name>` answers "Unknown package", with and
-            # without `option check_signature 0`), so the served feed is
-            # proved the way the guest can prove it — by reading back, over
-            # the URL `9router-go-feed add` registered, the index opkg itself
-            # fetched. Nothing else in CI reads the served feed: `go test`
-            # compares the local Packages file with the local .ipk files, and
-            # an index that names another build only shows up in front of a
-            # router, as "the feed installs the wrong package". Both images
-            # take this branch, so this is the assertion that actually runs.
-            arch = os.path.basename(os.path.abspath(args.ipk_dir))
-            ok, idx = ser.command(
-                f"wget -qO- http://10.0.2.2:{feed_port}/{arch}/Packages",
+                "mkdir -p /opt && mount -t tmpfs -o size=256M tmpfs /opt "
+                "&& echo DATADIR_OK; echo DATADIR_RC=$?", "#")
+            got = re.search(r"DATADIR_RC=(\d+)", out)
+            check("guest has room for the runtime copy",
+                  got is not None and got.group(1) == "0", out, fatal=True)
+
+            # The stock image holds br-lan at 192.168.1.1/24, so the slirp network
+            # the packages are served over (10.0.2.0/24, host gateway 10.0.2.2) is
+            # unreachable. Adding the address ad-hoc is not enough: fw4 still binds
+            # the lan zone to 192.168.1.0/24 and rejects the foreign source with
+            # "Operation not permitted" (wget RC=4). Move the LAN interface onto the
+            # slirp subnet through uci so the zone, the address and the default
+            # route all agree.
+            ok, out = ser.command(
+                "uci set network.lan.ipaddr='10.0.2.15' && "
+                "uci set network.lan.netmask='255.255.255.0' && "
+                "uci set network.lan.gateway='10.0.2.2' && "
+                "uci set network.lan.dns='10.0.2.3' && "
+                "uci commit network; echo NETCFG_RC=$?; "
+                "/etc/init.d/network restart >/dev/null 2>&1; "
+                "sleep 5; echo NETDONE; ip -4 addr show br-lan", "#")
+            # Split on the marker so the echoed command line cannot satisfy this,
+            # and require the uci chain to have reported success: chaining the
+            # edits with `;` previously let four failed `uci set` calls still pass
+            # as long as the address happened to show up later.
+            netcfg_rc = re.search(r"NETCFG_RC=(\d+)", out)
+            check("guest moves its LAN onto the slirp network",
+                  netcfg_rc is not None and netcfg_rc.group(1) == "0"
+                  and "10.0.2.15" in out.split("NETDONE")[-1], out, fatal=True)
+
+            # --- install the gateway package ---
+            # Assert the transfer by byte size: a check that only looks for the
+            # file name matches the echoed command line and passes on a truncated
+            # or 404 body, which then fails later as a malformed package.
+            gw_size = os.path.getsize(ipk)
+            ok, out = ser.command(
+                f"wget -O /tmp/gw.ipk http://10.0.2.2:{http_port}/"
+                f"9router-go_{args.version}_x86_64.ipk >/dev/null 2>&1; "
+                "echo SZ=$(wc -c </tmp/gw.ipk)", "#", 300)
+            got = re.search(r"SZ=(\d+)", out)
+            check("fetch gateway ipk over slirp",
+                  got is not None and int(got.group(1)) == gw_size, out)
+
+            # Extracting a 21 MB package on an emulated CPU is slow, and the marker
+            # makes the result observable: a bare `opkg install` can return on a
+            # stale prompt with no output, which then looks like a silent success.
+            ok, out = ser.command("opkg install /tmp/gw.ipk 2>&1; "
+                                  "echo INSTALL_RC=$?", "#", timeout=300)
+            got = re.search(r"INSTALL_RC=(\d+)", out)
+            check("opkg install 9router-go",
+                  got is not None and got.group(1) == "0", out)
+
+            # --- the service must actually run ---
+            # procd's status line is the single word the init script prints; a bare
+            # \d+ would match the "9router" in the echoed command and pass without
+            # the service, and "is running" never matches what busybox prints.
+            ok, out = ser.command_retry(
+                "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
+            check("init.d status reports running", ok, out)
+
+            # The process is up before the listener is: Go's crypto/rand blocks until
+            # the kernel CSPRNG is seeded, which a guest with no entropy source only
+            # reaches minutes into boot (18.06 logged "crng init done" at 263 s).
+            # Poll for the answer instead of spending a fixed handful of retries on
+            # it, and report the wait when it never arrives.
+            # The loop's outcome has to be recorded, not just its duration: echoing
+            # WAITED=<n> on every path made the assertion textually true for a
+            # gateway that never answered - the one thing a 25-minute boot proves,
+            # passing silently. `ok=0` before the loop and `ok=1` on the break
+            # distinguish "answered after waiting" from "gave up", and the check
+            # names both.
+            ok, out = ser.command(
+                "i=0; ok=0; while [ $i -lt 60 ]; do "
+                "wget -qO- http://127.0.0.1:%s/health 2>/dev/null "
+                "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
+                "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % args.port,
                 "#", 300)
-            check("the served feed's index names this build",
-                  ok and f"Filename: 9router-go_{args.version}_x86_64.ipk" in idx
-                  and f"Version: {args.version}" in idx,
-                  "install output: %r\nserved index: %r" % (out[:200], idx[-500:]))
-        ok, out = ser.command(
-            "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_after = last_line(out).strip() if ok else "?"
-        check("a reinstall keeps exactly one probe cron line",
-              cron_after == "1" and cron_before == "1",
-              f"before={cron_before!r} after={cron_after!r}")
-        # --- the scheduled-backup cron entry, read the way a router gets it:
-        # the boot path (`start_service`, through a restart), not the verb an
-        # operator types. The suite asserted the probe line above and this line
-        # never, so a boot-time install that quietly wrote nothing stayed green
-        # - which is exactly how the broken install survived until an operator
-        # noticed. `off` is the shipped default, so the count must be zero
-        # before anything is set.
-        ok, out = ser.command(
-            "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_default = last_line(out).strip() if ok else "?"
-        check("the default (off) schedule installs no backup cron line",
-              backup_cron_default == "0",
-              f"count={backup_cron_default!r}")
-        ser.command("uci set 9router-go.main.backup_schedule=daily; "
-                    "uci commit 9router-go", "#")
-        ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
-        ok, out = ser.command(
-            "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_set = last_line(out).strip() if ok else "?"
-        check("a daily schedule installs exactly one backup cron line",
-              backup_cron_set == "1", f"count={backup_cron_set!r}")
-        # Turning the schedule off must remove the line: an operator who turned
-        # the scheduled backup off is not left with a cron entry nobody asked
-        # for, and this is the only place that removal is proven end to end.
-        ser.command("uci set 9router-go.main.backup_schedule=off; "
-                    "uci commit 9router-go", "#")
-        ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
-        ok, out = ser.command(
-            "grep -c 9router-go-backup /etc/crontabs/root", "#")
-        backup_cron_off = last_line(out).strip() if ok else "?"
-        check("schedule=off removes the backup cron line",
-              backup_cron_off == "0", f"count={backup_cron_off!r}")
-        ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
-        secret_after = last_line(out).strip() if ok else ""
-        check("a reinstall keeps the generated JWT secret",
-              secret_before != "" and secret_before == secret_after,
-              f"before={len(secret_before)} chars, after={len(secret_after)} chars")
-        ok, out = ser.command_retry(
-            "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
-        check("the service is running after a reinstall", ok, out)
-        # --- open_lan: the LAN rule is added and removed by a restart ---
-        ser.command("uci set 9router-go.main.open_lan=1; uci commit 9router-go", "#")
-        ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
-        ok, out = ser.command(
-            "uci show firewall | grep -c 9router-go-allow-lan", "#")
-        check("open_lan=1 adds one LAN rule",
-              ok and last_line(out).strip() == "1", out)
-        ser.command("uci set 9router-go.main.open_lan=0; uci commit 9router-go", "#")
-        ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
-        ok, out = ser.command(
-            "uci show firewall | grep -c 9router-go-allow-lan", "#")
-        check("open_lan=0 removes it again",
-              ok and last_line(out).strip() == "0", out)
-        # --- removal leaves no daemon, no cron line, no rule, and the database ---
-        # luci-app-9router-go Depends on the gateway, so it has to be removed
-        # first or opkg refuses with a dependency error.
-        ser.command("opkg remove luci-app-9router-go 2>&1 | tail -2", "#")
-        ok, out = ser.command("opkg remove 9router-go 2>&1; echo REMOVE_RC=$?", "#", 300)
-        # The exit status cannot carry this one: busybox opkg answers 0 both
-        # for a real removal and for "No packages removed." (measured on
-        # 18.06.9 and 23.05.5), and the absence of an error string says
-        # nothing either — a remove that removed nothing passes it. The
-        # success line is the observable, the way the install checks above
-        # read "Configuring <package>".
-        check("opkg remove 9router-go",
-              ok and "Removing package 9router-go" in out
-              and "Collected errors" not in out, out)
-        ok, out = ser.command(
-            f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; echo rc=$?", "#")
-        check("removal stops the gateway",
-              "rc=0" not in last_line(out), out)
-        ok, out = ser.command(
-            "grep -q 9router-go-healthcheck /etc/crontabs/root; echo rc=$?", "#")
-        check("removal clears the probe cron entry",
-              "rc=1" in last_line(out), out)
-        ok, out = ser.command(
-            "uci show firewall | grep -c 9router-go-allow-lan", "#")
-        check("removal clears the LAN rule",
-              ok and last_line(out).strip() == "0", out)
-        ok, out = ser.command(
-            "test -f /opt/9router/db/data.sqlite; echo rc=$?", "#")
-        got = re.search(r"rc=(\d+)", out)
-        # The same echo trap as the two checks above: `&& echo DBKEPT` names
-        # a marker the console echo of the command carries whether or not the
-        # database survived, so docs/OPENWRT.md's "a database left in place"
-        # was an assertion that could not fail. Read the exit status.
-        check("removal keeps the database",
-              got is not None and got.group(1) == "0", out)
+            check("gateway answers /health",
+                  ok and "OK=1" in out, out)
 
-    except BootFailure:
-        # The summary below reports the failure and exits non-zero; this handler
-        # exists so the `finally` teardown runs and control reaches the summary
-        # instead of unwinding out of main with no report.
-        pass
+            # --- UCI config was created by postinst ---
+            ok, out = ser.command("uci get 9router-go.main.port", "#")
+            check("uci config present",
+                  ok and last_line(out).strip().isdigit(), out)
 
+            # --- the helper scripts run without error ---
+            ok, out = ser.command("9router-go-backup save >/dev/null 2>&1; echo rc=$?", "#")
+            check("9router-go-backup save", ok and "rc=0" in out, out)
+
+            # status reports the current registry, and nothing is registered yet —
+            # the feed add below is what registers it. The documented answer to that
+            # state is the "not registered" message plus rc=1, so asserting rc=0
+            # tested an intent the tool never had.
+            ok, out = ser.command("9router-go-feed status 2>&1; echo rc=$?", "#")
+            check("9router-go-feed status reports the unregistered state",
+                  ok and "not registered" in out and "rc=1" in out, out)
+
+            # --- LuCI package installs and the Lua tree lands ---
+            luci_size = os.path.getsize(luci)
+            ok, out = ser.command(
+                f"wget -O /tmp/luci.ipk http://10.0.2.2:{http_port}/"
+                f"luci-app-9router-go_{args.version}_all.ipk >/dev/null 2>&1; "
+                "echo SZ=$(wc -c </tmp/luci.ipk)", "#")
+            got = re.search(r"SZ=(\d+)", out)
+            check("fetch luci ipk",
+                  got is not None and int(got.group(1)) == luci_size, out)
+
+            ok, out = ser.command("opkg install /tmp/luci.ipk", "#")
+            check("opkg install luci-app-9router-go",
+                  ok and "Collected errors" not in out and "Configuring luci-app-9router-go" in out, out)
+
+            ok, out = ser.command(
+                "test -f /usr/lib/lua/luci/controller/9router-go.lua; echo rc=$?", "#")
+            got = re.search(r"rc=(\d+)", out)
+            # The echo trap that made the DATADIR_OK check above unfalsifiable:
+            # `&& echo LUCI_OK` prints a marker this very command line already
+            # contains, so the assertion passed with the Lua tree missing. The
+            # exit status of `test` is the fact the check is about.
+            check("luci controller installed",
+                  got is not None and got.group(1) == "0", out)
+
+            # --- the postinst logged the install ---
+            ok, out = ser.command("logread | grep -c '9router-go: installed'", "#")
+            check("postinst logged the install",
+                  ok and last_line(out).strip() != "0", out)
+            # --- the documented update path: feed add, opkg update, reinstall ---
+            # Everything above installs from a file path, which bypasses the feed
+            # entirely: the Packages index, the URL layout `9router-go-feed add`
+            # builds, and opkg's own resolution are never exercised. The feed needs
+            # the architecture directory under the served root, and /tmp/gw.ipk came
+            # from the arch dir directly, so serve the parent on its own port.
+            feed_root = os.path.dirname(os.path.abspath(args.ipk_dir))
+            feed_port = free_port()
+            serve_dir(feed_root, feed_port)
+            ok, out = ser.command(
+                f"9router-go-feed add http://10.0.2.2:{feed_port}; echo rc=$?", "#")
+            check("9router-go-feed add", ok and "rc=0" in out, out)
+            # The verdict, not a window over it. `2>&1 | tail -5` let opkg's
+            # fully-buffered stdout flush after the unbuffered stderr had already
+            # gone down the pipe, which moved the whole error summary out of the
+            # last five lines (measured on 18.06.9 and 23.05.5: opkg update exits 1
+            # on the unsigned feed's .sig 404, and the piped text ends on the
+            # stock telephony lines). Absence of an error string in a five-line
+            # window is not a verdict, so the update runs observed instead: the
+            # guest's own record that it read the served index — the Downloading
+            # line for the feed port and opkg's list-cache line for it, both
+            # spelled the same on the two releases this CI boots — and its exit
+            # status. The drop itself is what opkg does with an unsigned feed by
+            # decision, so the status is recorded, not asserted.
+            ok, out = ser.command(
+                "opkg update 2>&1; echo OPKGUPD_RC=$?", "#", 300)
+            got = re.search(r"OPKGUPD_RC=(\d+)", out)
+            check("opkg update reads the served feed",
+                  ok and got is not None
+                  and f"Downloading http://10.0.2.2:{feed_port}/" in out
+                  and "Updated list of available packages in /var/opkg-lists/9router-go" in out,
+                  out)
+            # The generated secret must survive an upgrade: postinst only generates
+            # one when the option is empty, and a reinstall that minted a new secret
+            # would invalidate every dashboard session on the device.
+            ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
+            secret_before = last_line(out).strip() if ok else ""
+            ok, out = ser.command(
+                "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
+            cron_before = last_line(out).strip() if ok else "?"
+            # opkg 2022 — 22.03 and later, 23.05.5 included — verifies
+            # Packages.sig and discards a list that has none: measured on 23.05.5,
+            # where the feed fetch returns 200 for Packages.gz, 404 for
+            # Packages.sig, opkg logs "Signature file download failed. Remove wrong
+            # Signature file.", /var/opkg-lists stays empty and `opkg install
+            # <name>` answers "Unknown package". Setting `option check_signature 0`
+            # does not change any of that on that image, measured the same way.
+            # The feed is unsigned by decision, so record what this opkg does with
+            # it rather than assert a working upgrade on every release.
+            # The decisive test is remove-then-install-by-name: while the package is
+            # installed opkg answers from its own record ("is up to date"), so a
+            # feed that served nothing looks healthy.
+            ser.command("opkg remove 9router-go 2>&1 | tail -2", "#", 300)
+            ok, out = ser.command("opkg install 9router-go 2>&1", "#", 900)
+            if "Configuring 9router-go" in out:
+                # The served feed is the only place this install can have come
+                # from: the package was removed two commands above, so `opkg
+                # install 9router-go` resolves the name against the list `opkg
+                # update` fetched from the URL `9router-go-feed add` wrote. Read
+                # the guest's own record instead of passing `True` as the
+                # condition, which no guest output could ever fail — an index
+                # naming another build (a stale Filename, a Version from the
+                # previous release, a Size that does not match the .ipk) printed
+                # "Configuring 9router-go" just the same and still reported PASS,
+                # so the documented update path was never actually proven.
+                ok2, rec = ser.command(
+                    "opkg list-installed 9router-go", "#", 120)
+                check("opkg installs 9router-go from the feed",
+                      ok and ok2 and "9router-go" in rec and args.version in rec,
+                      out + "\n" + rec)
+            else:
+                check("this opkg drops the unsigned feed (no Packages.sig)",
+                      ok and "Unknown package '9router-go'" in out, out)
+                # postinst idempotency is still worth pinning: reinstall from the
+                # file the suite fetched, which runs the same postinst a feed
+                # download would have.
+                ok, out = ser.command(
+                    "opkg install /tmp/gw.ipk 2>&1 | tail -4", "#", 900)
+                check("a reinstall from file still runs postinst",
+                      ok and "Configuring 9router-go" in out, out)
+                # The install by name is unreachable on both images CI boots
+                # (measured on 18.06.9 and 23.05.5: an unsigned list is dropped
+                # and `opkg install <name>` answers "Unknown package", with and
+                # without `option check_signature 0`), so the served feed is
+                # proved the way the guest can prove it — by reading back, over
+                # the URL `9router-go-feed add` registered, the index opkg itself
+                # fetched. Nothing else in CI reads the served feed: `go test`
+                # compares the local Packages file with the local .ipk files, and
+                # an index that names another build only shows up in front of a
+                # router, as "the feed installs the wrong package". Both images
+                # take this branch, so this is the assertion that actually runs.
+                arch = os.path.basename(os.path.abspath(args.ipk_dir))
+                ok, idx = ser.command(
+                    f"wget -qO- http://10.0.2.2:{feed_port}/{arch}/Packages",
+                    "#", 300)
+                check("the served feed's index names this build",
+                      ok and f"Filename: 9router-go_{args.version}_x86_64.ipk" in idx
+                      and f"Version: {args.version}" in idx,
+                      "install output: %r\nserved index: %r" % (out[:200], idx[-500:]))
+            ok, out = ser.command(
+                "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
+            cron_after = last_line(out).strip() if ok else "?"
+            check("a reinstall keeps exactly one probe cron line",
+                  cron_after == "1" and cron_before == "1",
+                  f"before={cron_before!r} after={cron_after!r}")
+            # --- the scheduled-backup cron entry, read the way a router gets it:
+            # the boot path (`start_service`, through a restart), not the verb an
+            # operator types. The suite asserted the probe line above and this line
+            # never, so a boot-time install that quietly wrote nothing stayed green
+            # - which is exactly how the broken install survived until an operator
+            # noticed. `off` is the shipped default, so the count must be zero
+            # before anything is set.
+            ok, out = ser.command(
+                "grep -c 9router-go-backup /etc/crontabs/root", "#")
+            backup_cron_default = last_line(out).strip() if ok else "?"
+            check("the default (off) schedule installs no backup cron line",
+                  backup_cron_default == "0",
+                  f"count={backup_cron_default!r}")
+            ser.command("uci set 9router-go.main.backup_schedule=daily; "
+                        "uci commit 9router-go", "#")
+            ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
+            ok, out = ser.command(
+                "grep -c 9router-go-backup /etc/crontabs/root", "#")
+            backup_cron_set = last_line(out).strip() if ok else "?"
+            check("a daily schedule installs exactly one backup cron line",
+                  backup_cron_set == "1", f"count={backup_cron_set!r}")
+            # Turning the schedule off must remove the line: an operator who turned
+            # the scheduled backup off is not left with a cron entry nobody asked
+            # for, and this is the only place that removal is proven end to end.
+            ser.command("uci set 9router-go.main.backup_schedule=off; "
+                        "uci commit 9router-go", "#")
+            ser.command("/etc/init.d/9router-go restart; sleep 2", "#", 120)
+            ok, out = ser.command(
+                "grep -c 9router-go-backup /etc/crontabs/root", "#")
+            backup_cron_off = last_line(out).strip() if ok else "?"
+            check("schedule=off removes the backup cron line",
+                  backup_cron_off == "0", f"count={backup_cron_off!r}")
+            ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
+            secret_after = last_line(out).strip() if ok else ""
+            check("a reinstall keeps the generated JWT secret",
+                  secret_before != "" and secret_before == secret_after,
+                  f"before={len(secret_before)} chars, after={len(secret_after)} chars")
+            ok, out = ser.command_retry(
+                "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
+            check("the service is running after a reinstall", ok, out)
+            # --- open_lan: the LAN rule is added and removed by a restart ---
+            ser.command("uci set 9router-go.main.open_lan=1; uci commit 9router-go", "#")
+            ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
+            ok, out = ser.command(
+                "uci show firewall | grep -c 9router-go-allow-lan", "#")
+            check("open_lan=1 adds one LAN rule",
+                  ok and last_line(out).strip() == "1", out)
+            ser.command("uci set 9router-go.main.open_lan=0; uci commit 9router-go", "#")
+            ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
+            ok, out = ser.command(
+                "uci show firewall | grep -c 9router-go-allow-lan", "#")
+            check("open_lan=0 removes it again",
+                  ok and last_line(out).strip() == "0", out)
+            # --- removal leaves no daemon, no cron line, no rule, and the database ---
+            # luci-app-9router-go Depends on the gateway, so it has to be removed
+            # first or opkg refuses with a dependency error.
+            ser.command("opkg remove luci-app-9router-go 2>&1 | tail -2", "#")
+            ok, out = ser.command("opkg remove 9router-go 2>&1; echo REMOVE_RC=$?", "#", 300)
+            # The exit status cannot carry this one: busybox opkg answers 0 both
+            # for a real removal and for "No packages removed." (measured on
+            # 18.06.9 and 23.05.5), and the absence of an error string says
+            # nothing either — a remove that removed nothing passes it. The
+            # success line is the observable, the way the install checks above
+            # read "Configuring <package>".
+            check("opkg remove 9router-go",
+                  ok and "Removing package 9router-go" in out
+                  and "Collected errors" not in out, out)
+            ok, out = ser.command(
+                f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; echo rc=$?", "#")
+            check("removal stops the gateway",
+                  "rc=0" not in last_line(out), out)
+            ok, out = ser.command(
+                "grep -q 9router-go-healthcheck /etc/crontabs/root; echo rc=$?", "#")
+            check("removal clears the probe cron entry",
+                  "rc=1" in last_line(out), out)
+            ok, out = ser.command(
+                "uci show firewall | grep -c 9router-go-allow-lan", "#")
+            check("removal clears the LAN rule",
+                  ok and last_line(out).strip() == "0", out)
+            ok, out = ser.command(
+                "test -f /opt/9router/db/data.sqlite; echo rc=$?", "#")
+            got = re.search(r"rc=(\d+)", out)
+            # The same echo trap as the two checks above: `&& echo DBKEPT` names
+            # a marker the console echo of the command carries whether or not the
+            # database survived, so docs/OPENWRT.md's "a database left in place"
+            # was an assertion that could not fail. Read the exit status.
+            check("removal keeps the database",
+                  got is not None and got.group(1) == "0", out)
+
+        except BootFailure:
+            # The summary below reports the failure and exits non-zero; this handler
+            # exists so the `finally` teardown runs and control reaches the summary
+            # instead of unwinding out of main with no report.
+            pass
+
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            # launch() tees QEMU's stderr to a file, and the only readers were the
+            # KVM -> TCG retry: a QEMU that dies mid-suite or a bad image reported
+            # serial output alone. Close the handle here so the tail below reads
+            # everything QEMU wrote, on the success path as well as the failure.
+            qemu_err_fh.close()
+
+        print("\n==== summary ====", flush=True)
+        if failures:
+            print(f"FAILED: {len(failures)} check(s): {', '.join(failures)}")
+            print("\n---- last serial output ----")
+            print(ser.dump()[-4000:])
+            # The diagnosis for a failure that never reached the guest lives in
+            # QEMU's stderr — a drive that cannot open, a bad accelerator, a
+            # truncated image — and serial alone cannot show it.
+            print("\n---- qemu stderr ----")
+            try:
+                print(open(qemu_err_path).read()[-2000:])
+            except OSError as err:
+                print(f"(qemu stderr unreadable: {err})")
+            sys.exit(1)
+        print("ALL CHECKS PASSED")
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        # launch() tees QEMU's stderr to a file, and the only readers were the
-        # KVM -> TCG retry: a QEMU that dies mid-suite or a bad image reported
-        # serial output alone. Close the handle here so the tail below reads
-        # everything QEMU wrote, on the success path as well as the failure.
-        qemu_err_fh.close()
-
-    print("\n==== summary ====", flush=True)
-    if failures:
-        print(f"FAILED: {len(failures)} check(s): {', '.join(failures)}")
-        print("\n---- last serial output ----")
-        print(ser.dump()[-4000:])
-        # The diagnosis for a failure that never reached the guest lives in
-        # QEMU's stderr — a drive that cannot open, a bad accelerator, a
-        # truncated image — and serial alone cannot show it.
-        print("\n---- qemu stderr ----")
-        try:
-            print(open(qemu_err_path).read()[-2000:])
-        except OSError as err:
-            print(f"(qemu stderr unreadable: {err})")
-        sys.exit(1)
-    print("ALL CHECKS PASSED")
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
