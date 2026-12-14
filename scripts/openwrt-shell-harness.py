@@ -2684,6 +2684,31 @@ def main():
              and not os.path.exists(record),
              "lines: %r, record: %r" % (lines, text_of(record)))
 
+        # 4f. the removal built `grep -v -e "^$old_dir/db$"` from the operator's
+        # own path, and a dot in a data_dir is a regex any-character: a recorded
+        # /mnt/a.b matched the hand-written /mnt/axb/db keep line too, so a
+        # data_dir that moved deleted another directory's keep entry. The write
+        # path already matched literally (grep -qxF); the removal now does the
+        # same, and the fixture is the dot-dir beside its one-character sibling.
+        d = fresh_pkg("pkg-data.dot")
+        sibling = sh_path(d).replace(".dot", "xdot")
+        write(pkg_sysupgrade,
+              "# files sysupgrade must keep\n%s/db\n%s/uploads\n%s/db\n"
+              % (sh_path(d), sh_path(d), sibling), 0o644)
+        write(record, "%s\n" % sh_path(d), 0o644)
+        d2 = os.path.join(tmp, "data-dot-moved")
+        os.makedirs(d2, exist_ok=True)
+        run_rows(["main.data_dir=" + sh_path(d2), "main.port=20130",
+                  "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a dot in the old data_dir spares the sibling keep line",
+             lines.count(sh_path(d) + "/db") == 0
+             and lines.count(sh_path(d) + "/uploads") == 0
+             and lines.count(sibling + "/db") == 1
+             and lines.count(sh_path(d2) + "/db") == 1
+             and lines.count(sh_path(d2) + "/uploads") == 1,
+             "lines: %r" % (lines,))
+
         # 5. `opkg upgrade` keeps the old service running until the new one
         # starts; prerm must not stop it, and must not start removing things
         # postinst is about to rewrite.
