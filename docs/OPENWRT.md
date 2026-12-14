@@ -353,9 +353,12 @@ it rc.common falls back to procd's own status, which answers `running` for any
 instance ubus still knows — including one whose process has exited, which is
 exactly the window `9router-go-backup` creates while it copies the database.
 
-procd respawns a crashed process up to 5 times per hour and then stops trying, so
-a binary that cannot start does not fill the log. A process that stays alive but
-stops answering is caught by the health check, which is installed automatically:
+procd restarts a crashed process at five-second intervals for as long as it keeps
+crashing, so a binary that cannot start cannot stay down — but it also cannot
+quietly give up: the restart loop is what the health check's throttle and the
+port, host and mem_limit clamps exist to prevent, because the log fills either
+way. A process that stays alive but stops answering is caught by the health
+check, which is installed automatically:
 
 ```sh
 uci get 9router-go.main.healthcheck          # 1 (default) or 0
