@@ -447,7 +447,6 @@ func TestRefusesAnEmptyPackagingAsset(t *testing.T) {
 		t.Errorf("loadAssets on the shipped tree = %v, want no error", err)
 	}
 }
-
 // copyAssetsTree makes a writable copy of the packaging directory, so a case
 // can truncate one file without touching the tree every other test reads.
 func copyAssetsTree(t *testing.T, src, dst string) {
@@ -475,6 +474,80 @@ func copyAssetsTree(t *testing.T, src, dst string) {
 	}); err != nil {
 		t.Fatalf("copy %s to %s: %v", src, dst, err)
 	}
+
+// TestRejectsAnArchNamedTwice pins the silent overwrite. -arch is append-only
+// and the list is sorted then packed as given, so two entries with the same
+// name build twice into the same <out>/<arch>/ directory: the second .ipk
+// overwrites the first and the last Packages rewrite hides the fact, so the
+// shipped package can carry the other target's binary while the earlier
+// validation already passed for a file that is gone.
+func TestRejectsAnArchNamedTwice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		arches []archTarget
+		ok     bool
+	}{
+		{
+			name: "the same architecture named twice",
+			arches: []archTarget{
+				{arch: "aarch64_generic", bin: "linux-arm64"},
+				{arch: "aarch64_generic", bin: "linux-arm64"},
+			},
+		},
+		{
+			name: "the same architecture from two paths",
+			arches: []archTarget{
+				{arch: "x86_64", bin: "linux-amd64"},
+				{arch: "x86_64", bin: "copy-of-linux-amd64"},
+			},
+		},
+		{
+			name: "distinct names sharing one binary",
+			arches: []archTarget{
+				{arch: "aarch64_generic", bin: "linux-arm64"},
+				{arch: "aarch64_cortex-a53", bin: "linux-arm64"},
+			},
+			ok: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name string, data []byte) string {
+				path := filepath.Join(dir, name)
+				if err := os.WriteFile(path, data, 0o755); err != nil {
+					t.Fatalf("write %s: %v", name, err)
+				}
+				return path
+			}
+			arches := make([]archTarget, len(tc.arches))
+			for i, a := range tc.arches {
+				payload := fakeBinary
+				if strings.HasPrefix(a.arch, "aarch64") {
+					payload = fakeArmBinary
+				}
+				arches[i] = archTarget{arch: a.arch, bin: write(a.bin, payload)}
+			}
+			out := t.TempDir()
+			err := run("1.9.14", out, assetsDir(t), "", arches)
+			if !tc.ok {
+				if err == nil {
+					t.Fatalf("run(-arch %v) built the feed; a repeated name overwrites its own package", tc.arches)
+				}
+				if !strings.Contains(err.Error(), "given twice") {
+					t.Errorf("run(-arch %v) = %v, want an error naming the repeat", tc.arches, err)
+				}
+				if entries, _ := os.ReadDir(out); len(entries) != 0 {
+					t.Errorf("a refused build wrote %d entries; the output dir must stay empty", len(entries))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("run(-arch %v) = %v, want a build", tc.arches, err)
+			}
+		})
+	}
+}
+
 }
 
 func TestIpkArchiveLayout(t *testing.T) {
