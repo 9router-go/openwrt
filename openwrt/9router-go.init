@@ -347,6 +347,16 @@ start_service() {
 		# removes it rather than leaving the reconcile for a start that
 		# never happens.
 		firewall_disallow_lan
+		# The two cron entries are owned by this script, not by the
+		# process: the early return skipped both syncs, so a gateway
+		# disabled with `option enabled 0` kept its health probe (running
+		# once a minute against a service that is deliberately down) and
+		# its scheduled backup (rewriting /etc/9router-go/backup forever).
+		# Remove both here, the same way postinst removes them, so
+		# disabled is a state and not a gap between two starts.
+		sync_cron 0
+		sync_backup_cron 0
+		warn_cron_absent
 		return 0
 	fi
 
