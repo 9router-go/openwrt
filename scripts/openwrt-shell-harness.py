@@ -2145,6 +2145,31 @@ def main():
              os.path.exists(out + "-wal")
              and open(out + "-wal").read() == "frames-from-a-killed-process\n",
              "wal: %r" % (os.path.exists(out + "-wal"),))
+        # 8a'. the lock's mkdir-to-printf window. mkdir publishes the lock,
+        # but the holder's pid is written after it, so a second run in that
+        # window reads an empty pid file, calls the pid dead and steals a
+        # live lock — two copies then interleave on one target and the
+        # loser's EXIT trap removes the winner's lock. The docs promise the
+        # lock records its holder's pid: a missing or empty pid file is an
+        # unnamed live holder, and the answer is to back off, exit 0, and
+        # leave the target and the lock untouched for the holder that is
+        # still writing its pid.
+        os.makedirs(lock_dir)
+        write(out, "target-of-the-running-copy\n", 0o644)
+        write(out + "-wal", "frames-of-the-running-copy\n", 0o644)
+        r = run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        case("a lock with no pid file backs off and touches nothing",
+             r.returncode == 0
+             and open(out).read() == "target-of-the-running-copy\n"
+             and open(out + "-wal").read() == "frames-of-the-running-copy\n"
+             and os.path.isdir(lock_dir)
+             and "not starting" in r.stderr,
+             "exit %d, out %r, wal %r, lock left: %r, stderr %r" % (
+                 r.returncode, open(out).read(), open(out + "-wal").read(),
+                 os.path.isdir(lock_dir), r.stderr[-200:]))
+        # The holder owns that lock; clear it so the cases below still reach
+        # the copy path.
+        shutil.rmtree(lock_dir, ignore_errors=True)
         # b. save does not leave a -wal from an earlier backup behind
         os.remove(db_file + "-wal")
         run([sh, bk_path, "save", out], helper_env, cwd=tmp)
