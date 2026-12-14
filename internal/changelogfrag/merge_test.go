@@ -190,6 +190,33 @@ func TestMerge(t *testing.T) {
 	})
 }
 
+// A missed fragment after a release is the documented reason to fold the same
+// tag a second time. A second `## [tag]` heading makes the release page's awk
+// extractor stop at the second heading, so the first section's entries vanish
+// from the notes without a trace.
+func TestMergeFoldsIntoAnAlreadyReleasedTag(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		"CHANGELOG.md":           "# Changelog\n\n## [v1.9.10] - 2026-11-01\n\n- first entry\n\n## [v1.9.9] - 2026-10-01\n\n- initial\n",
+		".changes/220-missed.md": "### missed fragment",
+	})
+
+	got, err := Merge(root, "v1.9.10", mergeTime)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+
+	if n := strings.Count(got, "## [v1.9.10]"); n != 1 {
+		t.Fatalf("heading count = %d, want 1:\n%s", n, got)
+	}
+	assertOrder(t, got, []string{
+		"## [v1.9.10] - 2026-11-01",
+		"- first entry",
+		"### missed fragment",
+		"## [v1.9.9] - 2026-10-01",
+		"- initial",
+	})
+}
+
 func TestApplyMerge(t *testing.T) {
 	t.Run("consumes the fragments it inlined", func(t *testing.T) {
 		root := newRepo(t, map[string]string{
