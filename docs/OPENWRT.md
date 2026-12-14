@@ -139,7 +139,14 @@ because this package ships `/lib/upgrade/keep.d/9router-go` naming
 `/opt/9router/db` and `/opt/9router/uploads`. Without that drop-in OpenWrt's
 default keep set (`/lib/upgrade/keep.d/base-files-essential` plus a
 commented-out `/etc/sysupgrade.conf`) names nothing this package owns, and the
-database would be discarded on every flash. The drop-in is static, so a custom
+database would be discarded on every flash. The same file names
+`/etc/9router-go/runtime-version` and `/etc/9router-go/sysupgrade-data-dir`,
+the two small files the package needs back. `/etc/9router-go` itself is not
+listed: sysupgrade stages its keep list in `/tmp`, which is RAM, and the
+directory also holds `backup/`, which `9router-go-backup` fills with up to
+`backup_keep` (7 by default) timestamped database copies plus the manual save
+— the largest thing the package writes on flash, and a scheduled copy is
+reproducible with `9router-go-backup save`. The drop-in is static, so a custom
 `data_dir` outside `/opt/9router` is instead appended to
 `/etc/sysupgrade.conf`; when that file is absent on a minimal image, postinst
 warns with the two lines to add, because without them nothing keeps the
@@ -572,9 +579,12 @@ holds, is treated as the default `7`, exactly like the port and the
 made busybox arithmetic wrap `total - keep` to a positive number, so the
 rotation's early return never fired and every scheduled copy was deleted.
 
-`/etc/9router-go` survives sysupgrade with "keep settings", so the default backup
-location comes back after the flash. Copy the file off the device before
-overwriting the firmware anyway.
+`9router-go-backup` writes its scheduled copies to
+`/etc/9router-go/backup/`, which is **not** in the sysupgrade keep list: the
+backup is staged in `/tmp`, which is RAM, and up to `backup_keep` database
+copies plus the manual save is more than a small router can tar. Copy the
+backups off the device before flashing if you want them, and run
+`9router-go-backup save` on the new firmware to recreate the default location.
 
 The gateway runs SQLite in WAL mode, so a `data.sqlite-wal` file can sit beside
 the database holding transactions that have not been checkpointed into it yet.

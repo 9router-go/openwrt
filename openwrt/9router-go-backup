@@ -16,8 +16,11 @@
 # $BACKUP_DIR/data-<YYYYMMDD-HHMM>.sqlite and then prunes to the
 # `backup_keep` newest copies. `restore` reads any of them.
 #
-# /etc/9router-go is listed in this package's keep.d drop-in, so the default
-# backup location survives a firmware upgrade that keeps settings.
+# Only the two small files the package needs back under /etc/9router-go are
+# listed in keep.d (runtime-version and sysupgrade-data-dir), so $BACKUP_DIR
+# does not survive a firmware upgrade that keeps settings: sysupgrade stages
+# its keep list in /tmp, which is RAM, and up to `backup_keep` database copies
+# is more than a small router can tar.
 #
 # Requires OpenWrt 18.06 or later. Only busybox applets are used: no pgrep (left
 # out of many 18.06 builds), no sqlite3, no gzip.
