@@ -334,6 +334,18 @@ def run(cmd, env, cwd=None):
     return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True)
 
 
+def text_of(path):
+    """A file's text, or None when it is not there.
+
+    A case that reads a file the shipped script may not have written — the
+    crontab table on an image with no cron package — has to report a named
+    FAIL and keep the summary. `open()` instead ends the whole run in a
+    traceback before the summary prints, and a crash that skips the summary
+    costs more than the case it took with it.
+    """
+    return open(path).read() if os.path.exists(path) else None
+
+
 def sections(db):
     out = {}
     if not os.path.exists(db):
@@ -867,8 +879,8 @@ def main():
         r = start(0, "20131", healthcheck='')
         table = os.path.join(crontab_dir, "root")
         case("an empty healthcheck still installs the probe line",
-             "9router-go-healthcheck" in open(table).read(),
-             "crontab: %r" % (open(table).read(),))
+             "9router-go-healthcheck" in (text_of(table) or ""),
+             "crontab: %r" % (text_of(table),))
         for label, res in (("enabled", start(0, "20131", enabled='')),
                            ("auto_update", start(0, "20131", auto_update='')),
                            ("healthcheck", start(0, "20131", healthcheck=''))):
@@ -1223,8 +1235,8 @@ def main():
         lines = owned("healthcheck")
         case("sync_cron 1 is idempotent", len(lines) == 1, "lines: %r" % (lines,))
         case("sync_cron keeps the operator's own cron jobs",
-             "operator-job" in open(crontab).read(), "operator job lost")
-        table = open(crontab).read()
+             "operator-job" in (text_of(crontab) or ""), "operator job lost")
+        table = text_of(crontab) or ""
         case("sync_cron keeps an operator line that only mentions a helper",
              "9router-go-backup --verify" in table
              and "9router-go-healthcheck | logger" in table,
@@ -2712,9 +2724,6 @@ def main():
             # keep the plain recording stub.
             text = text.replace(sh_path(initd_stub), sh_path(initd_pkg))
             return text
-
-        def text_of(path):
-            return open(path).read() if os.path.exists(path) else None
 
         postinst_text = retarget_pkg(open(os.path.join(src, "postinst")).read())
         prerm_text = retarget_pkg(open(os.path.join(src, "prerm")).read())
