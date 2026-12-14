@@ -204,6 +204,8 @@ uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
 uci set 9router-go.main.log_format='text'   # only text/json are exported; anything else keeps the gateway's own default
 uci set 9router-go.main.log_file=''         # empty = stdout, which procd pipes into logd
+# only a whole number 1..1024 is exported; 0 (default) and any other value export nothing (see JSON body limit)
+uci set 9router-go.main.max_json_body_mb='0'
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
 uci commit 9router-go
 /etc/init.d/9router-go restart
@@ -452,6 +454,31 @@ A fresh install and an upgraded install both start with `nofile_limit=4096`
 from the packaged default, so an existing install picks up the raised limit on
 its first restart after `opkg upgrade`. Setting the option to `0` restores the
 system default (1024 on most images).
+
+## JSON body limit
+
+```sh
+uci set 9router-go.main.max_json_body_mb='64'   # MiB, 0 = gateway default (10)
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway buffers a whole JSON request body before it parses it, so the
+ceiling is a memory bound, not a politeness one. `max_json_body_mb` is
+exported as `MAX_JSON_BODY_SIZE_MB`, and it is the only ceiling an operator
+has here: OpenWrt runs the service with no env and no `.env` file, so a
+deployment whose largest request bodies exceed the default 10 MiB got a hard
+`413` with no supported override.
+
+The gateway reads a whole number of MiB between 1 and 1024 and treats
+anything else as a boot failure, so the service mirrors that bound: a usable
+value is exported, and a typo — `abc`, `0`, `2000`, a 20-digit number —
+exports nothing and leaves a line in the log naming it, which keeps the worst
+outcome at "the gateway's own ceiling still applies". `0` is the packaged
+default and means "the gateway's own ceiling", so it is as silent as an
+absent option. The media endpoints (`/audio/transcriptions`,
+`/videos/generations`) carry a separate, larger limit of their own and are
+not governed by this option.
 
 ## LAN firewall
 

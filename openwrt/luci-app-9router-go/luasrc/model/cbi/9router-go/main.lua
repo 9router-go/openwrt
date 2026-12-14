@@ -555,6 +555,17 @@ o:value("json", "json")
 o.default = "text"
 o.rmempty = false
 
+-- The JSON body ceiling. The gateway reads MAX_JSON_BODY_SIZE_MB as a
+-- first-class key and treats anything outside 1..1024 MiB as a boot
+-- failure, so on OpenWrt — where no .env and no environment file exist —
+-- this field is the only way to raise the default 10 MiB for an operator
+-- whose largest request bodies exceed it. The same bound is enforced here
+-- and again at the export, so a typo can never fail the boot.
+o = s:option(Value, "max_json_body_mb", translate("JSON body limit (MiB)"),
+	translate("Largest JSON request body the gateway buffers. The gateway reads 1-1024 and fails to start on anything else, so a value outside that range exports nothing and is logged. 0 keeps the gateway's own 10 MiB."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+
 -- The session secret. postinst fills it once from /dev/urandom at install
 -- time and the gateway uses it to sign dashboard sessions; rotating it
 -- invalidates every open session, which is the point of offering it here —

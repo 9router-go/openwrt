@@ -145,6 +145,10 @@ start_service() {
 	local backup_schedule backup_time
 	local trust_proxy trusted_proxies
 	local auto_update_interval_hours expanded
+	# Read beside the other opt-in exports, not with the options above: this
+	# is its only consumer, and the export block is the one place that
+	# decides what the gateway sees.
+	local max_json_body_mb
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -294,6 +298,32 @@ start_service() {
 	if [ -n "$log_file" ]; then
 		procd_set_param env LOG_FILE="$log_file"
 	fi
+	# The gateway reads MAX_JSON_BODY_SIZE_MB as a first-class key and treats
+	# anything outside 1..1024 MiB as a boot failure, so an operator typo is a
+	# procd respawn loop — and on OpenWrt there is no other way to set it: no
+	# .env and no environment file exist here. The bound is mirrored (the
+	# length test bounds the parse first, the way port, mem_limit and
+	# nofile_limit below do), and the export only carries a value the gateway
+	# accepts, so the worst a typo can do is keep the gateway's own 10 MiB
+	# ceiling and leave a line in the log saying which value was refused. 0 is
+	# the packaged default and means "the gateway's own ceiling", so it is as
+	# silent as an absent option.
+	config_get max_json_body_mb main max_json_body_mb '0'
+	case "$max_json_body_mb" in
+		''|0) ;;
+		*[!0-9]*)
+			logger -t "$NAME" "max_json_body_mb '$max_json_body_mb' is not a whole number of MiB, exporting nothing"
+			;;
+		*)
+			if [ "${#max_json_body_mb}" -gt 4 ] ||
+				[ "$max_json_body_mb" -lt 1 ] ||
+				[ "$max_json_body_mb" -gt 1024 ]; then
+				logger -t "$NAME" "max_json_body_mb $max_json_body_mb is outside 1-1024, exporting nothing"
+			else
+				procd_set_param env MAX_JSON_BODY_SIZE_MB="$max_json_body_mb"
+			fi
+			;;
+	esac
 	if [ "$auto_update" -eq 1 ]; then
 		procd_set_param env AUTO_UPDATE="true"
 	else
