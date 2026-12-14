@@ -1828,3 +1828,54 @@ func TestBuildArtifactNamesMatchTheDocs(t *testing.T) {
 		t.Errorf("%s names `ipk-packages` as an uploaded artifact; %s uploads one artifact per release (`ipk-<release>`), and `ipk-packages` is only the directory release.yml merges them into", operatorDocPath, buildWorkflowPath)
 	}
 }
+
+// TestTextFilesEndWithOneNewline ratchets the POSIX text files other tools
+// append to. `bump-version.sh` wrote VERSION with `echo -n` and control.in
+// never carried one; both are files a human or a script extends by adding a
+// line, and control.in's last line is `License: MIT`, so a one-line hand
+// append produced `License: MITMaintainer: …` and ipkbuild's readMetadata
+// kept the wrong field. The rule is the smallest one that cannot be gotten
+// around by accident: non-empty, exactly one trailing newline, no CR.
+//
+// The named files are the ones a reader would not think to include, plus
+// every top-level openwrt/ script, so a new file in that directory is
+// ratcheted the day it lands.
+func TestTextFilesEndWithOneNewline(t *testing.T) {
+	root := filepath.Join("..", "..")
+	rel := []string{"VERSION", "version.json", "openwrt/control.in", "CHANGELOG.md"}
+	listed := make(map[string]bool, len(rel))
+	for _, r := range rel {
+		listed[r] = true
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "openwrt"))
+	if err != nil {
+		t.Fatalf("read openwrt/: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if r := filepath.Join("openwrt", e.Name()); !listed[r] {
+			rel = append(rel, r)
+		}
+	}
+
+	for _, r := range rel {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(r)))
+		if err != nil {
+			t.Errorf("read %s: %v", r, err)
+			continue
+		}
+		text := string(data)
+		switch {
+		case text == "":
+			t.Errorf("%s is empty", r)
+		case strings.HasSuffix(text, "\r"):
+			t.Errorf("%s ends with a CR: a CRLF line ending is not a POSIX text file", r)
+		case !strings.HasSuffix(text, "\n"):
+			t.Errorf("%s has no final newline: an appended line continues the last one (control.in's `License: MIT` swallows the next field)", r)
+		case strings.HasSuffix(text, "\n\n"):
+			t.Errorf("%s ends with a blank line: exactly one trailing newline, not two", r)
+		}
+	}
+}

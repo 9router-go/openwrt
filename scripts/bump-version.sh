@@ -46,8 +46,11 @@ fi
 
 echo "Bumping version to $NEW_VER ..."
 
-# 1. VERSION file (single source for every build and test)
-echo -n "$NEW_VER" > VERSION
+# 1. VERSION file (single source for every build and test). The trailing
+#    newline is part of the file: `echo -n` left VERSION without one, and
+#    every tool that appends to it (an editor's save, a here-doc redirect)
+#    then has to guess. `printf '%s\n'` writes it once, always.
+printf '%s\n' "$NEW_VER" > VERSION
 echo "  -> VERSION"
 
 # 2. version.json — the stable manifest. Left untouched for an experimental
