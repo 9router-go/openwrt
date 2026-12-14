@@ -21,6 +21,15 @@ if [ -z "$data_dir" ]; then
 	data_dir="$DEFAULT_DATA_DIR"
 	uci -q set 9router-go.main.data_dir="$data_dir"
 fi
+# A trailing slash is not part of the path: '/opt/9router/' used to read as a
+# custom directory, so the keep pair was written as '/opt/9router//db' beside
+# the keep.d drop-in, the record held a non-default value, and the next install
+# with a plain '/opt/9router' found the two dirs different and churned another
+# pair. Strip every trailing slash; the length guard keeps a lone '/' from being
+# stripped to the empty string the branch above owns.
+while [ "${#data_dir}" -gt 1 ] && [ "${data_dir%/}" != "$data_dir" ]; do
+	data_dir="${data_dir%/}"
+done
 
 # A random secret generated once. Every branch is a busybox applet that is
 # present in a default build; an image that ships none of them leaves the option
