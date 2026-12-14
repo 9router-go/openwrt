@@ -1659,13 +1659,108 @@ func TestResolveTarEpoch(t *testing.T) {
 	}
 }
 
-// buildWorkflowPath and operatorDocPath are the two files the artifact-name
-// ratchet reads: the workflow that uploads the build artifacts, and the
-// operator reference that tells a reader which one to download.
+// buildWorkflowPath, releaseWorkflowPath and operatorDocPath are the files
+// the workflow ratchets read: the job that uploads the build artifacts, the
+// job that publishes a release, and the operator reference that tells a
+// reader which artifact to download.
 var (
-	buildWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "build-ipk.yml")
-	operatorDocPath   = filepath.Join("..", "..", "docs", "OPENWRT.md")
+	buildWorkflowPath   = filepath.Join("..", "..", ".github", "workflows", "build-ipk.yml")
+	releaseWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "release.yml")
+	operatorDocPath     = filepath.Join("..", "..", "docs", "OPENWRT.md")
 )
+
+// TestReleaseNotesExtractorReturnsTheTaggedSection runs the awk program the
+// release job uses to lift one section out of CHANGELOG.md. A `v*` tag push
+// reaches the release action only through it: the step is `set -euo
+// pipefail`, so a program awk refuses kills the step and the whole release.
+//
+// The tag-matching program was written inside a double-quoted shell string
+// with the bracket double-escaped. The shell rewrites a double-quoted
+// program — it halves the backslashes and expands `$TAG` into the regexp
+// text — so the program awk receives names a literal `$TAG` instead of the
+// tag and matches nothing. The `[Unreleased]` extractor beside it is
+// single-quoted and correct, which is exactly why review misses this one.
+func TestReleaseNotesExtractorReturnsTheTaggedSection(t *testing.T) {
+	workflow, err := os.ReadFile(releaseWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", releaseWorkflowPath, err)
+	}
+	// The notes step only: the `[Unreleased]` extractor lives in the same
+	// block and would answer for a whole-file grep.
+	step := stepText(string(workflow), "- name: Build the release notes")
+	if step == "" {
+		t.Fatalf("%s has no 'Build the release notes' step; the notes a v* tag publishes are built there", releaseWorkflowPath)
+	}
+	line := ""
+	for _, l := range strings.Split(step, "\n") {
+		if strings.Contains(l, "awk") && strings.Contains(l, "CHANGELOG.md") &&
+			strings.Contains(l, "$TAG") {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("no awk line in the notes step reads CHANGELOG.md with $TAG; the notes for a v* tag would fall back to raw commit subjects")
+	}
+	// The program as awk receives it. Single quotes pass every byte through;
+	// double quotes do not, which is the defect under test.
+	quote := "\""
+	if strings.Contains(line, "-v tag=") {
+		quote = "'"
+	}
+	i := strings.Index(line, "awk ")
+	if i < 0 {
+		t.Fatalf("no awk invocation in: %s", line)
+	}
+	rest := line[i:]
+	k := strings.Index(rest, quote)
+	if k < 0 {
+		t.Fatalf("the awk program is quoted with neither ' nor \" in: %s", line)
+	}
+	prog := rest[k+1:]
+	j := strings.Index(prog, quote)
+	if j < 0 {
+		t.Fatalf("unterminated %s quote in: %s", quote, line)
+	}
+	prog = prog[:j]
+	if quote == "\"" {
+		prog = strings.ReplaceAll(prog, "\\\\", "\\")
+	}
+	fixture := "## [v1.9.16]\n\n- an older entry\n\n## [v1.9.17]\n\n" +
+		"- the 1.9.17 entry\n- its second line\n\n## [v1.9.18]\n\n- a later entry\n"
+	changelog := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	if err := os.WriteFile(changelog, []byte(fixture), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	out, err := exec.Command("awk", "-v", "tag=v1.9.17", prog, changelog).Output()
+	if err != nil {
+		t.Fatalf("awk %q over the fixture: %v", prog, err)
+	}
+	for _, want := range []string{"- the 1.9.17 entry", "- its second line"} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("the release notes do not carry %q (got %q); with a double-quoted, $TAG-expanded program the regexp matches no heading and every v* tag push publishes raw commit subjects instead", want, out)
+		}
+	}
+	for _, unwanted := range []string{"- an older entry", "- a later entry", "## [v1.9.16]"} {
+		if bytes.Contains(out, []byte(unwanted)) {
+			t.Errorf("the release notes leak %q from another section: %q", unwanted, out)
+		}
+	}
+}
+
+// stepText slices one `run:` block out of a workflow file, so a ratchet
+// reads the step it is about and not its neighbours.
+func stepText(workflow, header string) string {
+	start := strings.Index(workflow, header)
+	if start < 0 {
+		return ""
+	}
+	rest := workflow[start:]
+	if next := strings.Index(rest[1:], "- name:"); next >= 0 {
+		return rest[:next+1]
+	}
+	return rest
+}
 
 // TestBuildArtifactNamesMatchTheDocs pins the artifact name the operator is
 // told to download against the name the build workflow actually uploads. The

@@ -129,7 +129,13 @@ jobs:
           TAG="${{ needs.verify.outputs.tag }}"
           NOTES=""
           if [ -f CHANGELOG.md ]; then
-            NOTES="$(awk "/^## \\[$TAG\\]/{flag=1; next} /^## \\[/{flag=0} flag" CHANGELOG.md)"
+            # Single-quoted, with the tag passed as data: a program inside
+            # double quotes is rewritten by the shell — the bracket escapes
+            # are halved and $TAG is expanded into the regexp text — so awk
+            # either refuses the program or matches no heading, and under
+            # `set -euo pipefail` the release dies before it publishes. `-v`
+            # is the one way a value reaches a program untouched.
+            NOTES="$(awk -v tag="$TAG" 'index($0, "## [" tag "]") == 1 {flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md)"
           fi
           if [ -z "$NOTES" ] && [ -f CHANGELOG.md ]; then
             NOTES="$(awk '/^## \[Unreleased\]/{flag=1; next} /^## \[/{flag=0} flag' CHANGELOG.md)"
