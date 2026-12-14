@@ -70,10 +70,14 @@ sysup_record="$STATE_DIR/sysupgrade-data-dir"
 # conf_write replaces the file in place (cat into it, not mv over
 # it) so the mode and the inode - and therefore any editor's watch on it - stay
 # what they were. grep -v on a missing file prints nothing and exits 2, so the
-# `|| :` is the success path there.
+# `|| :` is the success path there. The patterns are literal paths matched
+# fixed and whole-line: a data_dir is operator input, and as a regex a dot in
+# '/mnt/a.b' matches any byte, so the removal used to delete a sibling
+# directory's keep line ('/mnt/axb/db') that the literal write path had just
+# refused to touch. Read and write now agree about what a path is.
 conf_write() {
 	conf_tmp=/etc/sysupgrade.conf.9router-go.tmp
-	grep -v -e "$1" -e "$2" /etc/sysupgrade.conf > "$conf_tmp" 2>/dev/null || : > "$conf_tmp"
+	grep -vxF -e "$1" -e "$2" /etc/sysupgrade.conf > "$conf_tmp" 2>/dev/null || : > "$conf_tmp"
 	cat "$conf_tmp" > /etc/sysupgrade.conf 2>/dev/null || { rm -f "$conf_tmp"; return 0; }
 	rm -f "$conf_tmp"
 }
@@ -85,7 +89,7 @@ if [ -f "$sysup_record" ]; then
 	old_dir=$(cat "$sysup_record" 2>/dev/null)
 	if [ -n "$old_dir" ] && [ "$old_dir" != "$data_dir" ] && [ -f /etc/sysupgrade.conf ]; then
 		if grep -qxF "$old_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
-			conf_write "^$old_dir/db$" "^$old_dir/uploads$"
+			conf_write "$old_dir/db" "$old_dir/uploads"
 			logger -t 9router-go "removed the stale $old_dir keep entries: data_dir is now $data_dir"
 		fi
 	fi
@@ -126,7 +130,7 @@ elif [ -f "$sysup_record" ]; then
 	# and its entries are both stale.
 	old_dir=$(cat "$sysup_record" 2>/dev/null)
 	if [ -n "$old_dir" ] && [ -f /etc/sysupgrade.conf ]; then
-		conf_write "^$old_dir/db$" "^$old_dir/uploads$"
+		conf_write "$old_dir/db" "$old_dir/uploads"
 		logger -t 9router-go "removed $old_dir from /etc/sysupgrade.conf: data_dir is the default"
 	fi
 	rm -f "$sysup_record"
