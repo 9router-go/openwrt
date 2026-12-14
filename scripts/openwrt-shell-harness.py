@@ -539,7 +539,8 @@ def main():
 
         def _injected(port, open_lan, mem_limit=0, nofile_limit=4096, log_level='info',
                       log_file='', log_format='text',
-                      trust_proxy='0', trusted_proxies='',
+                      trust_proxy='0', trust_cloudflare='0',
+                      trusted_proxies='',
                       auto_update_interval_hours='0', host='',
                       healthcheck='1', backup_schedule='off',
                       backup_time='03:30',
@@ -561,6 +562,7 @@ def main():
                 "CFG_backup_time=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
+                "CFG_trust_cloudflare=%s\n"
                 "CFG_trusted_proxies=%s\n"
                 "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
@@ -571,6 +573,7 @@ def main():
                                            healthcheck, shquote(backup_schedule),
                                            shquote(backup_time),
                                            open_lan, trust_proxy,
+                                           trust_cloudflare,
                                            shquote(trusted_proxies),
                                            shquote(auto_update_interval_hours),
                                            mem_limit, nofile_limit)
@@ -580,7 +583,8 @@ def main():
         # so every caller below must forward it or the override is dropped.
         def start(open_lan, port, mem_limit=0, nofile_limit=4096, log_level='info',
                   log_file='', log_format='text',
-                  trust_proxy='0', trusted_proxies='',
+                  trust_proxy='0', trust_cloudflare='0',
+                  trusted_proxies='',
                   auto_update_interval_hours='0', host='',
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
                   enabled='1', auto_update='0', data_dir=None,
@@ -595,7 +599,8 @@ def main():
                                               sh_path(default_data_dir))
             injected = _injected(port, open_lan, mem_limit, nofile_limit,
                                  log_level, log_file, log_format,
-                                 trust_proxy, trusted_proxies,
+                                 trust_proxy, trust_cloudflare,
+                                 trusted_proxies,
                                  auto_update_interval_hours, host,
                                  healthcheck, backup_schedule, backup_time,
                                  enabled, auto_update, data_dir)
@@ -762,6 +767,21 @@ def main():
              "env TRUST_PROXY=true" in r.procd
              and "env TRUSTED_PROXIES=10.0.0.0/8" in r.procd,
              "procd params: %r" % (r.procd,))
+        # TRUST_CLOUDFLARE is a third switch the gateway reads on its own: an
+        # operator terminating at Cloudflare has no other way to set it, and a
+        # package that never exported it made the gateway's own support
+        # unreachable. Same shape as the other two — off by default, exported
+        # as the string the gateway compares against.
+        r = start(0, "20131", trust_cloudflare='1')
+        case("trust_cloudflare=1 becomes TRUST_CLOUDFLARE",
+             "env TRUST_CLOUDFLARE=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", trust_cloudflare='0')
+        case("trust_cloudflare=0 exports nothing",
+             "TRUST_CLOUDFLARE" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("trust_cloudflare=0 does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 4e. AUTO_UPDATE_INTERVAL_HOURS is the operator-set check cadence,
         # and its default is the gateway's own interval. The gateway parses
         # the value with a plain integer parse and applies that default when
