@@ -2811,6 +2811,28 @@ def main():
                        sh_path(d) + "/uploads"],
              "lines: %r" % (lines,))
 
+        # 4e. the append was gated on the db path alone, so a conf that already held
+        # half the pair never gained the other half: the flash kept the database
+        # and lost every uploaded logo, and no later install repaired it because
+        # the db line was still present. Each path is appended on its own, and
+        # the fixture is the file with only the db entry.
+        d = fresh_pkg("pkg-data-sysupgrade-half")
+        write(pkg_sysupgrade,
+              "# files sysupgrade must keep\n%s/db\n" % sh_path(d), 0o644)
+        run_pkg(postinst_text, [], d)
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a half-present keep pair gains the missing uploads line",
+             lines.count(sh_path(d) + "/db") == 1
+             and lines.count(sh_path(d) + "/uploads") == 1,
+             "lines: %r" % (lines,))
+        # And a second install over the complete pair appends neither half again.
+        run_pkg(postinst_text, [], d)
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a complete keep pair is not appended twice",
+             lines.count(sh_path(d) + "/db") == 1
+             and lines.count(sh_path(d) + "/uploads") == 1,
+             "lines: %r" % (lines,))
+
         # 4c. when the data_dir moves, the keep entries move with it and the old
         # pair leaves. Before this, postinst only ever appended: a data_dir that
         # moved from one mount to another, or back to the default, left the old

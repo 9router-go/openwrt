@@ -107,7 +107,8 @@ if [ "$data_dir" != "$DEFAULT_DATA_DIR" ]; then
 		echo "that a firmware upgrade discards the database:"
 		echo "  echo '$data_dir/db' >> /etc/sysupgrade.conf"
 		echo "  echo '$data_dir/uploads' >> /etc/sysupgrade.conf"
-	elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
+elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null ||
+		! grep -qxF "$data_dir/uploads" /etc/sysupgrade.conf 2>/dev/null; then
 		# An append lands where the file ends, not where a line ends: a
 		# /etc/sysupgrade.conf whose last line carries no newline (an
 		# operator's editor, or a script that wrote it with printf '%s') gets
@@ -118,7 +119,16 @@ if [ "$data_dir" != "$DEFAULT_DATA_DIR" ]; then
 		if [ -s /etc/sysupgrade.conf ] && [ -n "$(tail -c 1 /etc/sysupgrade.conf)" ]; then
 			printf '\n' >> /etc/sysupgrade.conf
 		fi
-		printf '%s\n' "$data_dir/db" "$data_dir/uploads" >> /etc/sysupgrade.conf
+		# Per path, not per pair: gating the append on the db path alone left
+		# the uploads line unwritten on a box where half the pair already
+		# existed — the flash kept the database and lost every uploaded logo,
+		# and no later install repaired it because the db line was still
+		# present. Each path is checked and appended on its own, so a
+		# half-written pair is completed and a complete one is untouched.
+		for keep_path in "$data_dir/db" "$data_dir/uploads"; do
+			grep -qxF "$keep_path" /etc/sysupgrade.conf 2>/dev/null ||
+				printf '%s\n' "$keep_path" >> /etc/sysupgrade.conf
+		done
 		printf '%s\n' "$data_dir" > "$sysup_record" 2>/dev/null || true
 		logger -t 9router-go "added $data_dir to /etc/sysupgrade.conf so sysupgrade keeps it"
 	else
