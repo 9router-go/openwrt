@@ -863,7 +863,7 @@ def main():
                  and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
-        logged = (open(logger_file).read()
+        url_logged = (open(logger_file).read()
                   if os.path.exists(logger_file) else "")
         case("a refused max_json_body_mb is logged, naming the value",
              "2000" in logged and "abc" in logged
@@ -875,10 +875,10 @@ def main():
              and "max_json_body_mb 0 " not in logged,
              "logger: %r" % (logged,))
         case("a refused base_url is logged, naming the value",
-             "192.168.1.1 " in logged
-             and ("carries a byte an origin may not" in logged
-                  or "is not an http(s) origin" in logged),
-             "logger: %r" % (logged,))
+             "192.168.1.1 " in url_logged
+             and ("carries a byte an origin may not" in url_logged
+                  or "is not an http(s) origin" in url_logged),
+             "logger: %r" % (url_logged,))
         # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
         # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
         # of the two is present, and trusting those headers is what lets a
