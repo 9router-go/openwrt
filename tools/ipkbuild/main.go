@@ -627,10 +627,10 @@ func buildMainPackage(version, ipkArch, binPath string, bin []byte, a assets, ma
 			"The dashboard is embedded in the binary and served on the configured port.",
 	}
 	controlTar, _, err := tarGz([]tarEntry{
-		{name: "./control", mode: 0o644, data: []byte(meta.control())},
+		{name: "./control", mode: 0o644, data: withVersion([]byte(meta.control()), version)},
 		{name: "./postinst", mode: 0o755, data: withVersion(a.content["/control/postinst"], version)},
-		{name: "./prerm", mode: 0o755, data: a.content["/control/prerm"]},
-		{name: "./conffiles", mode: 0o644, data: []byte("/etc/config/9router-go\n")},
+		{name: "./prerm", mode: 0o755, data: withVersion(a.content["/control/prerm"], version)},
+		{name: "./conffiles", mode: 0o644, data: withVersion([]byte("/etc/config/9router-go\n"), version)},
 	})
 	if err != nil {
 		return pkg{}, err
@@ -671,9 +671,9 @@ func buildLuciPackage(version string, a assets, maintainer, license string) (pkg
 			"gateway, without opening the gateway's own dashboard on another port.",
 	}
 	controlTar, _, err := tarGz([]tarEntry{
-		{name: "./control", mode: 0o644, data: []byte(meta.control())},
-		{name: "./postinst", mode: 0o755, data: a.content["/control/luci-postinst"]},
-		{name: "./postrm", mode: 0o755, data: a.content["/control/luci-postrm"]},
+		{name: "./control", mode: 0o644, data: withVersion([]byte(meta.control()), version)},
+		{name: "./postinst", mode: 0o755, data: withVersion(a.content["/control/luci-postinst"], version)},
+		{name: "./postrm", mode: 0o755, data: withVersion(a.content["/control/luci-postrm"], version)},
 	})
 	if err != nil {
 		return pkg{}, err
@@ -706,7 +706,10 @@ func ownerOf(dest string) pkgOwner {
 }
 
 // withVersion substitutes the package version into a script. postinst needs it
-// to tell an opkg upgrade (which must win) from a same-version reinstall.
+// to tell an opkg upgrade (which must win) from a same-version reinstall. Every
+// control-archive member goes through it, not postinst alone: a member added
+// later that wants the version would otherwise ship the literal placeholder,
+// and nothing downstream can tell that from a working install.
 func withVersion(script []byte, version string) []byte {
 	return bytes.ReplaceAll(script, []byte("@VERSION@"), []byte(version))
 }

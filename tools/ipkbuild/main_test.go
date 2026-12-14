@@ -2505,6 +2505,91 @@ func untarGzWithHeaders(t *testing.T, blob []byte) map[string]tar.Header {
 // the package installs, the service never starts, and nothing says why. The
 // message names the member and both modes, because the fix is one line in the
 // mode table in loadAssets.
+// copyTree replicates a directory tree, preserving file modes, so a test can
+// stage packaging assets it may safely modify.
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+}
+
+// TestVersionPlaceholderIsSubstitutedInEveryControlMember pins the placeholder
+// across both control archives. withVersion used to cover the main package's
+// postinst alone, so a prerm or the LuCI postinst that wanted the version would
+// ship the literal token — and a leaked placeholder is what AGENTS.md's landmine
+// table names, because nothing downstream fails on it. The packaging tree is
+// copied to a temp dir and the placeholder is appended to both scripts, which
+// is the shape a future edit would produce; the table then reads every control
+// member of both packages.
+func TestVersionPlaceholderIsSubstitutedInEveryControlMember(t *testing.T) {
+	staged := t.TempDir()
+	if err := copyTree(assetsDir(t), staged); err != nil {
+		t.Fatalf("stage the packaging assets: %v", err)
+	}
+	for _, rel := range []string{"prerm", "luci-app-9router-go/postinst"} {
+		path := filepath.Join(staged, filepath.FromSlash(rel))
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatalf("open %s for append: %v", rel, err)
+		}
+		if _, err := fmt.Fprintf(f, "\necho 'installed: @VERSION@'\n"); err != nil {
+			t.Fatalf("append @VERSION@ to %s: %v", rel, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatalf("close %s: %v", rel, err)
+		}
+	}
+
+	dist := t.TempDir()
+	if err := run("1.9.14", dist, staged, "", targets(t)); err != nil {
+		t.Fatalf("ipkbuild run: %v", err)
+	}
+	for _, c := range []struct{ ipk, pkg, versioned string }{
+		{"9router-go_1.9.14_x86_64.ipk", "9router-go", "prerm"},
+		{"luci-app-9router-go_1.9.14_all.ipk", "luci-app-9router-go", "postinst"},
+	} {
+		t.Run(c.pkg, func(t *testing.T) {
+			blob, err := os.ReadFile(filepath.Join(dist, "x86_64", c.ipk))
+			if err != nil {
+				t.Fatalf("read %s: %v", c.ipk, err)
+			}
+			members, err := parseIpk(blob)
+			if err != nil {
+				t.Fatalf("parse %s: %v", c.ipk, err)
+			}
+			control := untarGz(t, members[1]["control.tar.gz"])
+			if len(control) == 0 {
+				t.Fatalf("%s ships no control.tar.gz members", c.ipk)
+			}
+			for name, body := range control {
+				if bytes.Contains(body, []byte("@VERSION@")) {
+					t.Errorf("%s's control member %s still carries the @VERSION@ placeholder", c.pkg, name)
+				}
+			}
+			// The member the placeholder was appended to is also the one that
+			// has to carry the substituted version, not an empty string.
+			if versioned := string(control[c.versioned]); !strings.Contains(versioned, "1.9.14") {
+				t.Errorf("%s's %s does not carry the package version:\n%s", c.pkg, c.versioned, versioned)
+			}
+		})
+	}
+}
+
 func TestIpkMemberModes(t *testing.T) {
 	dist := buildOnce(t)
 	for _, c := range []struct {
