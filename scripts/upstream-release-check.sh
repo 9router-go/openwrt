@@ -176,6 +176,9 @@ assets_ok() {
 
 BEHIND_STABLE=false
 BEHIND_EXP=false
+DEFERRED=false
+DEFERRED_STABLE=false
+DEFERRED_EXP=false
 if [ -n "$STABLE_VERSION" ] && is_newer "$STABLE_VERSION" "$MANIFEST"; then
 	BEHIND_STABLE=true
 fi
@@ -183,19 +186,34 @@ if [ -n "$EXP_VERSION" ] && is_newer "$EXP_VERSION" "$PACKAGED"; then
 	BEHIND_EXP=true
 fi
 
+# Upstream announces a release before its binaries finish uploading, so the
+# channel is behind but `make ipk-bins` cannot fetch it yet. Skipping the row
+# used to reset BEHIND_* to false and fall into the both-current branch, which
+# closed the tracker and commented that both channels were current while
+# upstream was ahead. The channel stays behind and the row is filed as
+# pending: the tracker then shows upstream is ahead, and the reason the
+# release cannot be packaged yet is on the issue itself.
 if [ "$BEHIND_STABLE" = true ] && ! assets_ok "$STABLE_VERSION"; then
-	echo "stable $STABLE_VERSION: assets not fetchable yet; not filing"
-	BEHIND_STABLE=false
+	echo "stable $STABLE_VERSION: assets not fetchable yet; filing as pending"
+	DEFERRED_STABLE=true
+	DEFERRED=true
 fi
 if [ "$BEHIND_EXP" = true ] && ! assets_ok "$EXP_VERSION"; then
-	echo "experimental $EXP_VERSION: assets not fetchable yet; not filing"
-	BEHIND_EXP=false
+	echo "experimental $EXP_VERSION: assets not fetchable yet; filing as pending"
+	DEFERRED_EXP=true
+	DEFERRED=true
 fi
 
 stable_suffix=""
-if [ "$BEHIND_STABLE" = true ]; then stable_suffix=" -> behind"; fi
+if [ "$BEHIND_STABLE" = true ]; then
+	stable_suffix=" -> behind"
+	if [ "$DEFERRED_STABLE" = true ]; then stable_suffix=" -> behind, assets pending"; fi
+fi
 exp_suffix=""
-if [ "$BEHIND_EXP" = true ]; then exp_suffix=" -> behind"; fi
+if [ "$BEHIND_EXP" = true ]; then
+	exp_suffix=" -> behind"
+	if [ "$DEFERRED_EXP" = true ]; then exp_suffix=" -> behind, assets pending"; fi
+fi
 echo "stable:       upstream v${STABLE_VERSION:-none}, $MANIFEST_FILE $MANIFEST$stable_suffix"
 echo "experimental: upstream v${EXP_VERSION:-none}, $PACKAGED_FILE $PACKAGED$exp_suffix"
 
@@ -206,7 +224,7 @@ EXISTING="$(
 		head -1
 )"
 
-if [ "$BEHIND_STABLE" = false ] && [ "$BEHIND_EXP" = false ]; then
+if [ "$BEHIND_STABLE" = false ] && [ "$BEHIND_EXP" = false ] && [ "$DEFERRED" = false ]; then
 	if [ -n "$EXISTING" ]; then
 		if [ "$DRY_RUN" = true ]; then
 			echo "dry run: would close issue #$EXISTING (both channels current)"
@@ -224,12 +242,16 @@ fi
 rows=""
 label=""
 if [ "$BEHIND_STABLE" = true ]; then
-	rows="$rows| stable | \`v$STABLE_VERSION\` | \`$MANIFEST_FILE\` = \`$MANIFEST\` | \`./scripts/release.sh $STABLE_VERSION\` |
+	stable_note=""
+	if [ "$DEFERRED_STABLE" = true ]; then stable_note=" (assets pending)"; fi
+	rows="$rows| stable | \`v$STABLE_VERSION\`$stable_note | \`$MANIFEST_FILE\` = \`$MANIFEST\` | \`./scripts/release.sh $STABLE_VERSION\` |
 "
 	label="$STABLE_VERSION (stable)"
 fi
 if [ "$BEHIND_EXP" = true ]; then
-	rows="$rows| experimental | \`v$EXP_VERSION\` | \`$PACKAGED_FILE\` = \`$PACKAGED\` | \`./scripts/release.sh $EXP_VERSION\` |
+	exp_note=""
+	if [ "$DEFERRED_EXP" = true ]; then exp_note=" (assets pending)"; fi
+	rows="$rows| experimental | \`v$EXP_VERSION\`$exp_note | \`$PACKAGED_FILE\` = \`$PACKAGED\` | \`./scripts/release.sh $EXP_VERSION\` |
 "
 	if [ -n "$label" ]; then label="$label, "; fi
 	label="$label$EXP_VERSION (experimental)"
@@ -249,9 +271,10 @@ The two channels are compared with different files: \`version.json\` is the
 experimental. Releasing replaces \`VERSION\`; a stable release also replaces
 \`version.json\`.
 
-Each release is listed only after \`9router-go-linux-amd64\` and
+A release is listed only after \`9router-go-linux-amd64\` and
 \`9router-go-linux-arm64\` were fetched and confirmed 64-bit ELF, so
-\`make ipk-bins\` can download both.
+\`make ipk-bins\` can download both; one marked "(assets pending)" is a
+release upstream has announced whose binaries are still uploading.
 
 Releases: https://github.com/$UPSTREAM_REPO/releases
 
