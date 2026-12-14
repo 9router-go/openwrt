@@ -29,17 +29,18 @@ import (
 // extra coverage; the header is what ipkbuild reads, so it is the part that has
 // to be real.
 func fakeELF(class byte, machine uint16, payload string) []byte {
-	return fakeELFType(class, machine, etExec, payload)
+	return fakeELFType(class, machine, etExec, elfData2LSB, payload)
 }
 
-// fakeELFType builds the same header with an explicit e_type, so the guard's
-// type check can be exercised rather than only the class and machine ones.
-func fakeELFType(class byte, machine, etype uint16, payload string) []byte {
+// fakeELFType builds the same header with an explicit e_type and EI_DATA
+// byte, so the guard's type and endianness checks can be exercised rather
+// than only the class and machine ones.
+func fakeELFType(class byte, machine, etype uint16, eiData byte, payload string) []byte {
 	hdr := make([]byte, 64)
 	copy(hdr, "\x7fELF")
-	hdr[4] = class // EI_CLASS
-	hdr[5] = 1     // EI_DATA: little-endian
-	hdr[6] = 1     // EI_VERSION: EV_CURRENT
+	hdr[4] = class  // EI_CLASS
+	hdr[5] = eiData // EI_DATA
+	hdr[6] = 1      // EI_VERSION: EV_CURRENT
 	hdr[16] = byte(etype)
 	hdr[17] = byte(etype >> 8)
 	hdr[18] = byte(machine)
@@ -324,7 +325,13 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 	// aarch64, which is why reading only those two fields built a full,
 	// successful package around it - opkg installs it and the router cannot
 	// exec it. e_type is the one field that separates the two.
-	armRel := write("linux-arm64-rel", fakeELFType(elfClass64, emAArch64, etRel, "relocatable\n"))
+	armRel := write("linux-arm64-rel", fakeELFType(elfClass64, emAArch64, etRel, elfData2LSB, "relocatable\n"))
+	// EI_DATA = 2 (ELFDATA2MSB): a big-endian header whose class and machine
+	// are exactly right for aarch64. e_machine is read as a little-endian u16,
+	// so the guard validated a byte-swapped number and the package died at
+	// exec with "Exec format error". The little-endian control beside it is
+	// the same header with EI_DATA = 1, which still has to build.
+	armBE := write("linux-arm64-be", fakeELFType(elfClass64, emAArch64, etExec, 2, "big-endian\n"))
 	cases := []struct {
 		name string
 		arch string
@@ -334,11 +341,19 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 		{"64-bit binary under a 32-bit name", "arm_cortex-a9_vfpv3", arm64, "32-bit ARM (armv7)"},
 		{"32-bit binary under a 64-bit name", "aarch64_generic", arm32, "64-bit ARM (aarch64)"},
 		{"relocatable object under a matching name", "aarch64_generic", armRel, "ET_REL"},
+		{"big-endian payload under a little-endian architecture", "aarch64_generic", armBE, "little-endian"},
+		{"little-endian payload still builds", "aarch64_generic", arm64, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			out := t.TempDir()
 			err := run("1.9.14", out, assetsDir(t), "", []archTarget{{arch: c.arch, bin: c.bin}})
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("run(%s, %s) = %v, want a build", c.arch, c.bin, err)
+				}
+				return
+			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("run(%s, %s) = %v, want an error naming %q", c.arch, c.bin, err, c.want)
 			}
