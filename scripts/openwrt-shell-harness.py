@@ -2634,6 +2634,25 @@ def main():
         case("feed add is silent when https is available",
              "warning" not in r.stderr and "src/gz 9router-go https://" in open(feeds_conf).read(),
              "stderr: %r" % (r.stderr[-200:],))
+        # The base is written verbatim into a `src/gz name url` line, and
+        # opkg parses that line by fields: a base carrying a space writes a
+        # URL that ends at the space with the rest read as a comment, a base
+        # carrying a newline writes a second injected src/gz line opkg then
+        # fetches, and a backslash is one busybox echo escape from a mangled
+        # URL. All four are refused before anything is written, so the
+        # registered set of lines is byte-identical after each refusal.
+        before = open(feeds_conf).read()
+        for label, base in [
+            ("a space", "http://host/pa th"),
+            ("a newline", "http://host/feed\nsrc/gz evil http://evil.example"),
+            ("a hash", "http://host/feed#fragment"),
+            ("a backslash", "http://host/feed\\x"),
+        ]:
+            r = run([sh, feed_path, "add", base], env, cwd=tmp)
+            case("feed add refuses a base with %s and writes nothing" % label,
+                 r.returncode != 0 and open(feeds_conf).read() == before,
+                 "rc: %s, stderr: %r, conf: %r" % (
+                     r.returncode, r.stderr[-200:], open(feeds_conf).read()))
         # postinst checks three paths, the feed preflight only one: an image
         # carrying /etc/ssl/cert.pem (19.07+) or a bundle under /etc/pki was
         # told it was missing a ca-bundle. That is the warning operators learn

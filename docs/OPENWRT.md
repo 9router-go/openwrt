@@ -90,7 +90,10 @@ The base must start with `http://` or `https://`. opkg fetches the `src/gz`
 URL itself, so a base with no scheme (`github.com/x/y`) or a different scheme
 (`ftp://`) is refused before the line is written, instead of failing the
 operator's next `opkg update` with an error that names neither the bad line
-nor the expected form. The scheme is matched case-insensitively — URLs are
+nor the expected form. A base carrying whitespace, a `#` or a backslash is
+refused the same way: opkg reads those as a truncated URL, a comment, or an
+injected second feed line, and says nothing about it. The scheme is matched
+case-insensitively — URLs are
 usually pasted out of a browser, so `HTTPS://<host>/<feed-root>` registers
 the same feed — and the error names the expected form with an example. A
 trailing slash is stripped before the scheme is checked, because the
