@@ -2306,6 +2306,58 @@ def main():
         case("a good restore still lands after the failed one",
              r.returncode == 0 and open(db_file).read() == "restored-database\n",
              "exit %d, db %r" % (r.returncode, open(db_file).read()))
+        # 8h. the undo rotation runs after the undo copy, not before. The
+        # rotation used to delete <db>.before-restore.1, rename
+        # <db>.before-restore to .1 and only then copy the replaced database
+        # to <db>.before-restore; when that copy failed (a full disk) the
+        # restore was not applied and both undo generations were already
+        # gone — the operator who restored the wrong backup and hit a full
+        # disk lost the way back. The staged .new name is what fails now, so
+        # a failed undo copy leaves both generations exactly as they were.
+        write(db_file, "live-database\n", 0o644)
+        write(db_file + ".before-restore", "previous-undo\n", 0o644)
+        write(db_file + ".before-restore.1", "oldest-undo\n", 0o644)
+        for stale in (db_file + "-wal", db_file + "-shm",
+                      db_file + ".before-restore-wal",
+                      db_file + ".before-restore.1-wal",
+                      db_file + ".before-restore.new",
+                      db_file + ".before-restore.new-wal"):
+            if os.path.exists(stale):
+                os.remove(stale)
+        undo_cp = os.path.join(tmp, "cp-fails-undo")
+        write(undo_cp,
+              '#!/bin/sh\n'
+              '# Fail ONLY the undo copy; every other cp is the real one.\n'
+              'case "$2" in\n'
+              '  *.before-restore|*.before-restore.new)\n'
+              '    echo "cp: writing \'$2\': No space left on device" >&2\n'
+              '    exit 1 ;;\n'
+              'esac\n'
+              'exec cp -f "$@"\n', 0o755)
+        rf = os.path.join(tmp, "9router-go-backup-failing-undo")
+        write(rf, retarget_helper(open(os.path.join(src, "9router-go-backup")).read())
+              .replace("cp -f ", '"%s" ' % sh_path(undo_cp)))
+        r = run([sh, rf, "restore", incoming], helper_env, cwd=tmp)
+        roll1 = db_file + ".before-restore"
+        roll2 = db_file + ".before-restore.1"
+        case("a failed undo copy keeps both undo generations",
+             r.returncode != 0
+             and open(db_file).read() == "live-database\n"
+             and peek(roll1) == "previous-undo\n"
+             and peek(roll2) == "oldest-undo\n",
+             "exit %d, db %r, undo %r, undo.1 %r" % (
+                 r.returncode, open(db_file).read(), peek(roll1), peek(roll2)))
+        case("a failed undo copy says the restore was not applied",
+             "not applied" in r.stderr,
+             "stderr: %r" % (r.stderr[-200:],))
+        r = run([sh, bk_path, "restore", incoming2], helper_env, cwd=tmp)
+        case("a good restore still rotates after the failed undo copy",
+             r.returncode == 0 and peek(db_file) == "second-restore\n"
+             and peek(roll1) == "live-database\n"
+             and peek(roll2) == "previous-undo\n",
+             "exit %d, db %r, undo %r, undo.1 %r" % (
+                 r.returncode, peek(db_file), peek(roll1), peek(roll2)))
+        os.remove(undo_cp)
         # 8i. only existence was checked, and a zero-byte file is exactly what a
         # copy that ran out of disk leaves behind: restore moved it over the
         # live database, exited 0 and printed 'restored' — the running gateway
