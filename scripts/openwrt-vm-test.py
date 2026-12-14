@@ -734,12 +734,25 @@ def main():
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        # launch() tees QEMU's stderr to a file, and the only readers were the
+        # KVM -> TCG retry: a QEMU that dies mid-suite or a bad image reported
+        # serial output alone. Close the handle here so the tail below reads
+        # everything QEMU wrote, on the success path as well as the failure.
+        qemu_err_fh.close()
 
     print("\n==== summary ====", flush=True)
     if failures:
         print(f"FAILED: {len(failures)} check(s): {', '.join(failures)}")
         print("\n---- last serial output ----")
         print(ser.dump()[-4000:])
+        # The diagnosis for a failure that never reached the guest lives in
+        # QEMU's stderr — a drive that cannot open, a bad accelerator, a
+        # truncated image — and serial alone cannot show it.
+        print("\n---- qemu stderr ----")
+        try:
+            print(open(qemu_err_path).read()[-2000:])
+        except OSError as err:
+            print(f"(qemu stderr unreadable: {err})")
         sys.exit(1)
     print("ALL CHECKS PASSED")
 
