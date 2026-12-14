@@ -63,7 +63,24 @@ jobs:
             echo "attempt ${attempt} failed (transient proxy error); retrying in 5s"
             sleep 5
           done
-      - run: go test ./tools/ipkbuild/
+      # Every package, not the one someone remembered to name, plus the two
+      # gates the manual's Definition of Done lists. release.yml calls this
+      # workflow on a v* tag, so the artifact-producing path is the only
+      # gate a release gets: one package of three never exercises
+      # internal/changelogfrag, whose duplicate guard and numeric sort
+      # decide the release notes. The form is the one openwrt-vm-test.yml's
+      # gofmt-and-vet step already runs.
+      - name: gofmt, vet and the whole test suite
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt would rewrite these files: $unformatted"
+            gofmt -l .
+            exit 1
+          fi
+          go vet ./...
+          go test ./...
       # A checkout made on Windows (core.filemode=false) silently commits its
       # scripts as 0644, and a runner then fails `./scripts/release.sh` with
       # "Permission denied" (exit 126) — the shape of every failed gateway
@@ -80,6 +97,7 @@ jobs:
             exit 1
           fi
           echo "all scripts/*.sh are 100755 in the index"
+
   build:
     name: OpenWrt ${{ matrix.openwrt }}
     needs: test

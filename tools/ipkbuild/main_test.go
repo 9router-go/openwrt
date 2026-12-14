@@ -2084,3 +2084,51 @@ func TestVMScopeRegexCoversTheSuiteInputs(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildWorkflowRunsTheFullGate pins the release path's only test gate.
+// The test job ran `go test ./tools/ipkbuild/` and nothing else, and
+// release.yml calls this workflow on a v* tag — so the artifact-producing
+// path never exercised internal/changelogfrag (whose duplicate guard and
+// numeric sort decide the release notes) and never ran the gofmt and vet
+// gates the manual's Definition of Done lists. openwrt-vm-test.yml runs the
+// full set; this one has to as well.
+func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
+	workflow, err := os.ReadFile(buildWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", buildWorkflowPath, err)
+	}
+	lines := strings.Split(string(workflow), "\n")
+
+	// The step that runs the test gate: the first line mentioning `go test`,
+	// widened to the whole step by the step boundaries around it (a line at
+	// the steps' own indentation starting a new `- ` item).
+	at := -1
+	for i, line := range lines {
+		if strings.Contains(line, "go test") {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatalf("%s runs no `go test` step at all; the release path would ship untested artifacts", buildWorkflowPath)
+	}
+	start := at
+	for start > 0 && !strings.HasPrefix(lines[start], "      - ") {
+		start--
+	}
+	end := at
+	for end < len(lines)-1 && !strings.HasPrefix(lines[end+1], "      - ") {
+		end++
+	}
+	block := strings.Join(lines[start:end+1], "\n")
+
+	for _, want := range []string{"go test ./...", "gofmt -l .", "go vet ./..."} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the release path's test step does not run %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "go test ./tools/ipkbuild/") {
+		t.Errorf("the release path's test step runs one package again; it must run ./... so internal/changelogfrag is exercised:\n%s", block)
+	}
+
+}
