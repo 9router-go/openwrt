@@ -452,6 +452,11 @@ func loadAssets(srcDir string) (assets, error) {
 		{src: "luci-app-9router-go/luasrc/view/9router-go/overview.htm", dest: "/usr/lib/lua/luci/view/9router-go/overview.htm", mode: 0o644},
 		{src: "luci-app-9router-go/acl.json", dest: "/usr/share/rpcd/acl.d/luci-app-9router-go.json", mode: 0o644},
 		{src: "luci-app-9router-go/postinst", dest: "/control/luci-postinst", mode: 0o755},
+		// The removal side of the postinst's cache clearing: LuCI caches menu
+		// discovery under /tmp, so removing the app without clearing those
+		// files leaves its entry in the menu until a reboot, opening against a
+		// controller that is gone.
+		{src: "luci-app-9router-go/postrm", dest: "/control/luci-postrm", mode: 0o755},
 	}
 	for _, f := range files {
 		b, err := read(f.src)
@@ -579,6 +584,7 @@ func buildLuciPackage(version string, a assets, maintainer, license string) (pkg
 	controlTar, _, err := tarGz([]tarEntry{
 		{name: "./control", mode: 0o644, data: []byte(meta.control())},
 		{name: "./postinst", mode: 0o755, data: a.content["/control/luci-postinst"]},
+		{name: "./postrm", mode: 0o755, data: a.content["/control/luci-postrm"]},
 	})
 	if err != nil {
 		return pkg{}, err

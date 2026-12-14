@@ -1,0 +1,16 @@
+#!/bin/sh
+# postrm for luci-app-9router-go.
+#
+# LuCI 19.07+ discovers controllers and ACLs from their installed paths and
+# caches the result under /tmp. The postinst clears those caches so the page
+# appears without a reboot; this is the removal side of the same mechanism.
+# Without it, `opkg remove luci-app-9router-go` leaves the menu entry cached
+# until a reboot, and opening it errors against a controller that is gone.
+# On 18.06 there is no indexcache and no rpcd, so both lines are no-ops.
+
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
+rm -f /tmp/luci-modulecache/* 2>/dev/null
+
+exit 0

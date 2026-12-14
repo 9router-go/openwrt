@@ -722,6 +722,25 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 				shaped.what, shaped.want, luciControl)
 		}
 	}
+	// The removal side of the cache clearing. LuCI 19.07+ caches menu and
+	// controller discovery under /tmp, so removing the app without a postrm
+	// leaves its entry in the menu until a reboot and opening it errors
+	// against a controller that is gone. Dropping the member is invisible
+	// until someone removes the package, so the member and the lines that do
+	// the work are pinned on the shipped bytes.
+	luciPostrm := string(untarGz(t, luciMembers[1]["control.tar.gz"])["postrm"])
+	if luciPostrm == "" {
+		t.Fatal("the luci package ships no postrm in control.tar.gz: removing the app leaves its menu entry cached")
+	}
+	for _, shaped := range []struct{ what, want string }{
+		{"clears both LuCI caches", "rm -f /tmp/luci-indexcache"},
+		{"clears the module cache", "rm -f /tmp/luci-modulecache/"},
+	} {
+		if !strings.Contains(luciPostrm, shaped.want) {
+			t.Errorf("the luci postrm no longer %s (wants %q):\n%s",
+				shaped.what, shaped.want, luciPostrm)
+		}
+	}
 	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("<%:Backup now%>")) {
 		t.Error("overview.htm has no Backup now label")
 	}
