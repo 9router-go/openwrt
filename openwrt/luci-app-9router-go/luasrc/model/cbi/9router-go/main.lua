@@ -211,6 +211,27 @@ o.datatype = "string"
 o.placeholder = "/opt/9router"
 o.rmempty = false
 
+-- One shared cap for the numeric fields whose readers clamp. The page's
+-- uinteger datatype starts at 0 and stops nowhere, so every field below
+-- stored a value the service then changed under it: the interval drops
+-- anything above five digits back to 0, the limits clamp at 1048576,
+-- backup_keep rewrites a seven-digit count to 7 (and a zero to 1), and the
+-- threshold and timeout floor at 1. The page showed a saved number the
+-- runtime never used. The cap is the largest value each reader accepts
+-- unchanged, with the reader's floor where it has one, so what the page
+-- stores is what the service reads — the same shape as parse_host and
+-- parse_trusted_proxies above, and a refused value carries its message.
+local function numeric_cap(max, floor)
+	floor = floor or 0
+	return function(self, value, section)
+		if value:match("^%d+$") and tonumber(value) <= max
+			and tonumber(value) >= floor then
+			return value
+		end
+		return nil, translate("Value out of range: ") .. tostring(value)
+	end
+end
+
 o = s:option(Flag, "auto_update", translate("Self-update"),
 	translate("Let the gateway replace its own binary under the data directory. Leave off to update through opkg only."))
 o = s:option(Value, "auto_update_interval_hours", translate("Self-update check interval (hours)"),
@@ -218,6 +239,10 @@ o = s:option(Value, "auto_update_interval_hours", translate("Self-update check i
 o.datatype = "uinteger"
 o.placeholder = "0"
 o:depends("auto_update", "1")
+-- 9router-go.init drops a value longer than five digits back to 0, so the
+-- page must not store one the export then ignores; 0 stays valid because
+-- the runtime reads it as "the gateway's own interval".
+o.validate = numeric_cap(99999)
 
 o = s:option(Value, "initial_password", translate("Dashboard password"),
 	translate("Password for the first dashboard login. Without it a fresh install refuses remote logins until the password is changed on the router itself. Stored in plain text in /etc/config; change it from the dashboard and clear this field afterwards."))
@@ -235,12 +260,18 @@ o = s:option(Value, "healthcheck_threshold", translate("Health check failures be
 o.datatype = "uinteger"
 o.placeholder = "3"
 o:depends("healthcheck", "1")
+-- 9router-go-healthcheck rewrites anything above four digits to 3 and
+-- anything below 1 to 3 (a zero restarts on the first failed probe).
+o.validate = numeric_cap(9999, 1)
 
 o = s:option(Value, "healthcheck_timeout", translate("Health check timeout (seconds)"),
 	translate("How long a single probe may take before it counts as a failure."))
 o.datatype = "uinteger"
 o.placeholder = "5"
 o:depends("healthcheck", "1")
+-- The same script rewrites a five-digit timeout to 5 and floors at 1 (busybox
+-- wget reads a zero deadline as no deadline at all).
+o.validate = numeric_cap(99999, 1)
 
 o = s:option(Value, "healthcheck_backoff", translate("Back off after a restart (minutes)"),
 	translate("Minutes the probe stays quiet after it has restarted the gateway, so one that needs minutes to become healthy is not restarted again while it comes up. 0 probes from the next minute, as before."))
@@ -304,16 +335,25 @@ o = s:option(Value, "backup_keep", translate("Backups to keep"),
 	translate("How many scheduled copies to keep. The oldest are pruned after each run; a manual save is never pruned."))
 o.datatype = "uinteger"
 o.placeholder = "7"
+-- 9router-go-backup rewrites a count longer than seven digits to 7 and a
+-- zero to 1, so neither is a value the page should be able to store.
+o.validate = numeric_cap(9999999, 1)
 
 o = s:option(Value, "mem_limit", translate("Memory limit (MiB)"),
 	translate("Soft heap ceiling passed to the gateway as GOMEMLIMIT. The garbage collector works harder near it instead of letting the router's OOM killer choose a victim. 0 disables the limit; on a 128 MB device try 64."))
 o.datatype = "uinteger"
 o.placeholder = "0"
+-- 9router-go.init clamps mem_limit at 1048576, the largest Linux accepts;
+-- 0 stays valid because it disables the limit.
+o.validate = numeric_cap(1048576)
 
 o = s:option(Value, "nofile_limit", translate("Open file limit"),
 	translate("File descriptors the gateway may hold. Each proxied stream needs one for the client and one for the upstream. 0 keeps the system default (1024 on most images)."))
 o.datatype = "uinteger"
 o.placeholder = "4096"
+-- The same clamp as mem_limit, for the same reason: Linux rejects an
+-- NR_OPEN above 1048576 with EINVAL and the service would not start.
+o.validate = numeric_cap(1048576)
 
 -- Trusting proxy headers is what lets a caller claim any client IP, so it is
 -- off by default: an operator puts this behind a LAN reverse proxy and then

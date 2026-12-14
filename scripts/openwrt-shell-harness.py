@@ -3077,6 +3077,61 @@ def main():
                  and f.get("UCI") == "2001:db8::1",
                  "stored=%r parse=%r" % (f.get("STORED"), f.get("PARSE")))
 
+            # The numeric fields carry only datatype uinteger, which starts
+            # at 0 and stops nowhere, while every reader clamps: the init
+            # script drops an interval above five digits back to 0, clamps
+            # both limits at 1048576, backup rewrites a seven-digit count
+            # to 7 (and a zero to 1), and the health check floors the
+            # threshold and the timeout at 1. The page showed a saved number
+            # the runtime never used. numeric_cap is the reader's own
+            # bound, so each field refuses a value it would clamp away and
+            # still stores the largest one the reader accepts.
+            for field, cap in [
+                ("auto_update_interval_hours", 99999),
+                ("backup_keep", 9999999),
+                ("mem_limit", 1048576),
+                ("nofile_limit", 1048576),
+                ("healthcheck_threshold", 9999),
+                ("healthcheck_timeout", 99999),
+            ]:
+                f = cbi_round(field, "99999999")
+                case("luci %s refuses a value its reader clamps away" % field,
+                     f.get("STORED") == "-" and f.get("ERROR") != "-"
+                     and not f.get("PARSE"),
+                     "stored=%r error=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+                f = cbi_round(field, str(cap))
+                case("luci %s stores the largest value its reader accepts"
+                     % field,
+                     f.get("STORED") == str(cap) and f.get("ERROR") == "-"
+                     and f.get("UCI") == str(cap),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
+            # The floor half: the threshold and the timeout restart on the
+            # first failed probe (or hang the probe) at 0, and backup_keep's
+            # rotation rewrites a zero to 1.
+            for field in ("healthcheck_threshold", "healthcheck_timeout",
+                          "backup_keep"):
+                f = cbi_round(field, "0")
+                case("luci %s refuses 0, which its reader floors away" % field,
+                     f.get("STORED") == "-" and f.get("ERROR") != "-"
+                     and not f.get("PARSE"),
+                     "stored=%r error=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+            # And the fields where the runtime documents 0: the interval's
+            # "the gateway's own interval" and both limits' "disabled" /
+            # "system default".
+            for field in ("auto_update_interval_hours", "mem_limit",
+                          "nofile_limit"):
+                f = cbi_round(field, "0")
+                case("luci %s stores 0, the value its reader documents"
+                     % field,
+                     f.get("STORED") == "0" and f.get("ERROR") == "-"
+                     and not f.get("PARSE"),
+                     "stored=%r error=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
         # the user's database, uploads and secret untouched.
