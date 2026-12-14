@@ -455,6 +455,11 @@ start_service() {
 	# release this package supports (18.06 predates it), and passing an unknown
 	# parameter makes procd.sh complain on every boot.
 	procd_set_param env NINE_ROUTER_PIDFILE="$PIDFILE"
+	# Truncate the pid file before the instance is spawned: after a crash or a
+	# reboot it can still name the previous pid — or a live, reused one — and
+	# the LuCI page and the backup helper answer `kill -0` on it as "running".
+	# An empty file reads as not-running until the launcher writes the new pid.
+	: > "$PIDFILE" 2>/dev/null || true
 	# respawn <threshold> <timeout>: the third `retry` argument only exists in
 	# procd builds from 19.07 onward, so it is not passed. With two arguments
 	# procd restarts at `timeout` intervals, which is what 18.06 scripts do.
@@ -497,6 +502,12 @@ start_service() {
 }
 
 stop_service() {
+	# Remove the pid file as well: procd stops the instance itself, but the
+	# file outlives the process and every reader — the LuCI page, the backup
+	# helper — answers `kill -0` on it, so a stale or reused pid reports a
+	# stopped gateway as running. 18.06 has no pgrep, so removing the file is
+	# the signal the readers already handle.
+	rm -f "$PIDFILE"
 	# No work here: procd stops the instance itself. The LAN rule is owned by
 	# the operator's open_lan setting and by prerm, not by a transient stop,
 	# so a `stop; start` cycle keeps the rule and a boot with open_lan=0
