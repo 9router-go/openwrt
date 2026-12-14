@@ -457,7 +457,10 @@ func TestSysupgradeKeepsDatabase(t *testing.T) {
 		}
 		kept = append(kept, line)
 	}
-	for _, want := range []string{"/etc/9router-go", "/opt/9router/db", "/opt/9router/uploads"} {
+	for _, want := range []string{
+		"/etc/9router-go/runtime-version", "/etc/9router-go/sysupgrade-data-dir",
+		"/opt/9router/db", "/opt/9router/uploads",
+	} {
 		found := false
 		for _, got := range kept {
 			if got == want {
@@ -475,6 +478,22 @@ func TestSysupgradeKeepsDatabase(t *testing.T) {
 	for _, got := range kept {
 		if strings.Contains(got, "/bin") {
 			t.Errorf("keep.d must not name binaries (%s): the backup is staged in RAM", got)
+		}
+	}
+	// The scheduled database copies must not ride along either. backup/ holds
+	// up to backup_keep (7 by default) timestamped copies plus the manual save
+	// under /etc/9router-go, and the keep list is staged in RAM on exactly the
+	// small routers those copies are made for — so the directory is not named
+	// and only the two small files the package itself needs are kept. A
+	// scheduled copy is reproducible: `9router-go-backup save` writes a new one.
+	small := map[string]bool{
+		"/etc/9router-go/runtime-version":     true,
+		"/etc/9router-go/sysupgrade-data-dir": true,
+	}
+	for _, got := range kept {
+		if got == "/etc/9router-go" ||
+			(strings.HasPrefix(got, "/etc/9router-go/") && !small[got]) {
+			t.Errorf("keep.d carries %s into the RAM-staged keep list; only the two marker files belong there", got)
 		}
 	}
 	// A non-default data_dir cannot be covered by a static file, so postinst
