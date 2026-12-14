@@ -2706,6 +2706,25 @@ def main():
                  "9router-go: warning" in out,
                  ">> /etc/sysupgrade.conf" in out))
 
+        # 4d. the append assumes /etc/sysupgrade.conf ends with a newline: an
+        # operator-edited file that does not leaves the last line and the first
+        # appended path concatenated, so sysupgrade never recognizes the db
+        # path and the next "keep settings" flash discards the database — and
+        # no later install repairs it, because the db line is present. The
+        # fixture is the shape an editor leaves behind, not a malformed file.
+        d = fresh_pkg("pkg-data-sysupgrade-nl")
+        write(pkg_sysupgrade,
+              "# files sysupgrade must keep\n%s/db-no-newline" % sh_path(d),
+              0o644)
+        run_pkg(postinst_text, [], d)
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a sysupgrade.conf with no final newline gains both keep lines",
+             lines == ["# files sysupgrade must keep",
+                       sh_path(d) + "/db-no-newline",
+                       sh_path(d) + "/db",
+                       sh_path(d) + "/uploads"],
+             "lines: %r" % (lines,))
+
         # 4c. when the data_dir moves, the keep entries move with it and the old
         # pair leaves. Before this, postinst only ever appended: a data_dir that
         # moved from one mount to another, or back to the default, left the old
