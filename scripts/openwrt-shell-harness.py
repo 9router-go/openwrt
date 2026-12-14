@@ -945,10 +945,19 @@ def main():
              and r.returncode == 0,
              "procd params: %r, exit %d, stderr %r" % (
                  r.procd, r.returncode, r.stderr[-200:]))
+        # The sandbox fact, not the host: `not os.path.isdir("/db")` looked at
+        # the machine running the suite — a host that happens to have a /db
+        # failed this case for no reason, and a root run of a genuinely
+        # regressed script created one there. The retargeted default resolving
+        # plus no db beside the sandbox root is what the case claims here.
         case("an empty data_dir does not mkdir the filesystem root",
-             not os.path.isdir("/db") and r.returncode == 0,
-             "exit %d, /db exists: %s" % (r.returncode,
-                                          os.path.isdir("/db")))
+             os.path.isdir(default_data_dir)
+             and not os.path.isdir(os.path.join(tmp, "db"))
+             and r.returncode == 0,
+             "default %s resolves: %s, %s exists: %s, exit %d"
+             % (default_data_dir, os.path.isdir(default_data_dir),
+                os.path.join(tmp, "db"),
+                os.path.isdir(os.path.join(tmp, "db")), r.returncode))
         case("an empty data_dir does not make the shell complain",
              r.stderr.strip() == "",
              "stderr: %r" % (r.stderr[-200:],))
