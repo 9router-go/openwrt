@@ -3017,6 +3017,32 @@ def main():
              r2.returncode == 0 and os.path.exists(luci_indexcache),
              "cache removed: %r" % (not os.path.exists(luci_indexcache),))
 
+        # The removal side of the same mechanism. LuCI 19.07+ caches menu and
+        # controller discovery under /tmp, so removing the app without a postrm
+        # leaves its entry in the menu until a reboot, and opening it errors
+        # against a controller that is gone. Same two paths, same two lines.
+        luci_postrm_text = retarget_luci_pkg(
+            open(os.path.join(src, "luci-app-9router-go/postrm")).read())
+        luci_postrm_path = os.path.join(tmp, "luci-postrm.sh")
+        write(luci_postrm_path, luci_postrm_text)
+        luci_state(False, False)
+        write(luci_indexcache, "cached menu\n", 0o644)
+        write(os.path.join(luci_modules, "controller.lua"), "-- cached\n", 0o644)
+        rm = run([sh, luci_postrm_path], env, cwd=tmp)
+        case("luci postrm clears both caches",
+             rm.returncode == 0
+             and not os.path.exists(luci_indexcache)
+             and not any(os.scandir(luci_modules)),
+             "indexcache=%r modules=%r" % (
+                 os.path.exists(luci_indexcache), os.path.exists(luci_modules)))
+        e2 = dict(env)
+        e2["IPKG_INSTROOT"] = "/tmp/staging"
+        write(luci_indexcache, "staged cache\n", 0o644)
+        rm2 = run([sh, luci_postrm_path], e2, cwd=tmp)
+        case("luci postrm exits early under IPKG_INSTROOT",
+             rm2.returncode == 0 and os.path.exists(luci_indexcache),
+             "cache removed: %r" % (not os.path.exists(luci_indexcache),))
+
         # 5d. the LuCI form's write/validate guard. The scripts above are the
         # packaged helpers; the LuCI page is the other runtime surface an
         # operator touches, and its trusted_proxies guard once shipped an
