@@ -174,7 +174,9 @@ UCI, `/etc/config/9router-go`:
 uci set 9router-go.main.port='20130'      # dashboard is served here too
 # a non-numeric or out-of-range port falls back to 20130 with a logd line:
 # procd's respawn turns an unbindable port into a restart loop nobody reads
-uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = LAN-off
+uci set 9router-go.main.host=''           # empty = all interfaces: the listener is
+# reachable wherever the lan zone accepts input (OpenWrt's default);
+# 127.0.0.1 = LAN-off. This is the switch, not open_lan
 # a host that cannot bind (a URL, a path, whitespace, any byte outside the
 # address/hostname set — a pasted 'user@192.168.1.1', a stray ';', a glob
 # 'host*' —, a host:port pair, or a colon-spelled value that is not an
@@ -498,16 +500,24 @@ not governed by this option.
 ## LAN firewall
 
 ```sh
-uci set 9router-go.main.open_lan=1   # default 0: LAN access stays closed
+uci set 9router-go.main.open_lan=1   # default 0: writes no extra rule
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
-When `open_lan` is `1` the init script creates one `uci-firewall` rule
+When `open_lan` is `1` the init script writes one extra `uci-firewall` rule
 (`9router-go-allow-lan`, `src=lan`, `proto=tcp udp`, `dest_port=<port>`,
 `target=ACCEPT`). Turning the option back to `0` deletes every rule carrying that
-name, as does removing the package. Nothing is opened automatically and nothing
-is forwarded from WAN; the rule is LAN input only.
+name, as does removing the package. Nothing is forwarded from WAN; the rule is
+LAN input only.
+
+`open_lan=0` writes no rule of its own — it does not close anything. With the
+default `host=''` the listener binds every interface, so the dashboard is
+reachable wherever the `lan` zone accepts input, which is what OpenWrt does out
+of the box. `host` is the switch that keeps it off the LAN: set
+`host=127.0.0.1` (or bind a tunnel address such as `tailscale0`) to keep the
+dashboard off the LAN entirely. `open_lan` then only decides whether the port
+needs an explicit ACCEPT rule on top of that.
 
 ## Trusted proxies
 
