@@ -3926,6 +3926,34 @@ def main():
         case("a healthy probe clears the restart throttle",
              not os.path.exists(restart_marker) and r.returncode == 0,
              "marker %r" % (os.path.exists(restart_marker),))
+    # 19. a clock step backwards can leave the probe suppressed for hours or
+        # days: the quiet window was honoured whenever now was below the
+        # stored expiry, with no upper bound, so an NTP correction after the
+        # restart left an expiry far in the future and every probe exited 0
+        # while a wedged gateway stayed wedged. The marker is written as
+        # now + BACKOFF*60, so a value past that is not one the script armed.
+        backoff_state()
+        envC = dict(env2)
+        envC["UCI_BACKOFF"] = "10"
+        arm_backoff(600 + 3600)
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], envC)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("a backoff file beyond the window does not suppress the probe",
+             r.returncode == 0 and got == "1" and os.path.exists(wget_args),
+             "rc %d, counter %r, wget %r"
+             % (r.returncode, got, os.path.exists(wget_args)))
+        # The clamp is a bound, not a removal: a window the script itself
+        # armed - exactly now + BACKOFF*60 out - still suppresses the probe.
+        backoff_state()
+        arm_backoff(600)
+        r = run([sh, hc_path], envC)
+        case("a backoff file at the window edge still suppresses the probe",
+             r.returncode == 0 and not os.path.exists(wget_args)
+             and not os.path.exists(counter),
+             "rc %d, wget %r, counter %r"
+             % (r.returncode, os.path.exists(wget_args),
+                os.path.exists(counter)))
         backoff_state()
         write(status, "1\n", 0o644)
     finally:
