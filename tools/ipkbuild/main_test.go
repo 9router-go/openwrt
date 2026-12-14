@@ -2296,6 +2296,7 @@ func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
 	}
 
 }
+
 // TestIndexWriteFailureLeavesThePairByteIdentical pins the atomic pair. The
 // two index files were written one after the other in place, so a failure on
 // the second left Packages.gz describing the previous build beside the new
@@ -2373,4 +2374,3 @@ func TestIndexWriteFailureLeavesThePairByteIdentical(t *testing.T) {
 		}
 	}
 }
-
