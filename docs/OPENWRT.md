@@ -704,6 +704,10 @@ scripts/python scripts/openwrt-vm-test.py \
   --ipk-dir dist/ipk/x86_64 --version "$VERSION"
 ```
 
+After `make ipk-all` the packages land in `dist/ipk/<release>/x86_64/`, so pass
+`--ipk-dir dist/ipk/<release>/x86_64` instead — the command above matches the
+output of a plain `make ipk`.
+
 `scripts/python` is the interpreter picker: it runs `-V` on `$PYTHON`,
 `python3`, `python` and `py` and uses the first that actually executes,
 because on Windows `python3` and `python` on PATH can be Microsoft Store
