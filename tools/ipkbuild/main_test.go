@@ -2756,6 +2756,41 @@ func TestOpenLanZeroIsNotAClosedDoor(t *testing.T) {
 		}
 		if !strings.Contains(string(body), c.want) {
 			t.Errorf("%s does not name %s as the switch that keeps the listener off the LAN", c.rel, c.want)
+
+		}
+	}
+}
+
+// TestHealthcheckZeroIsClampedNotDescribed pins the healthcheck doc against
+// the clamps the shipped script applies. Both values are clamped before either
+// comparison runs — `[ "$THRESHOLD" -lt 1 ] && THRESHOLD=3` and
+// `[ "$TIMEOUT" -lt 1 ] && TIMEOUT=5` — so the paragraphs that explained a
+// restart on every failed probe and a `wget -T 0` hang described restarts a
+// stored 0 can no longer produce. An operator debugging restart churn was
+// pointed at a removed mechanism.
+//
+// The ratchet holds both edges: the clamp sentence is present, and the old
+// mechanism description is gone.
+func TestHealthcheckZeroIsClampedNotDescribed(t *testing.T) {
+	docs, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	body := string(docs)
+	for _, want := range []string{
+		"is read as the shipped 3",
+		"is read as the shipped 5",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%s does not say a stored 0 (or an out-of-range value) %q: a reader is still told the stored 0 changes what the probe does", operatorDocPath, want)
+		}
+	}
+	for _, old := range []string{
+		"0 is not a threshold: the restart compare is `fails -ge threshold`",
+		"0 is not a timeout: busybox wget reads a zero deadline",
+	} {
+		if strings.Contains(body, old) {
+			t.Errorf("%s still describes the mechanism a stored 0 cannot reach: %q", operatorDocPath, old)
 		}
 	}
 }
