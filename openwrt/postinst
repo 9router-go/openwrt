@@ -104,6 +104,16 @@ if [ "$data_dir" != "$DEFAULT_DATA_DIR" ]; then
 		echo "  echo '$data_dir/db' >> /etc/sysupgrade.conf"
 		echo "  echo '$data_dir/uploads' >> /etc/sysupgrade.conf"
 	elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
+		# An append lands where the file ends, not where a line ends: a
+		# /etc/sysupgrade.conf whose last line carries no newline (an
+		# operator's editor, or a script that wrote it with printf '%s') gets
+		# the db path concatenated onto it, so sysupgrade never recognizes the
+		# entry and the next "keep settings" flash discards the database. Put
+		# the terminator the append needs in place first. tail -c is a busybox
+		# applet present on 18.06.
+		if [ -s /etc/sysupgrade.conf ] && [ -n "$(tail -c 1 /etc/sysupgrade.conf)" ]; then
+			printf '\n' >> /etc/sysupgrade.conf
+		fi
 		printf '%s\n' "$data_dir/db" "$data_dir/uploads" >> /etc/sysupgrade.conf
 		printf '%s\n' "$data_dir" > "$sysup_record" 2>/dev/null || true
 		logger -t 9router-go "added $data_dir to /etc/sysupgrade.conf so sysupgrade keeps it"
