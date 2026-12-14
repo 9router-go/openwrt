@@ -45,6 +45,16 @@ func Merge(root, tag string, now time.Time) (string, error) {
 	// read newest-first. The pre-split `[Unreleased]` body is older, so it lands
 	// underneath — which is also where it appeared before the split.
 	for _, f := range frags {
+		// ApplyMerge writes the changelog first and removes the fragments
+		// after, by design: a crash between the two leaves an entry already
+		// inlined, and folding it again renders it twice under the release.
+		// The duplicate is reported rather than dropped silently, because a
+		// fragment that vanished without a trace reads as work that was
+		// never shipped.
+		if readErr == nil && strings.Contains(string(current), f.body) {
+			fmt.Fprintf(os.Stderr, "changelogfrag: skipping %s: its entry is already in %s\n", f.name, MainFile)
+			continue
+		}
 		bodies = append(bodies, f.body)
 	}
 	if unreleased, ok := unreleasedBody(string(current)); ok {
@@ -61,9 +71,15 @@ func Merge(root, tag string, now time.Time) (string, error) {
 	// second match, so the first section's entries vanish from the release
 	// page without a trace.
 	if at := releasedHeadingIndex(string(current), tag); at >= 0 {
+		if len(bodies) == 0 {
+			// Every pending fragment is already inlined under a released
+			// heading. Folding the same tag again would stamp its heading
+			// with nothing under it, so the changelog stands as it is and
+			// ApplyMerge clears the fragments.
+			return string(current), nil
+		}
 		return foldIntoSection(string(current), at, bodies), nil
 	}
-
 	release := fmt.Sprintf("## [%s] - %s\n\n%s", tag, now.Format("2006-01-02"), strings.Join(bodies, "\n\n"))
 
 	if readErr != nil {

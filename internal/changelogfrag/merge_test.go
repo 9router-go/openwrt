@@ -1,6 +1,7 @@
 package changelogfrag
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,62 @@ func TestMerge(t *testing.T) {
 			"Every PR wrote under `## [Unreleased]` back then.",
 		})
 	})
+}
+
+// ApplyMerge writes the changelog before it removes the fragments, by design,
+// so a crash between the two leaves an entry inlined while the fragment
+// survives. The next fold renders it twice, and the reader sees one release
+// printing the same line back to back.
+func TestMergeSkipsAFragmentAlreadyInlined(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		"CHANGELOG.md":           "# Changelog\n\n## [v1.9.10] - 2026-11-01\n\n### chat fix\n\n## [v1.9.9] - 2026-10-01\n\n- initial\n",
+		".changes/220-chat.md":   "### chat fix",
+		".changes/219-policy.md": "### policy fix",
+	})
+
+	stderr := captureStderr(t)
+	got, err := Merge(root, "v1.9.11", mergeTime)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	said := stderr()
+
+	if n := strings.Count(got, "### chat fix"); n != 1 {
+		t.Fatalf("entry rendered %d times, want 1:\n%s", n, got)
+	}
+	if !strings.Contains(got, "### policy fix") {
+		t.Errorf("the pending entry was dropped:\n%s", got)
+	}
+	if !strings.Contains(said, "220-chat.md") {
+		t.Errorf("the skipped fragment was not reported, want it named:\n%s", said)
+	}
+}
+
+// captureStderr swaps os.Stderr for a pipe and returns the captured text once
+// the caller has read it. A fragment skipped for being a duplicate must be
+// reported, and a report nobody can see is the same as silence.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = orig })
+
+	captured := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		captured <- string(data)
+	}()
+
+	return func() string {
+		w.Close()
+		out := <-captured
+		os.Stderr = orig
+		return out
+	}
 }
 
 // A missed fragment after a release is the documented reason to fold the same
