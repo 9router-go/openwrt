@@ -71,7 +71,7 @@ changelog-merge:
 version:
 	@echo "VERSION:      $$(cat VERSION)"
 	@echo "manifest:     $$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
-	@echo "tag derived:  $$(git describe --tags --always 2>/dev/null || echo '(no tag)')"
+	@echo "tag derived:  $$(printf 'v%s' "$$(cat VERSION)")"
 
 9ROUTER_GO_REPO ?= https://github.com/luqman-v1/9router-go
 # IPK_ARCHES maps "<openwrt-arch>=<release asset suffix>".
