@@ -468,6 +468,7 @@ is forwarded from WAN; the rule is LAN input only.
 
 ```sh
 uci set 9router-go.main.trust_proxy='1'                      # default 0
+uci set 9router-go.main.trust_cloudflare='1'                 # default 0
 uci set 9router-go.main.trusted_proxies='192.168.1.0/24'     # optional CIDR list
 uci commit 9router-go
 /etc/init.d/9router-go restart
@@ -478,6 +479,14 @@ The gateway takes the client IP from `X-Forwarded-For` / `X-Real-IP` only when
 the dashboard behind a LAN reverse proxy needs one of these: without it every
 request looks like it came from the proxy, and the login rate limiter sees the
 proxy's address as the client.
+
+`trust_cloudflare='1'` exports `TRUST_CLOUDFLARE=true`, the gateway's separate
+Cloudflare switch: it trusts the connecting-IP header set a Cloudflare
+termination in front of the dashboard puts on the request, which
+`trust_proxy` does not cover. It is the same security decision in every other
+respect — a header anyone who can reach the port can send is a header that can
+claim any client IP — so it is off by default and meant for a dashboard served
+through Cloudflare.
 
 `trust_proxy='1'` exports `TRUST_PROXY=true` and trusts the proxy ranges the
 gateway already knows. `trusted_proxies` is a comma-separated list for a

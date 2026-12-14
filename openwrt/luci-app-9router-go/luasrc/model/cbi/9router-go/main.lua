@@ -361,6 +361,12 @@ o.validate = numeric_cap(1048576)
 o = s:option(Flag, "trust_proxy", translate("Trust proxy headers"),
 	translate("Let the gateway honour X-Forwarded-For / X-Real-IP. Off unless the dashboard sits behind a reverse proxy you control — a trusted header is a spoofable one."))
 o.default = "0"
+-- The gateway's own Cloudflare switch, honoured independently of the flag
+-- above: a termination at Cloudflare puts the client IP in a header set
+-- trust_proxy does not cover. Same trade, so the same off-by-default flag.
+o = s:option(Flag, "trust_cloudflare", translate("Trust Cloudflare headers"),
+	translate("Let the gateway trust the connecting-IP header Cloudflare sets. Off unless the dashboard is served through Cloudflare — a trusted header is a spoofable one."))
+o.default = "0"
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"

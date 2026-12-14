@@ -207,6 +207,7 @@ start_service() {
 	esac
 	config_get_bool open_lan main open_lan 0
 	config_get_bool trust_proxy main trust_proxy 0
+	config_get_bool trust_cloudflare main trust_cloudflare 0
 	# The same arithmetic guard the three options above carry, for the two
 	# booleans that only gate an export and a firewall rule: an empty or
 	# non-boolean read must be each option's default, not a shell error that
@@ -222,6 +223,9 @@ start_service() {
 	esac
 	case "$trust_proxy" in
 		''|*[!01]*) trust_proxy=0 ;;
+	esac
+	case "$trust_cloudflare" in
+		''|*[!01]*) trust_cloudflare=0 ;;
 	esac
 	config_get trusted_proxies main trusted_proxies ''
 	config_get log_level main log_level ''
@@ -400,6 +404,9 @@ start_service() {
 	# trust_proxy=1 means "trust the proxy ranges the gateway knows".
 	if [ "$trust_proxy" -eq 1 ]; then
 		procd_set_param env TRUST_PROXY="true"
+	fi
+	if [ "$trust_cloudflare" -eq 1 ]; then
+		procd_set_param env TRUST_CLOUDFLARE="true"
 	fi
 	if [ -n "$trusted_proxies" ]; then
 		procd_set_param env TRUSTED_PROXIES="$trusted_proxies"
