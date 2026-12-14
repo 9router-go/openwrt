@@ -3954,6 +3954,33 @@ def main():
              "rc %d, wget %r, counter %r"
              % (r.returncode, os.path.exists(wget_args),
                 os.path.exists(counter)))
+    # 20. healthcheck_timeout=99999 is accepted and can block the scheduled
+        # backup for up to 27 hours: the magnitude bound only rejects
+        # six-or-more digits, so the value passed into wget -T, and busybox
+        # crond runs its jobs one at a time - one stuck probe blocked the
+        # backup behind it. The deadline is bounded to the cron interval.
+        backoff_state()
+        envTO = dict(env2)
+        envTO["UCI_TIMEOUT"] = "99999"
+        write(status, "1\n", 0o644)
+        r = run([sh, hc_path], envTO)
+        probed = open(wget_args).read().strip() if os.path.exists(wget_args) else ""
+        case("an oversized healthcheck_timeout probes with a 60-second deadline",
+             "-T 60 " in probed and probed.endswith(":20130/health"),
+             "probed: %r" % (probed,))
+        case("the timeout ceiling leaves stderr clean",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "rc %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The ceiling is a bound, not a rewrite: a deadline inside it is what
+        # the operator typed.
+        backoff_state()
+        envTO2 = dict(env2)
+        envTO2["UCI_TIMEOUT"] = "30"
+        r = run([sh, hc_path], envTO2)
+        probed = open(wget_args).read().strip() if os.path.exists(wget_args) else ""
+        case("a healthcheck_timeout inside the ceiling passes through unchanged",
+             "-T 30 " in probed and probed.endswith(":20130/health"),
+             "probed: %r" % (probed,))
         backoff_state()
         write(status, "1\n", 0o644)
     finally:
