@@ -1198,6 +1198,22 @@ def main():
              and "9router-go-backup --verify" in open(crontab).read()
              and "9router-go-healthcheck | logger" in open(crontab).read(),
              "crontab: %r" % (open(crontab).read(),))
+        # 7a-1. /etc/crontabs/root is written 0600 by crontab itself, and it is
+        # where every job's argv lives — a backup line carries the helper path
+        # and whatever tokens the operator put in its arguments. cron_set staged
+        # the new table with `: > $tmp` under the inherited process umask
+        # (0644) and renamed it over the operator's crontab, so the first sync
+        # made the whole table world-readable. The mode after the first sync is
+        # the claim: the second sync compares and skips, so it is that rename
+        # that decides what the file ends up as.
+        os.chmod(crontab, 0o600)
+        init_command("sync_cron", "1")
+        mode_first = os.stat(crontab).st_mode & 0o777
+        init_command("sync_cron", "1")
+        case("sync_cron keeps the operator's 0600 crontab",
+             mode_first == 0o600 and os.stat(crontab).st_mode & 0o777 == 0o600,
+             "mode after the first sync: %o, after the second: %o"
+             % (mode_first, os.stat(crontab).st_mode & 0o777))
         # 7c. an image with no cron package writes both entries and runs
         # neither: the watchdog and the scheduled backups are dead, with
         # nothing on screen or in the log saying so. postinst already warns

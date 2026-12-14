@@ -552,6 +552,13 @@ cron_set healthcheck "$1" "* * * * * $HEALTHCHECK"
 cron_set() {
 	local owner="$1" want="$2" line="$3" tmp l
 	[ -d /etc/crontabs ] || return 0
+	# /etc/crontabs/root is written 0600 by crontab itself, and it holds every
+	# job's argv — a scheduled-backup line carries the helper's path and
+	# whatever tokens an operator put in its arguments. The staged table used
+	# to inherit the process umask (0644), so the rename over the operator's
+	# crontab widened it to world-readable on the first sync. Set the mode the
+	# file already carries before anything is created under this one.
+	umask 077
 	tmp=/etc/crontabs/root.9router-go.tmp
 	: > "$tmp"
 	if [ -f /etc/crontabs/root ]; then
