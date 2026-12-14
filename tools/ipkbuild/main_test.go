@@ -333,6 +333,38 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 	}
 }
 
+// TestVersionShapeIsEnforced pins the shape -version must have. The value is
+// pasted into the on-disk .ipk filename and into the stanza's Filename,
+// while the write path is filepath.Join, which cleans `..` away: the two then
+// disagree, so opkg downloads a package named by a stanza that resolves to
+// nothing. A slash survives long enough to abort the build with a raw ENOENT
+// naming an impossible path, and a version nobody can map back to a release
+// ships in the feed index either way.
+func TestVersionShapeIsEnforced(t *testing.T) {
+	for _, v := range []string{"", "../../evil", "1.9.14/x", "..", " "} {
+		out := t.TempDir()
+		err := run(v, out, assetsDir(t), "", targets(t))
+		if err == nil {
+			t.Errorf("run(-version %q) built a package; the index would name a file that does not exist", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "-version") {
+			t.Errorf("run(-version %q) = %v, want an error naming the flag", v, err)
+		}
+		if entries, _ := os.ReadDir(out); len(entries) != 0 {
+			t.Errorf("a refused build wrote %d entries; the output dir must stay empty", len(entries))
+		}
+	}
+	// The spellings a release actually uses must still build: a plain release
+	// number and a pre-release with a dot and a hyphen in it.
+	for _, v := range []string{"1.9.14", "1.9.18-exp.11"} {
+		out := t.TempDir()
+		if err := run(v, out, assetsDir(t), "", targets(t)); err != nil {
+			t.Errorf("run(-version %q) = %v, want a build", v, err)
+		}
+	}
+}
+
 func TestIpkArchiveLayout(t *testing.T) {
 	dist := buildOnce(t)
 	path := filepath.Join(dist, "aarch64_generic", "9router-go_1.9.14_aarch64_generic.ipk")
