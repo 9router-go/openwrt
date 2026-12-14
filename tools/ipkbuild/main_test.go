@@ -626,6 +626,18 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("nineRouterGoAction('backup')")) {
 		t.Error("overview.htm has no button posting the backup action")
 	}
+	// The dashboard link interpolates the request's Host header into the admin
+	// page, and HTTP_HOST is client-controlled: a crafted Host must be
+	// shape-gated and rendered with pcdata(), never as a bare <%= %>. Without
+	// the pin a refactor to a plain interpolation restores a reflected XSS on
+	// the admin UI with every other assertion still green.
+	overview := data["usr/lib/lua/luci/view/9router-go/overview.htm"]
+	if !bytes.Contains(overview, []byte("pcdata(hostname)")) {
+		t.Error("overview.htm renders the Host header unescaped (wants <%= pcdata(hostname) %>)")
+	}
+	if bytes.Contains(overview, []byte("<%= hostname %>")) {
+		t.Error("overview.htm interpolates hostname without pcdata")
+	}
 	// The luci-app package's postinst carries three behaviours no other
 	// assertion reaches: clearing both LuCI caches (the menu entry appears
 	// without a reboot), the rpcd reload, and the JS-only LuCI hint naming
