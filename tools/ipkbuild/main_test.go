@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -365,6 +366,7 @@ func TestVersionShapeIsEnforced(t *testing.T) {
 	}
 }
 
+
 // TestBaseURLRejectsWhitespace pins what -base-url may be. The value is
 // interpolated into the line-oriented Packages index verbatim, so a newline
 // closes the real stanza and opens an attacker-chosen one: opkg reads
@@ -417,6 +419,62 @@ func TestBaseURLRejectsWhitespace(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRefusesAnEmptyPackagingAsset pins the build-time refusal for a zero-byte
+// asset. read() used to return whatever os.ReadFile gave, and every downstream
+// reader answers the empty string rather than failing: readMetadata falls back
+// to hardcoded maintainer/license, an empty 9router-go-feed ships and is called
+// by postinst, and the package installs with a service that cannot start. One
+// check in read() has to cover them all.
+func TestRefusesAnEmptyPackagingAsset(t *testing.T) {
+	src := assetsDir(t)
+	for _, rel := range []string{"control.in", "postinst", "9router-go-feed"} {
+		t.Run(rel, func(t *testing.T) {
+			dir := t.TempDir()
+			copyAssetsTree(t, src, dir)
+			if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), nil, 0o644); err != nil {
+				t.Fatalf("truncate %s: %v", rel, err)
+			}
+			if _, err := loadAssets(dir); err == nil || !strings.Contains(err.Error(), rel) {
+				t.Errorf("loadAssets with an empty %s = %v, want an error naming it", rel, err)
+			}
+		})
+	}
+	// The tree that ships today still loads: the refusal is about emptiness,
+	// not about a file this list does not know.
+	if _, err := loadAssets(src); err != nil {
+		t.Errorf("loadAssets on the shipped tree = %v, want no error", err)
+	}
+}
+
+// copyAssetsTree makes a writable copy of the packaging directory, so a case
+// can truncate one file without touching the tree every other test reads.
+func copyAssetsTree(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// 0644 whatever the source carries: DirEntry.Type() holds only the
+		// type bits, and a mode of 0 would make the copy unreadable to the
+		// case that is about to truncate one file in it.
+		return os.WriteFile(target, b, 0o644)
+	}); err != nil {
+		t.Fatalf("copy %s to %s: %v", src, dst, err)
 	}
 }
 
