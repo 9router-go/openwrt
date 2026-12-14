@@ -21,6 +21,11 @@ RUN_DIR=/var/run
 FAIL_FILE="$RUN_DIR/9router-go-healthcheck.failures"
 # After a watchdog restart the probe stays out of the way until this epoch.
 BACKOFF_FILE="$RUN_DIR/9router-go-healthcheck.backoff"
+# The epoch of the last watchdog restart. The throttle below reads it: a restart
+# is refused inside the window even when healthcheck_backoff is 0, which is the
+# shipped default and the one that restarts an unstartable binary every
+# threshold minutes forever.
+RESTART_FILE="$RUN_DIR/9router-go-healthcheck.restarted"
 THRESHOLD=$(uci -q get 9router-go.main.healthcheck_threshold 2>/dev/null || echo 3)
 TIMEOUT=$(uci -q get 9router-go.main.healthcheck_timeout 2>/dev/null || echo 5)
 BACKOFF=$(uci -q get 9router-go.main.healthcheck_backoff 2>/dev/null || echo 0)
@@ -82,6 +87,17 @@ if [ "${#TIMEOUT}" -gt 5 ] || [ "$TIMEOUT" -lt 1 ]; then
 fi
 if [ "${#BACKOFF}" -gt 6 ]; then
 	BACKOFF=0
+fi
+# The restart window is max(backoff, threshold). With the shipped
+# healthcheck_backoff=0 the restart armed no window and carried no throttle
+# either, so a binary that cannot start was restarted from cron every threshold
+# minutes forever, with no procd part in the decision - the case the status gate
+# comment says the restart exists to avoid. The floor is the threshold itself:
+# the run of failures that triggered the restart cannot repeat inside the
+# interval it took to collect them.
+window=$BACKOFF
+if [ "$window" -lt "$THRESHOLD" ]; then
+	window=$THRESHOLD
 fi
 
 # v6_group_count prints how many colon-separated groups the string has and
@@ -396,7 +412,9 @@ case "$host" in
 esac
 
 if wget -q -T "$TIMEOUT" -O /dev/null "$url" 2>/dev/null; then
-	rm -f "$FAIL_FILE" "$BACKOFF_FILE"
+	# A healthy gateway answers on its own, so the throttle has nothing left
+	# to throttle and the next wedge starts from a clean slate.
+	rm -f "$FAIL_FILE" "$BACKOFF_FILE" "$RESTART_FILE"
 	exit 0
 fi
 
@@ -413,8 +431,24 @@ logger -t 9router-go "health check failed ($fails/$THRESHOLD) on port $port"
 # run of failures means the listener is actually dead, and restarting on the
 # first one would flap a healthy gateway.
 if [ "$fails" -ge "$THRESHOLD" ]; then
-	logger -t 9router-go "restarting after $fails failed probes"
-	/etc/init.d/9router-go restart >/dev/null 2>&1 || true
+	# A restart is refused inside the window: without it a binary that cannot
+	# start is restarted every threshold minutes forever from cron, which is
+	# the churn the threshold exists to prevent and a restart is not a recovery.
+	# The probe keeps running, so a gateway that comes up is not punished for
+	# the window it was given, and a healthy probe clears the marker above.
+	now=$(date +%s)
+	restarted=0
+	if [ -f "$RESTART_FILE" ]; then
+		restarted=$(cat "$RESTART_FILE" 2>/dev/null || echo 0)
+	fi
+	case "$restarted" in ''|*[!0-9]*) restarted=0 ;; esac
+	if [ $((now - restarted)) -ge $((window * 60)) ]; then
+		logger -t 9router-go "restarting after $fails failed probes"
+		/etc/init.d/9router-go restart >/dev/null 2>&1 || true
+		printf '%s\n' "$now" > "$RESTART_FILE"
+	else
+		logger -t 9router-go "restart throttled: the last one was $(( (now - restarted) / 60 )) minutes ago, window is $window"
+	fi
 	rm -f "$FAIL_FILE"
 	if [ "$BACKOFF" -gt 0 ]; then
 		printf '%s\n' "$(( $(date +%s) + BACKOFF * 60 ))" > "$BACKOFF_FILE"
