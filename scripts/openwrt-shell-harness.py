@@ -3445,6 +3445,64 @@ def main():
                  "exit %d, stdout=%r, stderr=%r" % (
                      r.returncode, (r.stdout or "")[-200:],
                      (r.stderr or "")[-200:]))
+        # 10. bump-version.sh must refuse a version that is not newer than
+        # VERSION, and must not write anything before the manifest edit is
+        # validated. It checked shape only and wrote VERSION first:
+        # `bump-version.sh 1.9.16` after 1.9.17 rewrote VERSION backwards and
+        # moved the stable manifest back with it, and a failed sed left the
+        # tree on the new VERSION with the old manifest — the split state the
+        # release gate rejects. The script cds to its own repository root, so
+        # it is copied into a temp tree before it runs.
+        bump_bin = shutil.which("bash")
+        if not bump_bin:
+            print("SKIP: no bash on PATH (bump-version cases)")
+        else:
+            scripts_dir = os.path.dirname(os.path.abspath(__file__))
+            bump_src = os.path.join(scripts_dir, "bump-version.sh")
+            bump_tree = os.path.join(tmp, "bump-tree")
+            os.makedirs(os.path.join(bump_tree, "scripts"), exist_ok=True)
+            shutil.copy2(bump_src,
+                         os.path.join(bump_tree, "scripts", "bump-version.sh"))
+            version_text = "1.9.18-exp.11"
+            manifest_text = ('{\n  "latestVersion": "1.9.17"\n}\n')
+            version_path = os.path.join(bump_tree, "VERSION")
+            manifest_path = os.path.join(bump_tree, "version.json")
+            write(version_path, version_text, 0o644)
+            write(manifest_path, manifest_text, 0o644)
+            bump_env = dict(os.environ)
+            bump_script = os.path.join(bump_tree, "scripts", "bump-version.sh")
+
+            def bump(version):
+                return run([bump_bin, bump_script, version], bump_env, cwd=tmp)
+
+            # The acceptance case: a lower release line is refused and both
+            # files are byte-identical afterwards.
+            r = bump("1.9.17")
+            case("bump-version.sh refuses a version that is not newer than VERSION",
+                 r.returncode == 1
+                 and open(version_path).read() == version_text
+                 and open(manifest_path).read() == manifest_text,
+                 "exit %d, VERSION=%r, version.json=%r, stderr=%r" % (
+                     r.returncode, open(version_path).read(),
+                     open(manifest_path).read(), (r.stderr or "")[-200:]))
+            # The other refusal the comparator owns: a lower -exp.N on the
+            # same line is also a downgrade.
+            r = bump("1.9.18-exp.10")
+            case("bump-version.sh refuses a lower exp number on the same line",
+                 r.returncode == 1
+                 and open(version_path).read() == version_text
+                 and open(manifest_path).read() == manifest_text,
+                 "exit %d, stderr=%r" % (r.returncode, (r.stderr or "")[-200:]))
+            # The comparator is not a wall: the stable tag that graduates the
+            # experimental line moves both files.
+            r = bump("1.9.18")
+            case("bump-version.sh graduates the experimental line to a stable VERSION",
+                 r.returncode == 0
+                 and open(version_path).read().strip() == "1.9.18"
+                 and '"latestVersion": "1.9.18"' in open(manifest_path).read(),
+                 "exit %d, VERSION=%r, version.json=%r, stderr=%r" % (
+                     r.returncode, open(version_path).read(),
+                     open(manifest_path).read(), (r.stderr or "")[-200:]))
 
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
