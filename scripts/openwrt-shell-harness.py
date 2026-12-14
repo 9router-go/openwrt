@@ -167,6 +167,11 @@ def main(argv):
         return 0
 
     if cmd == "commit":
+        # UCI_COMMIT_FAIL makes `commit` answer non-zero, the way a real
+        # uci does on a read-only /etc or a full overlay: the two scripts
+        # discard its status today, and a case has to be able to force it.
+        if os.environ.get("UCI_COMMIT_FAIL"):
+            return 1
         return 0
 
     return 1
@@ -555,7 +560,15 @@ def main():
             text = re.sub(r"\blogger -t\b", '"%s" -t' % sh_path(logger_stub), text)
             text = text.replace("wget -q ", '"%s" -q ' % sh_path(wget))
             text = text.replace("/etc/config/firewall", sh_path(firewall_cfg))
-            text = re.sub(r"/etc/init\.d/firewall\s+reload", "true", text)
+            # Recorded rather than replaced with `true`: a reload that runs
+            # on an uncommitted config is a defect with no other observable,
+            # so the replacement appends to $FW_RELOAD_LOG (/dev/null unless
+            # a case sets it).
+            # The redirections are part of the match: a replacement that
+            # kept the shipped `>/dev/null` would clobber its own append
+            # (both target fd 1, and the last one wins).
+            text = re.sub(r"/etc/init\.d/firewall\s+reload\s*>/dev/null\s*2>&1\s*\|\|\s*true",
+                          "printf 'x\\n' >> \"${FW_RELOAD_LOG:-/dev/null}\"", text)
             text = re.sub(r"/etc/init\.d/cron\s+restart", "true", text)
             text = text.replace("/etc/init.d/cron", sh_path(cron_initd))
             text = text.replace("/etc/rc.d", sh_path(rcd_dir))
@@ -4033,6 +4046,42 @@ def main():
              "probed: %r" % (probed,))
         backoff_state()
         write(status, "1\n", 0o644)
+
+    # 16. a failed uci commit is swallowed, then the firewall reload runs on
+        # the uncommitted config anyway: a read-only /etc or a full overlay
+        # leaves FW_CHANGED reporting a change while the reload loads the
+        # previous committed config, and start_service exits 0 claiming the
+        # rule allows the port. The rule vanishes on the next boot with no
+        # trace.
+        # A port the rule in the stub config does not carry, so the start
+        # below really changes something and FW_CHANGED is 1: a case that
+        # reconciled nothing would leave the commit (and the reload) unrun
+        # for a reason the defect has nothing to do with.
+        reload_log = os.path.join(tmp, "fw-reload.log")
+        write(reload_log, "", 0o644)
+        env["FW_RELOAD_LOG"] = reload_log
+        env["UCI_COMMIT_FAIL"] = "1"
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        r = start(1, "20199")
+        del env["UCI_COMMIT_FAIL"]
+        logged = open(logger_file).read() if os.path.exists(logger_file) else ""
+        new = logged[before:]
+        case("a failed uci commit leaves the firewall reload unrun",
+             os.path.getsize(reload_log) == 0,
+             "reload log: %r" % (open(reload_log).read(),))
+        case("a failed uci commit makes start_service answer non-zero",
+             r.returncode != 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        case("a failed uci commit is logged",
+             "commit" in new, "new logger lines: %r" % (new,))
+        # The other side: a commit that succeeds still reloads and still
+        # reports success, so the guard cannot cost a healthy start.
+        r = start(1, "20198")
+        case("a committed rule still reloads the firewall",
+             os.path.getsize(reload_log) > 0 and r.returncode == 0,
+             "reload log: %r, exit %d" % (open(reload_log).read(), r.returncode))
+        del env["FW_RELOAD_LOG"]
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
