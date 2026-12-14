@@ -4223,6 +4223,42 @@ def main():
         case("the replaced copy records the package version",
              (text_of(version_file) or "").strip() == "@VERSION@",
              "recorded: %r" % (text_of(version_file),))
+
+    # 17. the marker the once-per-boot warning uses lives in /var/run, which
+        # is tmpfs: the comment above the function claimed /etc/9router-go,
+        # "so a fixed box never warns again and a box whose cron was later
+        # removed does", and the two disagree about the shipped
+        # behaviour. /var/run is the contract — a marker on flash would be
+        # a write on every boot for a warning nobody needs repeated — and
+        # it means each boot warns once, not once ever.
+        cron_state(False)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        out_a = start(0, "20130", healthcheck='1').stdout or ""
+        warned_once = os.path.exists(marker)
+        case("an absent cron warns on the first boot",
+             "no cron is running" in out_a and warned_once,
+             "out: %r, marker: %r" % (out_a, warned_once))
+        out_b = start(0, "20130", healthcheck='1').stdout or ""
+        case("an absent cron stays quiet inside the same boot",
+             "no cron is running" not in out_b, "out: %r" % (out_b,))
+        # A reboot clears /var/run. The warning comes back with it: that
+        # is the shipped once-per-boot contract the comment now states.
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        out_c = start(0, "20130", healthcheck='1').stdout or ""
+        case("each fresh boot warns once while cron stays absent",
+             "no cron is running" in out_c, "out: %r" % (out_c,))
+        case("the warning marker lives in /var/run and not on flash",
+             marker == os.path.join(varun_dir, "9router-go-cron-absent-warned"),
+             "marker path: %r" % (marker,))
+        cron_state(True)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

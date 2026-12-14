@@ -781,14 +781,16 @@ cron_set() {
 	/etc/init.d/cron restart >/dev/null 2>&1 || true
 }
 
-# warn_cron_absent says once - log plus echo, because an operator who never
-# opens a log reads only the second - that the entries this package wrote into
-# /etc/crontabs/root will never run: an image without the cron package, or with
-# it installed but not enabled at boot, keeps the watchdog and the scheduled
+# warn_cron_absent says once per boot - log plus echo, because an operator who
+# never opens a log reads only the second - that the entries this package wrote
+# into /etc/crontabs/root will never run: an image without the cron package, or
+# with it installed but not enabled at boot, keeps the watchdog and the scheduled
 # backups dead with nothing anywhere saying so. That is the same shape as the
 # missing sysupgrade.conf postinst warns about, where "the operator learns on
-# the next flash" was not accepted either. The marker lives in /etc/9router-go,
-# so a fixed box never warns again and a box whose cron was later removed does.
+# the next flash" was not accepted either. The marker lives in /var/run, which
+# is tmpfs: a marker on flash would be a write every boot for a warning nobody
+# needs twice, so the box that stays broken is reminded once per boot rather
+# than once ever, and a box whose cron was later removed is warned again.
 warn_cron_absent() {
 	local marker=/var/run/$NAME-cron-absent-warned
 	[ -f "$marker" ] && return 0
