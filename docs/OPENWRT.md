@@ -14,10 +14,10 @@ itself reports.
 
 `opkg` installs a package only when its `Architecture` field matches the
 device's `DISTRIB_ARCH` exactly, so one package is published per name. Only the
-64-bit names below are built, from the two binaries this repository packages
-(`linux-amd64`, `linux-arm64`); upstream also publishes `linux-amd64-noavx`,
-which is not selected by default. Every name in this table is served by one of
-those two.
+64-bit names below are built, from the three release-asset shapes the Makefile's
+asset guard accepts (`linux-amd64`, `linux-arm64`, `linux-amd64-noavx`);
+`linux-amd64-noavx` (for x86-64 CPUs without AVX) is not selected by default.
+Every name in this table is served by one of those three.
 
 | OpenWrt architecture | Typical devices |
 | --- | --- |
