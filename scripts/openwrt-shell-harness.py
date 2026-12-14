@@ -1809,10 +1809,13 @@ def main():
         # counter. UCI_BACKOFF answers the option lookup (as UCI_PORT does for
         # the port) so the value reaches the real script text.
         backoff_file = os.path.join(run_dir, "9router-go-healthcheck.backoff")
+        # The throttle's marker: the epoch of the last watchdog restart. It
+        # is state like any other, so the isolation helper drops it.
+        restart_marker = os.path.join(run_dir, "9router-go-healthcheck.restarted")
         wget_args = status + ".args"
 
         def backoff_state():
-            for path in (backoff_file, counter, wget_args):
+            for path in (backoff_file, counter, wget_args, restart_marker):
                 if os.path.exists(path):
                     os.remove(path)
 
@@ -3648,6 +3651,69 @@ def main():
         case("a disabled start does not abort",
              r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+    # 18. a gateway that cannot start is restarted every threshold minutes
+        # forever with no throttle: the shipped healthcheck_backoff=0 armed no
+        # window and carried no throttle either, so an unstartable binary was
+        # restarted from cron on every run of failures, with no procd part in
+        # the decision - the case the status gate comment says the restart
+        # exists to avoid. The default threshold is 3 and the default backoff
+        # is 0 here, which is the configuration the defect ships.
+        backoff_state()
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        open(restart_log, "w").close()
+        envR = dict(env2)
+        write(status, "1\n", 0o644)
+        for _ in range(6):
+            r = run([sh, hc_path], envR)
+        restarts = [l for l in open(restart_log).read().splitlines() if l.strip()]
+        marked = (open(restart_marker).read().strip()
+                  if os.path.exists(restart_marker) else "")
+        logged = open(logger_file).read() if os.path.exists(logger_file) else ""
+        new = logged[before:]
+        case("an unstartable gateway is restarted at most once per window",
+             r.returncode == 0 and len(restarts) == 1
+             and marked.isdigit() and int(marked) <= int(time.time())
+             and "restart throttled" in new,
+             "rc %d, restarts %r, marker %r, new log %r"
+             % (r.returncode, restarts, marked, new))
+        case("the throttled run keeps probing the wedged gateway",
+             os.path.exists(wget_args)
+             and len([l for l in new.splitlines()
+                      if "health check failed (1/3)" in l]) == 2,
+             "wget %r, new log %r" % (os.path.exists(wget_args), new))
+        case("the throttled run leaves stderr clean", r.stderr.strip() == "",
+             "stderr: %r" % (r.stderr[-200:],))
+        # A configured backoff longer than the threshold still sets the
+        # window: the window is the larger of the two, and this case has to
+        # keep holding with an operator's 10 minutes against the shipped 3.
+        backoff_state()
+        envR2 = dict(env2)
+        envR2["UCI_BACKOFF"] = "10"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(6):
+            run([sh, hc_path], envR2)
+        restarts = [l for l in open(restart_log).read().splitlines() if l.strip()]
+        armed = open(backoff_file).read().strip() if os.path.exists(backoff_file) else ""
+        case("a configured backoff longer than the threshold still holds",
+             len(restarts) == 1 and armed.isdigit()
+             and 540 <= int(armed) - int(time.time()) <= 660,
+             "restarts %r, marker %r (%d minutes out)" % (
+                 restarts, armed, (int(armed) - int(time.time())) // 60
+                 if armed.isdigit() else -1))
+        # A gateway that recovers inside the window is not punished for it:
+        # the healthy probe clears the marker, so the next wedge restarts.
+        backoff_state()
+        open(restart_log, "w").close()
+        for _ in range(3):
+            run([sh, hc_path], envR)
+        write(status, "0\n", 0o644)
+        r = run([sh, hc_path], envR)
+        case("a healthy probe clears the restart throttle",
+             not os.path.exists(restart_marker) and r.returncode == 0,
+             "marker %r" % (os.path.exists(restart_marker),))
+        backoff_state()
+        write(status, "1\n", 0o644)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
