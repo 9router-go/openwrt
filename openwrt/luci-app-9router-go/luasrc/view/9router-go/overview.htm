@@ -37,8 +37,13 @@ end
 local port = uci:get("9router-go", "main", "port") or "20130"
 local data_dir = uci:get("9router-go", "main", "data_dir") or "/opt/9router"
 
+-- SERVER_NAME is this server's own name, but HTTP_HOST is whatever the client
+-- sent: reflecting it into the page unescaped puts a crafted Host onto the
+-- admin UI. Drop anything that is not a hostname shape; the page then links to
+-- the gateway's port alone rather than to an attacker-supplied host.
 local hostname = http.getenv("SERVER_NAME") or http.getenv("HTTP_HOST") or ""
 hostname = (hostname:gsub(":%d+$", ""))
+if not hostname:match("^[%w_%.%-%[%]:]+$") then hostname = "" end
 
 local action_url = url("admin", "services", "9router-go", "action")
 local ver = fs.readfile("/etc/9router-go/runtime-version")
@@ -90,7 +95,7 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 		</span>
 		<% if pid then %><code style="margin-left:1em">PID <%= pid %></code><% end %>
 		<% if ver then %><code style="margin-left:1em">v<%= ver %></code><% end %>
-		<a style="margin-left:1.5em" href="http://<%= hostname %>:<%= port %>/"
+		<a style="margin-left:1.5em" href="http://<%= pcdata(hostname) %>:<%= port %>/"
 			target="_blank" rel="noopener"><%:Open dashboard%></a>
 	</div>
 </div>
