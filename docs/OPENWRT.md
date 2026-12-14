@@ -713,10 +713,13 @@ output of a plain `make ipk`.
 because on Windows `python3` and `python` on PATH can be Microsoft Store
 stubs that exit non-zero without running anything.
 
-`--version` is the gateway release the packages name, not this repo's own
-version: it must match the `v<version>` tag whose binaries `make ipk-bins`
-downloaded. Without a checkout tag, set it (`VERSION=1.9.18-exp.6 make ipk`);
-the workflow reads the `VERSION` file, which carries the same value.
+Two names pick the gateway release and they are not the same variable:
+`VERSION=<release> make ipk` selects the release whose binaries `make ipk-bins`
+downloads and the packages name, and `--version` on the VM suite names the
+release those packages carry — the two must match the same `v<version>` tag.
+`--version` is that gateway release, not this repo's own version. Without a
+checkout tag, set the make variable (`VERSION=1.9.18-exp.6 make ipk`); the
+workflow reads the `VERSION` file, which carries the same value.
 
 ## Versioning
 
