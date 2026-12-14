@@ -2759,3 +2759,55 @@ func TestOpenLanZeroIsNotAClosedDoor(t *testing.T) {
 		}
 	}
 }
+
+// TestRebuildIntoAnExistingOutLeavesOnlyTheNewest builds the same architecture
+// twice into one output directory, which is what a local `make ipk` after a
+// version bump does — `make ipk` never cleans dist/. The second build must
+// leave the first build's .ipk files gone, not beside the new index:
+// scripts/collect-ipk-assets.sh copies every *.ipk in the arch dir into the
+// release, so a tree with a stale artifact ships two versions of both packages
+// and an index describing one.
+func TestRebuildIntoAnExistingOutLeavesOnlyTheNewest(t *testing.T) {
+	dist := t.TempDir()
+	for _, v := range []string{"1.9.14", "1.9.15"} {
+		if err := run(v, dist, assetsDir(t), "", targets(t)); err != nil {
+			t.Fatalf("ipkbuild run %s: %v", v, err)
+		}
+	}
+	dir := filepath.Join(dist, "x86_64")
+	var ipks []string
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".ipk") {
+			ipks = append(ipks, e.Name())
+		}
+	}
+	sort.Strings(ipks)
+	want := []string{
+		"9router-go_1.9.15_x86_64.ipk",
+		"luci-app-9router-go_1.9.15_all.ipk",
+	}
+	if !slices.Equal(ipks, want) {
+		t.Errorf("after two runs the arch dir holds %v, want only %v", ipks, want)
+	}
+	// The index has to describe the files that are actually there: a stale
+	// .ipk beside a current index is the "feed disagrees with the artifacts"
+	// state the manual forbids.
+	raw, err := os.ReadFile(filepath.Join(dir, "Packages"))
+	if err != nil {
+		t.Fatalf("read Packages: %v", err)
+	}
+	for _, stale := range []string{"1.9.14", "_1.9.14_"} {
+		if strings.Contains(string(raw), stale) {
+			t.Errorf("the index still names the superseded build %q:\\n%s", stale, raw)
+		}
+	}
+	for _, p := range want {
+		if !strings.Contains(string(raw), p) {
+			t.Errorf("the index does not name the shipped file %s:\\n%s", p, raw)
+		}
+	}
+}
