@@ -766,6 +766,7 @@ def main():
                       backup_time='03:30',
                       max_json_body_mb='0',
                       base_url='',
+                      db_path='',
                       enabled='1', auto_update='0', data_dir=None):
             if data_dir is None:
                 data_dir = default_data_dir
@@ -784,6 +785,7 @@ def main():
                 "CFG_backup_time=%s\n"
                 "CFG_max_json_body_mb=%s\n"
                 "CFG_base_url=%s\n"
+                "CFG_db_path=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
                 "CFG_trust_cloudflare=%s\n"
@@ -801,6 +803,7 @@ def main():
                                            shquote(backup_time),
                                            shquote(max_json_body_mb),
                                            shquote(base_url),
+                                           shquote(db_path),
                                            open_lan, trust_proxy,
                                            trust_cloudflare,
                                            shquote(trusted_proxies),
@@ -821,6 +824,7 @@ def main():
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
                   max_json_body_mb='0',
                   base_url='',
+                  db_path='',
                   enabled='1', auto_update='0', data_dir=None,
                   retarget_default_dir=False):
             body_text = retarget(body)
@@ -840,6 +844,7 @@ def main():
                                  healthcheck, backup_schedule, backup_time,
                                  max_json_body_mb,
                                  base_url,
+                                 db_path,
                                  enabled, auto_update, data_dir)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + body_text + "\nstart_service\n")
@@ -1047,6 +1052,24 @@ def main():
              and ("carries a byte an origin may not" in url_logged
                   or "is not an http(s) origin" in url_logged),
              "logger: %r" % (url_logged,))
+        # 4d-quater. DB_PATH is where the gateway keeps the database when the
+        # operator wants it off flash: it resolves the database through
+        # DATABASE_URL and then DB_PATH, with DATA_DIR/db/data.sqlite as the
+        # default. Without the option an operator with a USB mount had to
+        # hand-edit the wrapper, after which postinst's keep list still
+        # archived /opt/9router/db — a path nothing wrote. Empty (the
+        # default) exports nothing and the packaged layout stands.
+        r = start(0, "20131", db_path='/mnt/sda1/9router/data.sqlite')
+        case("db_path becomes DB_PATH",
+             "env DB_PATH=/mnt/sda1/9router/data.sqlite" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", db_path='')
+        case("an empty db_path exports nothing",
+             "DB_PATH" not in r.procd and r.returncode == 0,
+             "procd params: %r" % (r.procd,))
+        case("db_path does not disturb DATA_DIR",
+             "env DATA_DIR=" in r.procd,
+             "procd params: %r" % (r.procd,))
         # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
         # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
         # of the two is present, and trusting those headers is what lets a
@@ -3854,6 +3877,53 @@ def main():
              and lines.count(sh_path(d2) + "/db") == 1
              and lines.count(sh_path(d2) + "/uploads") == 1,
              "lines: %r" % (lines,))
+
+        # 4h. the database can be moved off flash with db_path, and the keep
+        # set has to follow the file. The gateway resolves the database
+        # through DATABASE_URL and then DB_PATH, so an operator with a USB
+        # mount names the file there. Before this the pair was derived from
+        # data_dir alone, so /etc/sysupgrade.conf archived the default db
+        # directory — a path nothing wrote — while the live database sat
+        # outside every keep set and a "keep settings" flash discarded it.
+        d = fresh_pkg("pkg-data-db-path")
+        db_file = os.path.join(tmp, "mnt-sda1", "9router", "data.sqlite")
+        run_rows(["main.data_dir=" + sh_path(pkg_default), "main.port=20130",
+                  "main.healthcheck=1",
+                  "main.db_path=" + sh_path(db_file)])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a db_path keep entry names the directory holding the database",
+             lines.count(sh_path(os.path.dirname(db_file))) == 1
+             and lines.count(sh_path(pkg_default) + "/uploads") == 0
+             and lines.count(sh_path(pkg_default) + "/db") == 0,
+             "lines: %r, record: %r" % (lines, text_of(record)))
+        case("the record holds the data_dir and the db_path it came from",
+             text_of(record) == "%s\n%s\n" % (sh_path(pkg_default),
+                                             sh_path(db_file)),
+             "record: %r" % (text_of(record),))
+        case("a db_path keeps the uploads line out of a duplicated keep set",
+             lines.count("# files sysupgrade must keep") == 1,
+             "lines: %r" % (lines,))
+        # The db_path that moved replaces the pair it replaces: a record
+        # holding a db_path is derived from what it names, so the old
+        # directory leaves and the new one arrives.
+        db_file2 = os.path.join(tmp, "mnt-sda1", "other", "data.sqlite")
+        run_rows(["main.data_dir=" + sh_path(pkg_default), "main.port=20130",
+                  "main.healthcheck=1",
+                  "main.db_path=" + sh_path(db_file2)])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a moved db_path replaces the keep directory it left",
+             lines.count(sh_path(os.path.dirname(db_file))) == 0
+             and lines.count(sh_path(os.path.dirname(db_file2))) == 1,
+             "lines: %r" % (lines,))
+        # Clearing the option puts the database back under data_dir: the keep.d
+        # drop-in covers that directory, so the entry and the record both go.
+        run_rows(["main.data_dir=" + sh_path(pkg_default), "main.port=20130",
+                  "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a cleared db_path leaves the database to the keep.d drop-in",
+             lines.count(sh_path(os.path.dirname(db_file2))) == 0
+             and not os.path.exists(record),
+             "lines: %r, record: %r" % (lines, text_of(record)))
 
         # 4g. a trailing slash is not part of the path: '/opt/9router/' used to
         # read as a custom directory, so postinst appended '/opt/9router//db'
