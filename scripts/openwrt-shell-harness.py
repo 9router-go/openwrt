@@ -2274,6 +2274,23 @@ def main():
         case("a good restore still lands after the failed one",
              r.returncode == 0 and open(db_file).read() == "restored-database\n",
              "exit %d, db %r" % (r.returncode, open(db_file).read()))
+        # 8i. only existence was checked, and a zero-byte file is exactly what a
+        # copy that ran out of disk leaves behind: restore moved it over the
+        # live database, exited 0 and printed 'restored' — the running gateway
+        # left on an empty database with nothing anywhere saying so. The
+        # incoming file must have bytes before anything is staged over the live
+        # one.
+        write(db_file, "good-live-database\n", 0o644)
+        empty_backup = os.path.join(tmp, "empty-backup.sqlite")
+        write(empty_backup, "", 0o644)
+        r = run([sh, bk_path, "restore", empty_backup], helper_env, cwd=tmp)
+        case("a zero-byte backup leaves the live database alone",
+             r.returncode != 0
+             and open(db_file).read() == "good-live-database\n"
+             and not os.path.exists(db_file + ".tmp")
+             and "is empty, not restoring" in r.stderr,
+             "exit %d, db %r, stderr %r" % (r.returncode, open(db_file).read(),
+                                            r.stderr[-120:]))
         os.remove(restore_cp) if os.path.exists(restore_cp) else None
         # 8e. the scheduled path: one timestamped copy per cron run, then the
         # prune. The copy must be identical in behaviour to `save` (stop, WAL,
