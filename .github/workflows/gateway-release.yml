@@ -179,6 +179,11 @@ jobs:
       - name: Cut the release
         id: cut
         if: steps.order.outputs.older == 'false'
+        env:
+          # release.sh's own preflight re-checks the upstream release; without
+          # a token that is another unauthenticated API call, the same 403
+          # budget as the verify step above.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${{ steps.resolve.outputs.tag }}"
