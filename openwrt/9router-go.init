@@ -930,7 +930,14 @@ firewall_allow_lan() {
 	# A config with no rules yet makes `uci get firewall` return 1; the package
 	# is still installed, so the guard tests for the config file instead of the
 	# exit status of a lookup.
-	[ -f /etc/config/firewall ] || return 0
+	# A missing config is still an answer the operator needs: an image with no
+	# firewall package (or a config deleted by hand) otherwise reports a
+	# successful start with LAN access still closed and no line anywhere saying
+	# so. Name the config and the port.
+	[ -f /etc/config/firewall ] || {
+		logger -t "$NAME" "no /etc/config/firewall: cannot open LAN access to port $port"
+		return 0
+	}
 
 	ids=$(firewall_rule_ids)
 	if [ -z "$ids" ]; then
@@ -975,7 +982,13 @@ firewall_allow_lan() {
 firewall_disallow_lan() {
 	local ids id
 	command -v uci >/dev/null 2>&1 || return 0
-	[ -f /etc/config/firewall ] || return 0
+	# The same missing-config answer as the allow path: an image with no
+	# firewall package, or a config deleted by hand, otherwise removes
+	# nothing and says nothing.
+	[ -f /etc/config/firewall ] || {
+		logger -t "$NAME" "no /etc/config/firewall: no LAN rule to remove"
+		return 0
+	}
 	ids=$(firewall_rule_ids)
 	[ -n "$ids" ] || return 0
 	for id in $ids; do
