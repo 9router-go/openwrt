@@ -3108,6 +3108,35 @@ def main():
                  and f.get("UCI") == "10.0.0.0/8,fd00::/8",
                  "stored=%r parse=%r" % (f.get("STORED"), f.get("PARSE")))
 
+            # The session secret is the opposite of every field above: an
+            # empty submission must leave what is stored. A password field
+            # submits empty unless it is typed into, and the base write
+            # stores what it is handed — so without the write guard every
+            # Save on the page blanks the secret postinst generated from
+            # /dev/urandom, signs out every dashboard session, and the
+            # gateway mints a new one on the next start. The comment in
+            # main_test.go claims this guard is pinned; the harness had no
+            # jwt_secret case at all, so deleting the whole guard left both
+            # suites green.
+            f = cbi_round("jwt_secret", "", uci="installed-secret")
+            case("luci jwt_secret an empty submission keeps the stored secret",
+                 f.get("STORED") == "-" and f.get("ERROR") == "-"
+                 and f.get("UCI") == "installed-secret"
+                 and not f.get("PARSE"),
+                 "stored=%r error=%r uci=%r parse=%r" % (
+                     f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                     f.get("PARSE")))
+            # Typing a value still replaces it — the rotation path the field
+            # exists for, so the guard is the empty submission only.
+            f = cbi_round("jwt_secret", "rotated-secret",
+                          uci="installed-secret")
+            case("luci jwt_secret a typed value replaces the stored secret",
+                 f.get("STORED") == "rotated-secret"
+                 and f.get("UCI") == "rotated-secret"
+                 and not f.get("PARSE"),
+                 "stored=%r uci=%r parse=%r" % (
+                     f.get("STORED"), f.get("UCI"), f.get("PARSE")))
+
             # backup_time carries the same dual-arity guard, and an empty
             # submission there has to delete the option too: the runtime
             # falls back to 03:30 for an absent one (9router-go.init:
