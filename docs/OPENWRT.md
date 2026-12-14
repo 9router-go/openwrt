@@ -659,7 +659,7 @@ router: postinst, the service, the helper scripts and removal are all real.
 | --- | --- |
 | 18.06.9, 19.07.10 | the official `-rootfs.tar.gz`, imported once (these predate the Docker Hub repository) |
 | 21.02 and later | `openwrt/rootfs:x86-64-v<release>` |
-| 25.12 and later | `SKIP`: these ship apk, not opkg, so an `.ipk` cannot install |
+| 25.12 and later | `SKIP`: these ship apk, not opkg, so an `.ipk` cannot install — only when 25.12+ is passed with `--versions`; the default list stops at 24.10.8 |
 
 ```sh
 make ipk IPK_ARCHES='x86_64=linux-amd64'
