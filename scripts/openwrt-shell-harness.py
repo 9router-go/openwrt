@@ -4132,6 +4132,43 @@ def main():
              "reload log: %r, exit %d" % (open(reload_log).read(), r.returncode))
         del env["FW_RELOAD_LOG"]
 
+# 21. a single failed grep in conf_write destroys the operator's
+        # entire keep list: grep exits 2 on a read error or a bad pattern, and
+        # the `|| : > tmp` branch then hands an empty file to the cat that
+        # replaces /etc/sysupgrade.conf - one failed grep wipes the keep set,
+        # the function returns 0 and the install prints success. The comment
+        # above the function assumed a missing file was the only failure mode.
+        # The guards around the call read the same file, so only the function's
+        # own read can fail there; it is driven here against a write-only file
+        # (grep cannot read it, the replacing cat can still write it).
+        conf_fn = re.search(r"conf_write\(\) \{.*?\n\}\n",
+                            open(os.path.join(src, "postinst")).read(), re.S)
+        if not conf_fn:
+            case("the shipped postinst carries conf_write", False,
+                 "conf_write not found in postinst")
+        else:
+            cw_path = os.path.join(tmp, "conf-write.sh")
+            write(cw_path, retarget_pkg(conf_fn.group(0))
+                  + '\nconf_write "^/mnt/old/db$" "^/mnt/old/uploads$"\n')
+            kept = ["# files sysupgrade must keep", "/mnt/old/db",
+                    "/mnt/old/uploads"]
+            write(pkg_sysupgrade, "\n".join(kept) + "\n", 0o644)
+            os.chmod(pkg_sysupgrade, 0o200)
+            before = (len(open(logger_file).read())
+                      if os.path.exists(logger_file) else 0)
+            r = run([sh, cw_path], env, cwd=tmp)
+            os.chmod(pkg_sysupgrade, 0o644)
+            logged = (open(logger_file).read()
+                      if os.path.exists(logger_file) else "")
+            new = logged[before:]
+            after = [l for l in open(pkg_sysupgrade).read().splitlines() if l]
+            case("a conf_write read failure leaves the keep list intact",
+                 after == kept, "kept %r, now %r" % (kept, after))
+            case("a conf_write read failure is logged",
+                 "cannot read" in new, "new logger lines: %r" % (new,))
+            case("a conf_write read failure answers non-zero",
+                 r.returncode != 0,
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
