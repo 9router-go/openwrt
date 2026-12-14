@@ -49,6 +49,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +85,26 @@ func resolveTarEpoch(v string) time.Time {
 type archTarget struct {
 	arch string
 	bin  string
+}
+
+// versionShape is the whole set a -version may be drawn from: a leading
+// alphanumeric, then alphanumerics, dots, pluses and hyphens.
+var versionShape = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]*$`)
+
+// validateVersion refuses a version that cannot name a file. The value is
+// pasted into the .ipk's on-disk name and into the stanza's Filename, while
+// the write path is filepath.Join, which cleans `..` out of the first and
+// leaves the second spelled with it: the index then advertises an artifact
+// that does not exist, and any separator reaches a raw ENOENT naming a path
+// no build can produce. The check runs before anything is read or written.
+func validateVersion(version string) error {
+	if strings.TrimSpace(version) == "" {
+		return fmt.Errorf("-version is required")
+	}
+	if !versionShape.MatchString(version) {
+		return fmt.Errorf("-version %q is not a package version: use digits, letters, dot, plus and hyphen, e.g. 1.9.14", version)
+	}
+	return nil
 }
 
 // archList collects repeated -arch flags. `-arch aarch64_cortex-a53=path`
@@ -211,8 +232,8 @@ func main() {
 }
 
 func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
-	if strings.TrimSpace(version) == "" {
-		return fmt.Errorf("-version is required")
+	if err := validateVersion(version); err != nil {
+		return err
 	}
 	if len(targets) == 0 {
 		return fmt.Errorf("no -arch given")
