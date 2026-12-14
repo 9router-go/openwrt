@@ -920,6 +920,63 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	}
 }
 
+// TestPackagedLuaMembersParse runs `luac -p` over both packaged Lua members.
+// A byte-pin cannot catch a syntax error: it asserts the substrings it greps
+// for are present and says nothing about whether the file parses — one stray
+// trailing paren in the controller shipped with every pin green and took the
+// whole menu entry down (the CBI page 500'd on every open). The skip is the
+// harness's own: without a Lua compiler the gate cannot run at all, so the
+// line has to be visible in the log rather than silently absent.
+func TestPackagedLuaMembersParse(t *testing.T) {
+	// luac5.1 first: this package targets LuCI's Lua 5.1 (the 18.06
+	// userspace floor), and a newer `luac` rejects legal 5.1 constructs —
+	// Lua 5.4+ makes a `for` loop variable const, which the shipped
+	// parse_trusted_proxies assigns to. The unversioned compiler is the
+	// fallback for a host that ships only one.
+	luac := ""
+	for _, name := range []string{"luac5.1", "luac"} {
+		if p, err := exec.LookPath(name); err == nil {
+			luac = p
+			break
+		}
+	}
+	if luac == "" {
+		t.Skip("no luac5.1 or luac on PATH (Lua parse gate)")
+	}
+
+	dist := buildOnce(t)
+	path := filepath.Join(dist, "x86_64", "luci-app-9router-go_1.9.14_all.ipk")
+	blob, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read ipk: %v", err)
+	}
+	members, err := parseIpk(blob)
+	if err != nil {
+		t.Fatalf("parse ipk: %v", err)
+	}
+	data := untarGz(t, members[2]["data.tar.gz"])
+
+	dir := t.TempDir()
+	for _, name := range []string{
+		"usr/lib/lua/luci/controller/9router-go.lua",
+		"usr/lib/lua/luci/model/cbi/9router-go/main.lua",
+	} {
+		src, ok := data[name]
+		if !ok {
+			t.Fatalf("luci package missing %s", name)
+		}
+		// luac -p takes a file, and the packaged member's name carries no
+		// meaning to it, so the bytes land under a scratch name.
+		file := filepath.Join(dir, filepath.Base(name))
+		if err := os.WriteFile(file, src, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		if out, err := exec.Command(luac, "-p", file).CombinedOutput(); err != nil {
+			t.Errorf("luac -p rejects the packaged %s: %v\n%s", name, err, out)
+		}
+	}
+}
+
 // TestAbsoluteBaseURL feeds the release layout: the index lives on Pages while
 // the .ipk files are release assets, so Filename must be absolute or opkg
 // looks for the package next to the index and 404s.
