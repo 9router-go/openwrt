@@ -3978,6 +3978,23 @@ def main():
         case("a disabled cron removal does not abort start",
              r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+    # 14. log_file is exported whenever non-empty, with none of the guards
+        # port/host/mem_limit carry: the gateway opens it with O_CREATE
+        # relative to its cwd (/ for a procd instance), so a value like
+        # gateway.log lands at /gateway.log — a flash write on a
+        # wear-sensitive device, gone on reboot, while the option claims it
+        # is being written.
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        r = start(0, "20131", log_file='gateway.log')
+        case("a relative log_file exports no LOG_FILE", "LOG_FILE" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        logged = open(logger_file).read() if os.path.exists(logger_file) else ""
+        case("a relative log_file logs the refusal once",
+             len([l for l in logged.splitlines()
+                  if "not an absolute path" in l]) == 1,
+             "new logger lines: %r" % (logged[before:],))
+        case("a relative log_file does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     # 18. a gateway that cannot start is restarted every threshold minutes
         # forever with no throttle: the shipped healthcheck_backoff=0 armed no
         # window and carried no throttle either, so an unstartable binary was

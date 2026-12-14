@@ -400,6 +400,20 @@ start_service() {
 	case "$log_format" in
 		text|json) procd_set_param env LOG_FORMAT="$log_format" ;;
 	esac
+	# An absolute path, or nothing. The gateway opens LOG_FILE with
+	# O_CREATE relative to its cwd, and a procd instance's cwd is /, so a
+	# relative value like gateway.log lands at /gateway.log — a flash write
+	# on a wear-sensitive device, gone on reboot, while the option claims it
+	# is being written. Guarded the way port, host, mem_limit and
+	# nofile_limit above are, with a line naming the refusal; stdout stays
+	# the default, which procd hands to logd.
+	case "$log_file" in
+		'') ;;
+		/*) ;;
+		*)
+			logger -t "$NAME" "log_file '$log_file' is not an absolute path, using stdout only"
+			log_file='' ;;
+	esac
 	if [ -n "$log_file" ]; then
 		procd_set_param env LOG_FILE="$log_file"
 	fi
