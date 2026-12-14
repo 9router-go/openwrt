@@ -252,6 +252,12 @@ do_prune() {
 do_restore() {
 	in="${1:-$DEFAULT_FILE}"
 	[ -f "$in" ] || { echo "9router-go-backup: $in not found" >&2; exit 1; }
+	# Existence is not enough: a zero-byte file is exactly what a copy that ran
+	# out of disk leaves behind, and restore used to move it over the live
+	# database, exit 0 and print 'restored' — the running gateway left on an
+	# empty database with nothing anywhere saying so. A backup must carry bytes
+	# before anything is staged over the live one.
+	[ -s "$in" ] || { echo "9router-go-backup: $in is empty, not restoring" >&2; exit 1; }
 	# The lock copy_state takes, before anything is staged or deleted:
 	# do_restore is a fourth writer of the live database — it stops the
 	# service, deletes $db-wal and moves a different database over $db — so a

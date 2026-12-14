@@ -522,7 +522,10 @@ lands in `<db>.before-restore` and the one it replaced in
 `<db>.before-restore.1`, so a second restore from another wrong backup leaves
 both way-backs standing. Two generations are kept and older ones dropped — every
 copy is the size of the database, and a router's flash is the constraint. Neither
-name matches the prune's glob, so neither is ever counted as a backup.
+name matches the prune's glob, so neither is ever counted as a backup. A backup
+with no bytes is refused instead of restored: a zero-byte file is what a copy
+that ran out of disk leaves behind, and moving it over the live database would
+leave the gateway on an empty database while the restore reports success.
 
 The database is not the only state: uploaded media under `data_dir/uploads` is
 archived to `<file>.uploads.tar` beside it and restored from the same path by
