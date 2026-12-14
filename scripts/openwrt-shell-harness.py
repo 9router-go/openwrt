@@ -2902,6 +2902,31 @@ def main():
              and lines.count(sh_path(d2) + "/uploads") == 1,
              "lines: %r" % (lines,))
 
+        # 4g. a trailing slash is not part of the path: '/opt/9router/' used to
+        # read as a custom directory, so postinst appended '/opt/9router//db'
+        # beside the keep.d drop-in, recorded a non-default value, and the next
+        # install with a plain '/opt/9router' found the two dirs different and
+        # churned another pair. Two installs carrying the slash must land on the
+        # plain pair once, and the default with a slash must stay the default.
+        d = fresh_pkg("pkg-data-slash")
+        for _ in range(2):
+            run_rows(["main.data_dir=" + sh_path(d) + "/", "main.port=20130",
+                      "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a trailing slash in data_dir writes the plain keep paths once",
+             lines.count(sh_path(d) + "/db") == 1
+             and lines.count(sh_path(d) + "/uploads") == 1
+             and not any("//" in l for l in lines),
+             "lines: %r" % (lines,))
+        fresh_pkg("pkg-data-default-slash")
+        run_rows(["main.data_dir=" + sh_path(pkg_default) + "/",
+                  "main.port=20130", "main.healthcheck=1"])
+        lines = (text_of(pkg_sysupgrade) or "").splitlines()
+        case("a trailing slash on the default data_dir stays the default",
+             lines == ["# files sysupgrade must keep"]
+             and not os.path.exists(record),
+             "lines: %r, record: %r" % (lines, text_of(record)))
+
         # 5. `opkg upgrade` keeps the old service running until the new one
         # starts; prerm must not stop it, and must not start removing things
         # postinst is about to rewrite.
