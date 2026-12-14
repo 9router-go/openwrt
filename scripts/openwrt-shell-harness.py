@@ -3568,6 +3568,22 @@ def main():
                      r.returncode, open(version_path).read(),
                      open(manifest_path).read(), (r.stderr or "")[-200:]))
 
+    # 11. the enabled gate returns 0 before the firewall reconcile, so a
+        # disabled service still commits the 9router-go-allow-lan rule: it
+        # survives every boot and only prerm or an explicit open_lan=0 start
+        # removes it, against the doc's promise that the rule follows the
+        # option in both directions.
+        start(1, "20130")
+        case("open_lan=1 installs the rule the disabled case measures against",
+             rules_named(db, "9router-go-allow-lan") == 1,
+             "found %d rules" % rules_named(db, "9router-go-allow-lan"))
+        r = start(1, "20130", enabled='0')
+        case("a disabled service removes the LAN rule",
+             rules_named(db, "9router-go-allow-lan") == 0,
+             "found %d rules" % rules_named(db, "9router-go-allow-lan"))
+        case("a disabled start does not abort",
+             r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
