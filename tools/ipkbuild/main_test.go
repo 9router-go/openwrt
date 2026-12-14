@@ -2262,3 +2262,33 @@ func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
 	}
 
 }
+
+// TestOperatorDocMatchesTheShippedRespawnForm keeps docs/OPENWRT.md and the
+// init script's `respawn` line in step. The doc promised that procd "respawns
+// a crashed process up to 5 times per hour and then stops trying", while the
+// script ships the two-argument form (`respawn 3600 5`): the third `retry`
+// argument only exists in procd builds from 19.07 onward, so with two
+// arguments there is no limit and a binary that cannot start is restarted
+// every 5 seconds for as long as the service is enabled. A reader who trusts
+// the old sentence waits for a give-up that never happens.
+func TestOperatorDocMatchesTheShippedRespawnForm(t *testing.T) {
+	doc, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	text := string(doc)
+	if strings.Contains(text, "up to 5 times per hour") {
+		t.Errorf("%s claims procd gives up after five restarts per hour; the shipped form carries no retry argument, so the restart continues at 5-second intervals", operatorDocPath)
+	}
+	initPath := filepath.Join("..", "..", "openwrt", "9router-go.init")
+	initText, err := os.ReadFile(initPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", initPath, err)
+	}
+	if !strings.Contains(string(initText), "procd_set_param respawn 3600 5\n") {
+		t.Fatalf("%s no longer ships `procd_set_param respawn 3600 5`; the doc sentence this test pins describes that exact form", initPath)
+	}
+	if !strings.Contains(text, "5 seconds") || !strings.Contains(text, "respawn 3600 5") {
+		t.Errorf("%s must name the shipped respawn form: the 5-second interval and the `respawn 3600 5` two-argument call", operatorDocPath)
+	}
+}
