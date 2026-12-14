@@ -53,6 +53,17 @@ func Merge(root, tag string, now time.Time) (string, error) {
 		// fragment split.
 		bodies = append(bodies, unreleased)
 	}
+
+	// A second fold of the same tag — the documented path when a missed
+	// fragment turns up after a release — appends to the section that tag
+	// already has instead of opening a new one. A second `## [tag]` heading
+	// hides the first from the awk extractor, and the extractor stops at the
+	// second match, so the first section's entries vanish from the release
+	// page without a trace.
+	if at := releasedHeadingIndex(string(current), tag); at >= 0 {
+		return foldIntoSection(string(current), at, bodies), nil
+	}
+
 	release := fmt.Sprintf("## [%s] - %s\n\n%s", tag, now.Format("2006-01-02"), strings.Join(bodies, "\n\n"))
 
 	if readErr != nil {
@@ -115,6 +126,53 @@ func insertRelease(changelog, release string) string {
 	}
 	boundary := at + len(unreleasedHeading) + next + 1
 	return changelog[:at] + release + "\n\n" + changelog[boundary:]
+}
+
+// releasedHeadingIndex returns the offset of the `## [<tag>] - <date>` line, or
+// -1. The match is line-anchored and tag-anchored for the same reason
+// unreleasedHeadingIndex's is: an entry body that quotes a heading of another
+// release is prose, not the section, and the `]` boundary keeps `v1.9.1` from
+// matching `## [v1.9.10]`.
+func releasedHeadingIndex(changelog, tag string) int {
+	prefix := "## [" + tag + "]"
+	offset := 0
+	for _, line := range strings.SplitAfter(changelog, "\n") {
+		trimmed := strings.TrimRight(line, "\r\n \t")
+		if strings.HasPrefix(trimmed, prefix) &&
+			(len(trimmed) == len(prefix) || trimmed[len(prefix)] == ' ' || trimmed[len(prefix)] == '\t') {
+			return offset
+		}
+		offset += len(line)
+	}
+	return -1
+}
+
+// foldIntoSection appends bodies to the end of the section starting at the
+// heading offset at, leaving the heading itself — and every other release's
+// entries — exactly as they are.
+func foldIntoSection(changelog string, at int, bodies []string) string {
+	rest := changelog[at:]
+	head := rest
+	after := ""
+	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+		head, after = rest[:nl+1], rest[nl+1:]
+	} else {
+		head = rest + "\n"
+	}
+
+	section := after
+	if next := strings.Index(after, "\n## "); next >= 0 {
+		section, after = after[:next], after[next:]
+	} else {
+		after = ""
+	}
+
+	merged := strings.TrimRight(section, "\n")
+	if merged != "" {
+		merged += "\n\n"
+	}
+	merged += strings.Join(bodies, "\n\n") + "\n"
+	return strings.TrimRight(changelog[:at]+head+merged+after, "\n") + "\n"
 }
 
 // unreleasedBody returns the text currently under `[Unreleased]`, up to the
