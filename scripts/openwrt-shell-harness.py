@@ -3197,6 +3197,50 @@ def main():
              and os.path.isfile(runtime_of(d))
              and "9router-go-healthcheck" in (text_of(crontab) or ""),
              "exit %d, init calls: %r" % (r.returncode, text_of(pkg_calls)))
+
+        # 9. The kiri suite must test the package VERSION names. Its package
+        # pick used to be `ls | sort | tail -1`, and glob order is
+        # lexicographic: '1' sorts below '9', so a dist dir holding exp.9 and
+        # exp.10 handed back exp.9, the mismatch message called the older
+        # file "the newest", and a VERSION naming exp.9 let the stale dir
+        # pass. The filename is now built from VERSION, so a temp dir holding
+        # both builds must select exp.10 — and must not name exp.9 on stderr.
+        bash = shutil.which("bash")
+        if not bash:
+            print("SKIP: no bash on PATH (kiri package-pick cases)")
+        else:
+            scripts_dir = os.path.dirname(os.path.abspath(__file__))
+            kiri_script = os.path.join(scripts_dir, "openwrt-kiri-test.sh")
+            ipk_dir = os.path.join(tmp, "ipk")
+            os.makedirs(ipk_dir, exist_ok=True)
+            for name in ("9router-go_exp.9_x86_64.ipk",
+                         "9router-go_exp.10_x86_64.ipk",
+                         "luci-app-9router-go_exp.9_all.ipk",
+                         "luci-app-9router-go_exp.10_all.ipk"):
+                write(os.path.join(ipk_dir, name), "ipk\n", 0o644)
+            tree = os.path.join(tmp, "kiri-tree")
+            os.makedirs(tree, exist_ok=True)
+            write(os.path.join(tree, "VERSION"), "exp.10\n", 0o644)
+            # A stub kiri on PATH: it answers `image inspect`, which is what
+            # lets the run reach the container start, and every other call
+            # fails — so nothing boots and no image is pulled.
+            kiri_stub = os.path.join(bindir, "kiri")
+            write(kiri_stub,
+                  "#!/bin/sh\n"
+                  'case "$1" in image) exit 0 ;; esac\n'
+                  "exit 1\n", 0o755)
+            kiri_env = dict(os.environ)
+            kiri_env["PATH"] = bindir + os.pathsep + kiri_env["PATH"]
+            r = run([bash, kiri_script, "--ipk-dir", ipk_dir,
+                     "--versions", "18.06.9"], kiri_env, cwd=tree)
+            case("kiri suite tests the package VERSION names",
+                 "9router-go_exp.10_x86_64.ipk" in (r.stdout or "")
+                 and "exp.9" not in (r.stderr or "")
+                 and "but VERSION names" not in (r.stderr or ""),
+                 "exit %d, stdout=%r, stderr=%r" % (
+                     r.returncode, (r.stdout or "")[-200:],
+                     (r.stderr or "")[-200:]))
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
