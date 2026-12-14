@@ -13,6 +13,10 @@
 
 /etc/init.d/9router-go stop 2>/dev/null
 /etc/init.d/9router-go disable 2>/dev/null
+# The pid file outlives the process: nothing removes it on exit, and after a
+# removal a stale or reused pid in it makes the LuCI page and the backup helper
+# report the gateway running on a box it is gone from.
+rm -f /var/run/9router-go.pid 2>/dev/null
 
 # Remove the health probe's cron entry through the init script, which owns the
 # entry: it rewrites the line rather than the file, so jobs the operator added

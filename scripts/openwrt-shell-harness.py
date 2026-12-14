@@ -1068,6 +1068,42 @@ def main():
              ports_named(db, "9router-go-allow-lan") == ["20130"],
              "ports: %r" % (ports_named(db, "9router-go-allow-lan"),))
 
+        # 4i. the pid file is the one liveness signal the LuCI page and the
+        # backup helper share, and a stale or reused pid in it makes each
+        # answer `kill -0` with "running" while the gateway is dead. The
+        # launcher writes the file on every start but nothing removed it, so a
+        # crash, a reboot or a stop left the previous pid behind. start_service
+        # now truncates the file before the instance is spawned, and
+        # stop_service removes it: after a stop the path must not report
+        # running.
+        pidfile = os.path.join(varun_dir, "9router-go.pid")
+
+        def stop(open_lan=0, port="20131", pid_before=None):
+            if pid_before is not None:
+                write(pidfile, "%d\n" % pid_before, 0o644)
+            path = os.path.join(tmp, "stop.sh")
+            write(path, prelude + _injected(port, open_lan) + retarget(body)
+                  + "\nstop_service\n")
+            return run([sh, path], env, cwd=tmp)
+
+        # A pid that exists (this harness process) is the stale/reused case:
+        # kill -0 on it answers success, which is the false "running" the
+        # readers reported.
+        r = stop(pid_before=os.getpid())
+        pidtext = open(pidfile).read() if os.path.exists(pidfile) else None
+        case("stop_service removes the pid file", not os.path.exists(pidfile),
+             "pidfile still present: %r" % (pidtext,))
+        case("stop_service exits 0", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        write(pidfile, "%d\n" % os.getpid(), 0o644)
+        r = start(0, "20131")
+        pidtext = open(pidfile).read() if os.path.exists(pidfile) else None
+        case("start_service truncates a stale pid before spawn",
+             pidtext == "", "pidfile: %r" % (pidtext,))
+        case("start_service still exports the pid file to the launcher",
+             "env NINE_ROUTER_PIDFILE=" in r.procd and r.returncode == 0,
+             "procd params: %r, exit %d" % (r.procd, r.returncode))
+
         # 5. the probe survives a config that predates every option
         hc = retarget(open(os.path.join(src, "9router-go-healthcheck")).read())
         run_dir = os.path.join(tmp, "run")
@@ -3227,6 +3263,12 @@ def main():
         run_pkg(postinst_text, [], d)
         write(os.path.join(d, "bin", "cloudflared"), "tunnel helper\n", 0o755)
         write(os.path.join(d, "db", "data.sqlite"), "user database\n", 0o644)
+        # A pid file the stopped gateway left behind: prerm must remove it, or
+        # the LuCI page keeps reporting the removed package's gateway running.
+        # `pidfile` was rebound above (the backup section's own path), so this
+        # one is the init/prerm /var/run path retarget() rewrites.
+        prerm_pidfile = os.path.join(varun_dir, "9router-go.pid")
+        write(prerm_pidfile, "%d\n" % os.getpid(), 0o644)
         open(pkg_calls, "w").close()
         r = run_pkg(prerm_text, [], d,
                     extra=["cfg0001.name=9router-go-allow-lan",
@@ -3234,6 +3276,8 @@ def main():
         calls = text_of(pkg_calls) or ""
         case("prerm stops and disables the service through the init script",
              "stop" in calls and "disable" in calls, "calls: %r" % (calls,))
+        case("prerm removes the pid file", not os.path.exists(prerm_pidfile),
+             "pidfile still present: %r" % (text_of(prerm_pidfile),))
         case("prerm removes the healthcheck cron entry through the init script",
              "sync_cron 0" in calls
              and "9router-go-healthcheck" not in (text_of(crontab) or "")
