@@ -11,6 +11,11 @@
 
 [ "$1" = "upgrade" ] && exit 0
 
+# The pid the launcher wrote, read before the stop below: the stop path removes
+# the pid file once the instance closes, and the wait at the bottom of this
+# script needs the pid the process is still holding.
+pid=$(cat /var/run/9router-go.pid 2>/dev/null)
+
 /etc/init.d/9router-go stop 2>/dev/null
 /etc/init.d/9router-go disable 2>/dev/null
 # The pid file outlives the process: nothing removes it on exit, and after a
@@ -50,6 +55,21 @@ fi
 # database, its uploads and the JWT secret stay put so a reinstall picks up
 # where the old install left off, and an operator who uninstalled by mistake
 # does not lose every provider connection and API key.
+# Wait for the process to disappear before the artifacts are unlinked: the stop
+# above is asynchronous (procd signals the process and returns), and on an
+# upgrade-turned-removal opkg may already have replaced the init script, in
+# which case the call fails silently and the rm below runs against an inode a
+# live process is still exec-ing - an orphan holding the port with the package
+# gone. Bounded, so a wedged process cannot hang the removal forever; the pid
+# the wait reads was captured before the pid file was removed.
+i=0
+while [ "$i" -lt 30 ]; do
+	[ -n "$pid" ] || break
+	kill -0 "$pid" 2>/dev/null || break
+	i=$((i + 1))
+	sleep 1
+done
+
 data_dir=$(uci -q get 9router-go.main.data_dir 2>/dev/null)
 data_dir=${data_dir:-/opt/9router}
 rm -f "$data_dir/bin/9router-go" 2>/dev/null
