@@ -239,6 +239,14 @@ start_service() {
 
 	if [ "$enabled" -ne 1 ]; then
 		logger -t "$NAME" "disabled in /etc/config/$NAME, not starting"
+		# The LAN rule is owned by this script and by the open_lan option,
+		# not by the process: returning here left the ACCEPT rule committed
+		# with nothing listening, surviving every boot until prerm or an
+		# explicit open_lan=0 start removed it. The doc promises the rule
+		# follows the option in both directions, so the disabled branch
+		# removes it rather than leaving the reconcile for a start that
+		# never happens.
+		firewall_disallow_lan
 		return 0
 	fi
 
