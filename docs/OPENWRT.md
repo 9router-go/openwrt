@@ -229,11 +229,13 @@ Installing on such an image prints that hint. The gateway itself does not
 depend on LuCI; the page is optional.
 
 ## Dashboard password
-The gateway ships no password of its own. With `initial_password` empty, a
-fresh install accepts the well-known default **only** from the router itself:
-a login over the LAN is refused with "Default password must be changed" until
-the password is changed from the machine running the gateway (`INITIAL_PASSWORD`
-set, or the dashboard reached on the router's own loopback).
+The gateway ships no password of its own. With `initial_password` empty, the
+gateway keeps its built-in default password and refuses every remote login: a
+login over the LAN is answered with "Default password must be changed" until
+the password is changed from the router's own loopback. Setting
+`initial_password` provides the first password instead — the value is exported
+as `INITIAL_PASSWORD` at every start, not only the first one, so changing it in
+the config and restarting is enough.
 
 That guard is correct — a router sold with a known dashboard password is a
 router anyone on the LAN can reconfigure — but it leaves an operator who only
