@@ -366,7 +366,6 @@ func TestVersionShapeIsEnforced(t *testing.T) {
 	}
 }
 
-
 // TestBaseURLRejectsWhitespace pins what -base-url may be. The value is
 // interpolated into the line-oriented Packages index verbatim, so a newline
 // closes the real stanza and opens an attacker-chosen one: opkg reads
