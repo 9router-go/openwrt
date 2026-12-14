@@ -11,6 +11,7 @@ package changelogfrag
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -126,6 +127,74 @@ func isFragment(e os.DirEntry) bool {
 		return false
 	}
 	return !strings.EqualFold(strings.TrimSuffix(e.Name(), FileSuffix), "README")
+}
+
+// fragmentNumber returns the PR number a fragment is attributed to: the digits
+// before the first '-' in its name. `<pr-number>-<slug>.md` is the naming rule,
+// so two fragments carrying the same number claim one PR however different
+// their bodies are.
+func fragmentNumber(name string) string {
+	stem := strings.TrimSuffix(name, FileSuffix)
+	if before, _, ok := strings.Cut(stem, "-"); ok {
+		return before
+	}
+	return stem
+}
+
+// duplicateFragmentErrors reports the fragments under root that collide: two
+// entries with the same body, or two entries claiming the same PR number.
+// Comparing bodies alone accepted two fragments for one number, and the
+// rendered changelog then showed two unrelated entries attributed to a single
+// PR. A collision names the files involved, because the fix is a rename or a
+// delete and the reader has to know which two.
+func duplicateFragmentErrors(root string) []error {
+	entries, err := os.ReadDir(filepath.Join(root, Dir))
+	if err != nil {
+		return []error{fmt.Errorf("read %s: %w", Dir, err)}
+	}
+
+	bodies := make(map[string]string)
+	numbers := make(map[string][]string)
+	for _, e := range entries {
+		if !isFragment(e) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, Dir, e.Name()))
+		if err != nil {
+			return []error{fmt.Errorf("read %s: %w", e.Name(), err)}
+		}
+		body := strings.TrimSpace(string(data))
+		if body == "" {
+			continue
+		}
+		if first, ok := bodies[body]; ok {
+			return []error{fmt.Errorf(
+				"duplicate changelog fragment: %s and %s carry the same entry.\n"+
+					"Keep the one named after its own PR number and delete the other.",
+				first, e.Name())}
+		}
+		bodies[body] = e.Name()
+		numbers[fragmentNumber(e.Name())] = append(numbers[fragmentNumber(e.Name())], e.Name())
+	}
+
+	// ReadDir order is filename order, so the map iteration is the only
+	// nondeterminism left: sort the numbers so the same tree always reports
+	// the same collision first.
+	ordered := make([]string, 0, len(numbers))
+	for n := range numbers {
+		ordered = append(ordered, n)
+	}
+	sort.Strings(ordered)
+	var errs []error
+	for _, n := range ordered {
+		if len(numbers[n]) > 1 {
+			errs = append(errs, fmt.Errorf(
+				"duplicate changelog fragment number %s: %s all claim it.\n"+
+					"Keep the one named after its own PR number and rename or delete the other.",
+				n, strings.Join(numbers[n], " and ")))
+		}
+	}
+	return errs
 }
 
 // naturalLess compares two fragment names by digit runs as numbers, so

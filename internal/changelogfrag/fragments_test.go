@@ -248,36 +248,64 @@ func TestAssembleSeparatesFragmentsWithBlankLine(t *testing.T) {
 
 // Two fragments carrying the same body are one entry rendered twice. The
 // duplicate that is not numbered sorts first, so the copy the reader sees at the
-// top of the changelog is the one that should not be there at all.
+// top of the changelog is the one that should not be there at all. Two fragments
+// claiming one PR number are the same defect with different bodies: both are
+// reported, and both name the files so the fix (a rename or a delete) is
+// obvious.
 //
 // This guard reads the repository's own `.changes/` directory, so it fails on the
 // tree that carries the duplicate rather than on a fixture.
 func TestRepoFragmentsAreNotDuplicated(t *testing.T) {
-	root := filepath.Join("..", "..")
-	entries, err := os.ReadDir(filepath.Join(root, Dir))
-	if err != nil {
-		t.Fatalf("read %s: %v", Dir, err)
+	for _, err := range duplicateFragmentErrors(filepath.Join("..", "..")) {
+		t.Error(err)
 	}
+}
 
-	seen := make(map[string]string)
-	for _, e := range entries {
-		if !isFragment(e) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(root, Dir, e.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
-		}
-		body := strings.TrimSpace(string(data))
-		if body == "" {
-			continue
-		}
-		if first, ok := seen[body]; ok {
-			t.Errorf("duplicate changelog fragment: %s and %s carry the same entry.\n"+
-				"Keep the one named after its own PR number and delete the other.",
-				first, e.Name())
-			continue
-		}
-		seen[body] = e.Name()
+// The body-only check accepted two fragments for one PR number whenever their
+// text differed, and the rendered changelog then showed two unrelated entries
+// attributed to a single PR. A fixture pair with distinct bodies is the case
+// that check could not see; a single fragment for the number must still pass.
+func TestFragmentsClaimingOneNumberAreCaught(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		files   map[string]string
+		wantErr bool
+	}{
+		{
+			name: "two fragments claiming one PR number collide",
+			files: map[string]string{
+				".changes/31-a.md": "### entry a",
+				".changes/31-b.md": "### entry b",
+			},
+			wantErr: true,
+		},
+		{
+			name: "one fragment for a number passes",
+			files: map[string]string{
+				".changes/31-a.md": "### entry a",
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := duplicateFragmentErrors(newRepo(t, tt.files))
+			if (len(errs) > 0) != tt.wantErr {
+				t.Fatalf("duplicateFragmentErrors = %v, wantErr %v", errs, tt.wantErr)
+			}
+			if !tt.wantErr {
+				return
+			}
+			// The message has to name both files: the fix is to rename or
+			// delete one of them, and a reader cannot act on "a number
+			// collides".
+			joined := ""
+			for _, err := range errs {
+				joined += err.Error()
+			}
+			for _, want := range []string{"31-a.md", "31-b.md"} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("collision does not name %s: %v", want, errs)
+				}
+			}
+		})
 	}
 }
