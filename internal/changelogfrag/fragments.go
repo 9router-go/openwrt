@@ -197,6 +197,23 @@ func duplicateFragmentErrors(root string) []error {
 	return errs
 }
 
+// hasFragmentFiles reports whether .changes holds any fragment file at all,
+// blank ones included. A folder of nothing but blank files is not an error
+// state: release.sh already decided by presence that this is a fold, and
+// erroring out there aborts the release after the version was bumped.
+func hasFragmentFiles(root string) bool {
+	entries, err := os.ReadDir(filepath.Join(root, Dir))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if isFragment(e) {
+			return true
+		}
+	}
+	return false
+}
+
 // naturalLess compares two fragment names by digit runs as numbers, so
 // `219-a.md` sorts after `88-b.md` the way it reads. A lexicographic sort puts
 // `1000-` before `88-` because '1' < '8', and once PR numbers outgrow three

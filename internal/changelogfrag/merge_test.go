@@ -305,6 +305,64 @@ func TestApplyMerge(t *testing.T) {
 		}
 	})
 
+	// A blank fragment has an empty body, which readFragments skips, so the
+	// old removal loop — that same function's output — left it behind on
+	// every fold. One surviving blank file keeps release.sh folding into a
+	// folder that never empties.
+	t.Run("removes a blank fragment beside a real one", func(t *testing.T) {
+		root := newRepo(t, map[string]string{
+			"CHANGELOG.md":          released,
+			".changes/219-chat.md":  "### chat fix",
+			".changes/220-blank.md": "\n\n   \n",
+		})
+
+		if err := ApplyMerge(root, "v1.9.11", mergeTime); err != nil {
+			t.Fatalf("ApplyMerge: %v", err)
+		}
+
+		entries, err := os.ReadDir(filepath.Join(root, Dir))
+		if err != nil {
+			t.Fatalf("read .changes: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf(".changes/ still holds %d entries, want none", len(entries))
+		}
+	})
+
+	// A blank-only folder is a no-op fold, not a failure: release.sh already
+	// decided by `*.md` presence that this release folds fragments, so an
+	// error here aborts the release after the version was bumped. The
+	// changelog keeps what it had — there is nothing to add.
+	t.Run("a blank-only folder folds without an error", func(t *testing.T) {
+		root := newRepo(t, map[string]string{
+			"CHANGELOG.md":          released,
+			".changes/220-blank.md": "\n\n   \n",
+		})
+		before, err := os.ReadFile(filepath.Join(root, MainFile))
+		if err != nil {
+			t.Fatalf("read changelog: %v", err)
+		}
+
+		if err := ApplyMerge(root, "v1.9.11", mergeTime); err != nil {
+			t.Fatalf("ApplyMerge: %v, want nil", err)
+		}
+
+		entries, err := os.ReadDir(filepath.Join(root, Dir))
+		if err != nil {
+			t.Fatalf("read .changes: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf(".changes/ still holds %d entries, want none", len(entries))
+		}
+		after, err := os.ReadFile(filepath.Join(root, MainFile))
+		if err != nil {
+			t.Fatalf("read changelog: %v", err)
+		}
+		if string(after) != string(before) {
+			t.Errorf("a fold with nothing to merge rewrote the changelog")
+		}
+	})
+
 	t.Run("leaves the changelog untouched when there is nothing to merge", func(t *testing.T) {
 		root := newRepo(t, map[string]string{"CHANGELOG.md": released})
 		before, err := os.ReadFile(filepath.Join(root, MainFile))

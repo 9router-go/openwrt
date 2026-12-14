@@ -35,7 +35,9 @@ func Merge(root, tag string, now time.Time) (string, error) {
 
 	frags := readFragments(root)
 	if len(frags) == 0 {
-		return "", errors.New("changelogfrag: no fragments to merge")
+		if !hasFragmentFiles(root) {
+			return "", errors.New("changelogfrag: no fragments to merge")
+		}
 	}
 
 	current, readErr := os.ReadFile(filepath.Join(root, MainFile))
@@ -63,7 +65,15 @@ func Merge(root, tag string, now time.Time) (string, error) {
 		// fragment split.
 		bodies = append(bodies, unreleased)
 	}
-
+	if len(bodies) == 0 && len(frags) == 0 {
+		// Nothing to fold: a folder of blank fragments leaves the changelog
+		// exactly as it is. Stamping a heading with nothing under it would
+		// advertise a release that carries no entries.
+		if readErr != nil {
+			return "", errors.New("changelogfrag: no fragments to merge")
+		}
+		return string(current), nil
+	}
 	// A second fold of the same tag — the documented path when a missed
 	// fragment turns up after a release — appends to the section that tag
 	// already has instead of opening a new one. A second `## [tag]` heading
@@ -107,8 +117,20 @@ func ApplyMerge(root, tag string, now time.Time) error {
 		return fmt.Errorf("changelogfrag.ApplyMerge: write %s: %w", main, err)
 	}
 
-	for _, f := range readFragments(root) {
-		path := filepath.Join(root, Dir, f.name)
+	// Every fragment file is removed, blank ones included. readFragments
+	// skips an empty body, so iterating it left a blank fragment behind
+	// forever — and release.sh decides by `*.md` presence, so that one file
+	// kept the release folding into a folder that never emptied.
+	entries, err := os.ReadDir(filepath.Join(root, Dir))
+	if err != nil {
+		// Nothing to remove when the directory is gone.
+		return nil
+	}
+	for _, e := range entries {
+		if !isFragment(e) {
+			continue
+		}
+		path := filepath.Join(root, Dir, e.Name())
 		if err := os.Remove(path); err != nil {
 			return fmt.Errorf("changelogfrag.ApplyMerge: remove %s: %w", path, err)
 		}
