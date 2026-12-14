@@ -506,8 +506,13 @@ uci commit 9router-go
 
 When `open_lan` is `1` the init script writes one extra `uci-firewall` rule
 (`9router-go-allow-lan`, `src=lan`, `proto=tcp udp`, `dest_port=<port>`,
-`target=ACCEPT`). Turning the option back to `0` deletes every rule carrying that
-name, as does removing the package. Nothing is forwarded from WAN; the rule is
+`target=ACCEPT`, `enabled=1`). The section is anonymous — `uci add` writes an
+unnamed `@rule`, so `firewall.9router-go-allow-lan` never resolves and the
+`name` option is the only stable handle — and every section carrying that name
+is repaired in place rather than duplicated: a duplicate left by an older
+package is healed, so the same rule is never appended twice. Turning the option
+back to `0` deletes every rule carrying that name, as does removing the package.
+Nothing is opened automatically and nothing is forwarded from WAN; the rule is
 LAN input only.
 
 `open_lan=0` writes no rule of its own — it does not close anything. With the
