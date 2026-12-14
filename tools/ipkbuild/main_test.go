@@ -2294,5 +2294,85 @@ func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
 	if strings.Contains(block, "go test ./tools/ipkbuild/") {
 		t.Errorf("the release path's test step runs one package again; it must run ./... so internal/changelogfrag is exercised:\n%s", block)
 	}
+}
+
+// makefileVersions returns OPENWRT_VERSIONS from the Makefile — the list
+// `make ipk-all` builds. Continuation lines are joined first, because the
+// default spans one.
+func makefileVersions(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile(makefilePath)
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\\\n", " "), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimRight(strings.TrimSpace(name), " ?:") != "OPENWRT_VERSIONS" {
+			continue
+		}
+		if versions := strings.Fields(value); len(versions) > 0 {
+			return versions
+		}
+	}
+	t.Fatalf("no OPENWRT_VERSIONS entries in %s: `make ipk-all` has nothing to build", makefilePath)
+	return nil
+}
+
+// ciMatrixReleases returns the release list .github/workflows/build-ipk.yml
+// builds, read from the `matrix: openwrt:` block so no other quoted scalar in
+// the workflow can be mistaken for a release.
+func ciMatrixReleases(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile(buildWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", buildWorkflowPath, err)
+	}
+	lines := strings.Split(string(body), "\n")
+	start := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "matrix:" && i+1 < len(lines) &&
+			strings.TrimSpace(lines[i+1]) == "openwrt:" {
+			start = i + 2
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("no `matrix: openwrt:` block in %s: the release matrix is what every artifact comes from", buildWorkflowPath)
+	}
+	var releases []string
+	for _, line := range lines[start:] {
+		item, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if !ok {
+			break
+		}
+		releases = append(releases, strings.Trim(strings.TrimSpace(item), `"`))
+	}
+	if len(releases) == 0 {
+		t.Fatalf("the `matrix: openwrt:` block in %s lists no release", buildWorkflowPath)
+	}
+	return releases
+}
+
+// TestSupportedReleasesMatchTheCIMatrix pins the two lists that name the same
+// set of releases: `make ipk-all` reads OPENWRT_VERSIONS, and build-ipk.yml
+// carries a hard-coded matrix. Neither reads the other, so a release added to
+// one list leaves the other building a different set with nothing failing —
+// the artifact a human downloads for kiri testing is whichever list the
+// workflow happens to carry. Both directions are asserted: a release gained
+// by either list alone fails naming the list it is missing from.
+func TestSupportedReleasesMatchTheCIMatrix(t *testing.T) {
+	makeReleases := makefileVersions(t)
+	ciReleases := ciMatrixReleases(t)
+	for _, want := range makeReleases {
+		if !slices.Contains(ciReleases, want) {
+			t.Errorf("OPENWRT_VERSIONS lists %q, which the build-ipk.yml matrix does not: `make ipk-all` builds a release CI never packages", want)
+		}
+	}
+	for _, want := range ciReleases {
+		if !slices.Contains(makeReleases, want) {
+			t.Errorf("the build-ipk.yml matrix lists %q, which OPENWRT_VERSIONS does not: CI packages a release `make ipk-all` never builds", want)
+		}
+	}
 
 }
