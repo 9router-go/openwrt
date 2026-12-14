@@ -566,6 +566,18 @@ o = s:option(Value, "max_json_body_mb", translate("JSON body limit (MiB)"),
 o.datatype = "uinteger"
 o.placeholder = "0"
 
+-- The origin the dashboard is reached at. The gateway reads BASE_URL
+-- directly and its ssoBaseURLRequired logic makes the oidc start and saml
+-- acs flows refuse the request when it is unset and the request did not
+-- arrive over TLS, so an operator whose dashboard origin is plain-LAN has
+-- no reachable SSO login until the origin is named. The service applies the
+-- same charset here at export time, so a pasted value carrying whitespace or
+-- a path is refused and logged rather than handed to the gateway.
+o = s:option(Value, "base_url", translate("External origin (BASE_URL)"),
+	translate("Origin the dashboard is reached at, for example http://192.168.1.1:20130. The SSO login flows need it when the dashboard is not served over TLS. An origin only: no path and no trailing slash. Leave empty to leave it unset."))
+o.datatype = "string"
+o.placeholder = "http://192.168.1.1:20130"
+
 -- The session secret. postinst fills it once from /dev/urandom at install
 -- time and the gateway uses it to sign dashboard sessions; rotating it
 -- invalidates every open session, which is the point of offering it here —

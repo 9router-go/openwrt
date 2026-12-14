@@ -215,6 +215,8 @@ uci set 9router-go.main.log_format='text'   # only text/json are exported; anyth
 uci set 9router-go.main.log_file=''         # empty = stdout, which procd pipes into logd
 # only a whole number 1..1024 is exported; 0 (default) and any other value export nothing (see JSON body limit)
 uci set 9router-go.main.max_json_body_mb='0'
+# only a non-empty http(s) origin is exported; a value carrying whitespace, a path or any other byte exports nothing (see External origin)
+uci set 9router-go.main.base_url=''
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
 uci commit 9router-go
 /etc/init.d/9router-go restart
@@ -582,6 +584,27 @@ attempt bucket and the client-IP log get spoofed. The default is off, and
 turning it on is for a proxy you control that sets the header: enable
 `trust_proxy` only with a reverse proxy in front of the gateway, and prefer
 naming that proxy's address in `trusted_proxies`.
+
+## External origin (SSO)
+
+```sh
+uci set 9router-go.main.base_url='http://192.168.1.10:20130'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway reads `BASE_URL` directly, and its `ssoBaseURLRequired` logic
+makes the `oidc` start and the `saml` acs flows refuse the request when
+`BASE_URL` is unset **and** the request did not arrive over TLS. An operator
+whose dashboard origin is plain-LAN therefore has no reachable SSO login:
+login is unreachable by configuration until the origin is named.
+
+The option is an origin, not a link. The service exports it only when it is a
+non-empty `http://` or `https://` value followed by letters, digits, `.`, `-`
+and `:` — the same host charset the `host` option carries — so a pasted value
+with whitespace, a path or any other byte exports nothing and leaves a line
+in the log naming it, rather than being handed to the gateway as a redirect
+origin it cannot use. Empty (the default) leaves `BASE_URL` unset.
 
 ## Backup before a flash
 

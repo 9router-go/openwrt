@@ -242,6 +242,7 @@ start_service() {
 	# decides what the gateway sees.
 	local max_json_body_mb
 	local api_key_secret machine_id_salt
+	local base_url base_host
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -443,6 +444,34 @@ start_service() {
 			fi
 			;;
 	esac
+	# The gateway reads BASE_URL directly: with it unset, the oidc start and
+	# the saml acs flows refuse a request that did not arrive over TLS, so an
+	# operator whose dashboard origin is plain-LAN has no way to name that
+	# origin and SSO login is unreachable by configuration. The value is an
+	# origin, not a link, so the guard is the host charset after the scheme:
+	# http:// or https:// followed by letters, digits, '.', '-' and ':' and
+	# nothing else. A pasted value carrying whitespace, a path or any other
+	# byte is refused and logged rather than handed to the gateway as a
+	# redirect origin it cannot use.
+	config_get base_url main base_url ''
+	if [ -n "$base_url" ]; then
+		case "$base_url" in
+			http://*|https://*)
+				base_host="${base_url#*://}"
+				case "$base_host" in
+					''|*[!0-9A-Za-z.:-]*)
+						logger -t "$NAME" "base_url '$base_url' carries a byte an origin may not, exporting nothing"
+						;;
+					*)
+						procd_set_param env BASE_URL="$base_url"
+						;;
+				esac
+				;;
+			*)
+				logger -t "$NAME" "base_url '$base_url' is not an http(s) origin, exporting nothing"
+				;;
+		esac
+	fi
 	if [ "$auto_update" -eq 1 ]; then
 		procd_set_param env AUTO_UPDATE="true"
 	else
