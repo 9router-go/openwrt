@@ -427,6 +427,15 @@ func loadAssets(srcDir string) (assets, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read packaging asset %s: %w", rel, err)
 		}
+		// An empty asset is a truncated checkout or a half-written template,
+		// and every downstream reader answers the empty string rather than
+		// failing: readMetadata falls back to hardcoded maintainer/license, an
+		// empty 9router-go-feed ships and is called by postinst, and the
+		// package installs with a service that cannot start. Refuse here, once
+		// for control.in, the init script, postinst and every LuCI file.
+		if len(b) == 0 {
+			return nil, fmt.Errorf("packaging asset %s is empty", rel)
+		}
 		return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")), nil
 	}
 	var a assets
