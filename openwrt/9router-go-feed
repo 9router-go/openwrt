@@ -68,6 +68,17 @@ do_add() {
 		echo "    9router-go-feed add http://<host>/<feed-root>   (the arch is appended)" >&2
 		exit 1
 	fi
+	# Trailing slashes go before anything else looks at the base: the arch is
+	# appended with one, so `http://host/` pasted out of a browser registers
+	# `http://host//x86_64`. Servers are not obliged to collapse the empty
+	# segment, and the 404 that follows names neither the doubled slash nor
+	# the URL the operator actually meant.
+	while :; do
+		case "$base" in
+		*/) base="${base%/}" ;;
+		*) break ;;
+		esac
+	done
 	# opkg fetches the `src/gz` URL itself, so only an http(s) base can work: a
 	# base with no scheme (`github.com/x/y`) is written verbatim today, and the
 	# operator's next `opkg update` then fails with a fetch error that names

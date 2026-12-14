@@ -92,7 +92,10 @@ URL itself, so a base with no scheme (`github.com/x/y`) or a different scheme
 operator's next `opkg update` with an error that names neither the bad line
 nor the expected form. The scheme is matched case-insensitively — URLs are
 usually pasted out of a browser, so `HTTPS://<host>/<feed-root>` registers
-the same feed — and the error names the expected form with an example.
+the same feed — and the error names the expected form with an example. A
+trailing slash is stripped before the scheme is checked, because the
+architecture is appended with one: `http://<host>/feed-root/` registers
+`http://<host>/feed-root/x86_64`, not a doubled slash that 404s.
 
 An `https` feed needs a TLS provider plus a CA bundle to fetch:
 `libustream-*` and `ca-bundle`. Both are present on any image with

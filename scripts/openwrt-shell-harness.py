@@ -2441,6 +2441,16 @@ def main():
              and not os.path.exists(feeds_conf),
              "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
                                                os.path.exists(feeds_conf)))
+        # A base pasted out of a browser carries a trailing slash. The arch is
+        # appended with another one, and opkg does not collapse the empty
+        # segment, so a server that does not either answers 404 with a URL
+        # that names neither the doubled slash nor the real cause.
+        r = run([sh, feed_path, "add", "http://feed.invalid/"], env, cwd=tmp)
+        case("feed add registers exactly one slash after a trailing-slash base",
+             r.returncode == 0
+             and "src/gz 9router-go http://feed.invalid/x86_64" in open(feeds_conf).read(),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               open(feeds_conf).read()[:120]))
         # The scheme is matched case-insensitively because operators paste
         # URLs out of browsers; the https preflight fires for the uppercase
         # scheme too, and the line is registered as given.
