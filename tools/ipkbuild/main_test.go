@@ -365,6 +365,61 @@ func TestVersionShapeIsEnforced(t *testing.T) {
 	}
 }
 
+// TestBaseURLRejectsWhitespace pins what -base-url may be. The value is
+// interpolated into the line-oriented Packages index verbatim, so a newline
+// closes the real stanza and opens an attacker-chosen one: opkg reads
+// `Package: evil` as a second package that hides the one the operator asked
+// for. A space does the quieter version of the same thing — it breaks the
+// Filename field opkg resolves the download against.
+func TestBaseURLRejectsWhitespace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		url  string
+		ok   bool
+	}{
+		{"empty keeps the index relative", "", true},
+		{"a release download URL", "https://h/r/", true},
+		{"a newline injects a stanza", "http://x\nPackage: evil\nVersion: 9", false},
+		{"a space breaks the Filename", "http://x y", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			err := run("1.9.14", out, assetsDir(t), tc.url, targets(t))
+			index := filepath.Join(out, "x86_64", "Packages")
+			raw, readErr := os.ReadFile(index)
+			if !tc.ok {
+				if err == nil {
+					t.Fatalf("run(-base-url %q) built the feed; a whitespace value reaches the index verbatim", tc.url)
+				}
+				if !strings.Contains(err.Error(), "-base-url") {
+					t.Errorf("run(-base-url %q) = %v, want an error naming the flag", tc.url, err)
+				}
+				if readErr == nil {
+					t.Errorf("a refused build wrote %s:\n%s", index, raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("run(-base-url %q) = %v, want a build", tc.url, err)
+			}
+			if readErr != nil {
+				t.Fatalf("read %s: %v", index, readErr)
+			}
+			if got := indexStanzas(t, string(raw)); len(got) != 2 {
+				t.Fatalf("expected 2 stanzas, got %d:\n%s", len(got), raw)
+			}
+			if bytes.Contains(raw, []byte("Package: evil")) {
+				t.Errorf("the index carries an injected stanza:\n%s", raw)
+			}
+			for _, s := range indexStanzas(t, string(raw)) {
+				if strings.ContainsAny(s["Filename"], " \t\r\n") {
+					t.Errorf("Filename %q is not one line", s["Filename"])
+				}
+			}
+		})
+	}
+}
+
 func TestIpkArchiveLayout(t *testing.T) {
 	dist := buildOnce(t)
 	path := filepath.Join(dist, "aarch64_generic", "9router-go_1.9.14_aarch64_generic.ipk")
