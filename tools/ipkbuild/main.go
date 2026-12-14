@@ -235,6 +235,14 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 	if err := validateVersion(version); err != nil {
 		return err
 	}
+	// The feed index is line-oriented and the URL is interpolated verbatim, so
+	// any whitespace in it is an injection: a newline closes the real stanza
+	// and opens one the operator never approved, which opkg reads as a second
+	// package that hides this one. Rejected before the build writes anything,
+	// so a malformed flag costs no artifacts.
+	if strings.ContainsAny(baseURL, " 	\r\n") {
+		return fmt.Errorf("-base-url %q carries whitespace; a feed index is line-oriented, so a newline injects a stanza", baseURL)
+	}
 	if len(targets) == 0 {
 		return fmt.Errorf("no -arch given")
 	}
