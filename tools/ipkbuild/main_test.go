@@ -447,6 +447,7 @@ func TestRefusesAnEmptyPackagingAsset(t *testing.T) {
 		t.Errorf("loadAssets on the shipped tree = %v, want no error", err)
 	}
 }
+
 // copyAssetsTree makes a writable copy of the packaging directory, so a case
 // can truncate one file without touching the tree every other test reads.
 func copyAssetsTree(t *testing.T, src, dst string) {
@@ -474,6 +475,7 @@ func copyAssetsTree(t *testing.T, src, dst string) {
 	}); err != nil {
 		t.Fatalf("copy %s to %s: %v", src, dst, err)
 	}
+}
 
 // TestRejectsAnArchNamedTwice pins the silent overwrite. -arch is append-only
 // and the list is sorted then packed as given, so two entries with the same
@@ -546,8 +548,6 @@ func TestRejectsAnArchNamedTwice(t *testing.T) {
 			}
 		})
 	}
-}
-
 }
 
 func TestIpkArchiveLayout(t *testing.T) {
