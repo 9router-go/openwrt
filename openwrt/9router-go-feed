@@ -49,7 +49,14 @@ check_https_support() {
 	command -v opkg >/dev/null 2>&1 || return 0
 	missing=""
 	opkg list-installed 2>/dev/null | grep -q '^libustream-' || missing="libustream-mbedtls"
-	[ -f /etc/ssl/certs/ca-certificates.crt ] || missing="${missing}${missing:+ }ca-bundle"
+	# The same three paths postinst checks: 18.06 ships the bundle as
+	# ca-certificates.crt, 19.07 and later as /etc/ssl/cert.pem, and some
+	# images keep it under /etc/pki. Testing one path warned about an image
+	# that had a bundle at another, which is the warning operators learn to
+	# ignore — so a bundle at any of the three counts as present.
+	[ -s /etc/ssl/certs/ca-certificates.crt ] || [ -s /etc/ssl/cert.pem ] ||
+		[ -s /etc/pki/tls/certs/ca-bundle.crt ] ||
+		missing="${missing}${missing:+ }ca-bundle"
 	[ -n "$missing" ] || return 0
 	echo "9router-go-feed: warning: this image is missing $missing, so the https" >&2
 	echo "  feed cannot be fetched yet ('SSL support not available'). Install it with:" >&2

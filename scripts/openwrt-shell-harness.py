@@ -445,6 +445,13 @@ def main():
         opkg_installed = os.path.join(tmp, "opkg-installed.txt")
         write(opkg_installed, "", 0o644)
         ca_file = os.path.join(tmp, "ca-certificates.crt")
+        # The other two places the bundle lives, which postinst already
+        # checks: 19.07+ ships /etc/ssl/cert.pem, and some images keep the
+        # bundle under /etc/pki.
+        cert_pem = os.path.join(tmp, "cert.pem")
+        pki_dir = os.path.join(tmp, "pki", "tls", "certs")
+        os.makedirs(pki_dir, exist_ok=True)
+        pki_ca = os.path.join(pki_dir, "ca-bundle.crt")
         feeds_conf = os.path.join(tmp, "customfeeds.conf")
         opkg_stub = os.path.join(tmp, "opkg")
         write(opkg_stub,
@@ -504,6 +511,8 @@ def main():
             text = text.replace("opkg print-architecture", '"%s" print-architecture' % sh_path(opkg_stub))
             text = text.replace("/etc/opkg/customfeeds.conf", sh_path(feeds_conf))
             text = text.replace("/etc/ssl/certs/ca-certificates.crt", sh_path(ca_file))
+            text = text.replace("/etc/ssl/cert.pem", sh_path(cert_pem))
+            text = text.replace("/etc/pki/tls/certs/ca-bundle.crt", sh_path(pki_ca))
             text = text.replace("/etc/crontabs", sh_path(crontab_dir))
             text = text.replace("/etc/init.d/9router-go", sh_path(initd_stub))
             return text
@@ -2465,6 +2474,21 @@ def main():
         case("feed add is silent when https is available",
              "warning" not in r.stderr and "src/gz 9router-go https://" in open(feeds_conf).read(),
              "stderr: %r" % (r.stderr[-200:],))
+        # postinst checks three paths, the feed preflight only one: an image
+        # carrying /etc/ssl/cert.pem (19.07+) or a bundle under /etc/pki was
+        # told it was missing a ca-bundle. That is the warning operators learn
+        # to ignore, so the same three paths are tested here.
+        for stub, label in ((cert_pem, "cert.pem"),
+                            (pki_ca, "/etc/pki/tls/certs/ca-bundle.crt")):
+            for gone in (ca_file, cert_pem, pki_ca):
+                if os.path.exists(gone):
+                    os.remove(gone)
+            write(stub, "ca\n", 0o644)
+            r = run([sh, feed_path, "add", "https://feed.invalid"], env, cwd=tmp)
+            case("feed add is silent when the CA bundle is %s" % label,
+                 "ca-bundle" not in r.stderr and "libustream" not in r.stderr
+                 and "src/gz 9router-go https://feed.invalid/x86_64" in open(feeds_conf).read(),
+                 "stderr: %r, conf: %r" % (r.stderr[-200:], open(feeds_conf).read()[:120]))
         # 10. postinst and prerm — the two scripts only the VM suite reached.
         #
         # The install-time runtime copy, the version gate that decides when to
