@@ -1999,6 +1999,39 @@ def main():
              "exit %d, out %r, lock left: %s" % (r.returncode, open(out).read(),
                                                  os.path.exists(lock_dir)))
 
+        # 8g. do_restore is a fourth writer of the live database: it stops the
+        # service, deletes $db-wal and moves a different database over it, and
+        # it took no lock — so a restore that interleaved with a LuCI 'Backup
+        # now' or a cron save deleted the -wal of a copy in flight, dropping
+        # committed transactions the backup had already reported saving. It now
+        # takes the same lock copy_state does, before anything is staged or
+        # deleted; a held lock leaves the live database and its WAL byte-identical.
+        write(db_file, "live-database\n", 0o644)
+        write(db_file + "-wal", "uncheckpointed-commits\n", 0o644)
+        restore_while_locked = os.path.join(tmp, "incoming-restore.sqlite")
+        write(restore_while_locked, "restore-over-a-live-copy\n", 0o644)
+        os.makedirs(lock_dir, exist_ok=True)
+        write(os.path.join(lock_dir, "pid"), "%d\n" % os.getpid(), 0o644)
+        live_db, live_wal = open(db_file).read(), open(db_file + "-wal").read()
+        r = run([sh, bk_path, "restore", restore_while_locked], helper_env, cwd=tmp)
+        case("a restore while a backup holds the lock changes nothing",
+             r.returncode == 0
+             and open(db_file).read() == live_db
+             and open(db_file + "-wal").read() == live_wal
+             and not os.path.exists(db_file + ".before-restore"),
+             "exit %d, db %r, wal %r" % (
+                 r.returncode, open(db_file).read(),
+                 open(db_file + "-wal").read() if os.path.exists(db_file + "-wal") else None))
+        # The in-flight copy is finished by the time the next case runs: put the
+        # database and its -wal back the way the next case's own setup leaves
+        # them, and drop any rollback the restore under test may have written.
+        shutil.rmtree(lock_dir, ignore_errors=True)
+        write(db_file, "checkpointed\n", 0o644)
+        write(db_file + "-wal", "frames-from-a-killed-process\n", 0o644)
+        for rollback in (db_file + ".before-restore", db_file + ".before-restore.1"):
+            if os.path.exists(rollback):
+                os.remove(rollback)
+
         case("save carries an uncheckpointed -wal",
              os.path.exists(out + "-wal")
              and open(out + "-wal").read() == "frames-from-a-killed-process\n",

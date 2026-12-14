@@ -66,18 +66,16 @@ do_save() {
 	copy_state "$out"
 }
 
-# copy_state writes the database, its uncheckpointed -wal, and the uploads
-# archive to one target. Both the manual `save` and the cron-driven
-# `scheduled` go through this, so the WAL and media handling exists once.
-copy_state() {
-	out="$1"
-	mkdir -p "$(dirname "$out")"
-	# One copy at a time. Three entry points reach this function — the cron
-	# scheduled job, an operator's manual save, and the LuCI Backup now button —
-	# and two copies interleaved on one target write the same file while one
-	# deletes the other's -wal, so a committed transaction is dropped from the
-	# backup that reported success. mkdir is atomic on every busybox this
-	# package targets; flock is not guaranteed to be installed.
+# One copy at a time — and one restore at a time, across both. Three entry
+# points reach copy_state — the cron scheduled job, an operator's manual save,
+# and the LuCI Backup now button — and do_restore is a fourth writer of the
+# same file: it stops the service, deletes $db-wal and moves a different
+# database over it. Two writers interleaved on one target write the same file
+# while one deletes the other's -wal, so a committed transaction is dropped
+# from the backup that reported success; a restore that interleaves takes the
+# -wal of a save in flight with it. mkdir is atomic on every busybox this
+# package targets; flock is not guaranteed to be installed.
+take_lock() {
 	# The lock records its holder's pid so a kill -9 during the copy does not
 	# block every later backup: a lock whose pid is gone is stale and stolen.
 	# The lock lives in the state dir the rest of the package writes to; a
@@ -99,6 +97,15 @@ copy_state() {
 	fi
 	printf '%s\n' "$$" > "$lock/pid"
 	trap 'rm -rf "$lock"' EXIT INT TERM
+}
+
+# copy_state writes the database, its uncheckpointed -wal, and the uploads
+# archive to one target. Both the manual `save` and the cron-driven
+# `scheduled` go through this, so the WAL and media handling exists once.
+copy_state() {
+	out="$1"
+	mkdir -p "$(dirname "$out")"
+	take_lock
 	if [ ! -f "$db" ]; then
 		echo "9router-go-backup: no database at $db" >&2
 		exit 1
@@ -242,6 +249,13 @@ do_prune() {
 do_restore() {
 	in="${1:-$DEFAULT_FILE}"
 	[ -f "$in" ] || { echo "9router-go-backup: $in not found" >&2; exit 1; }
+	# The lock copy_state takes, before anything is staged or deleted:
+	# do_restore is a fourth writer of the live database — it stops the
+	# service, deletes $db-wal and moves a different database over $db — so a
+	# restore that interleaves with a cron save or the LuCI 'Backup now'
+	# button deletes the -wal of a copy in flight, and those frames hold
+	# committed transactions the backup that reported success is then missing.
+	take_lock
 	mkdir -p "$data_dir/db"
 	was_running=0
 	service_running && was_running=1
