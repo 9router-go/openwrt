@@ -725,8 +725,17 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !bytes.Contains(data["usr/lib/lua/luci/view/9router-go/overview.htm"], []byte("<%:Backup now%>")) {
 		t.Error("overview.htm has no Backup now label")
 	}
-	if !strings.Contains(string(acl), `"/usr/bin/9router-go-backup"`) {
-		t.Errorf("acl does not grant exec on /usr/bin/9router-go-backup:\n%s", acl)
+	// The controller runs two fixed commands through rpcd — the init script
+	// behind the Start/Stop/Restart buttons and the backup helper behind
+	// Backup now — so the ACL must grant exec on both. Removing either line
+	// from acl.json leaves every other assertion green while the matching
+	// buttons answer rpcd "Permission denied": the page renders, the click
+	// fails. Path plus exec is pinned, because a read-only grant fails the
+	// same way with nothing else red.
+	for _, exec := range []string{"/etc/init.d/9router-go", "/usr/bin/9router-go-backup"} {
+		if !strings.Contains(string(acl), "\""+exec+"\": [ \"exec\" ]") {
+			t.Errorf("acl does not grant exec on %s:\n%s", exec, acl)
+		}
 	}
 	// Every absolute path the shipped Lua/htm tree reads must be named in the
 	// ACL, which is the declared contract for the page ("Grant access to the
