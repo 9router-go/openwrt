@@ -146,6 +146,16 @@ const (
 	elfClass32 = 1
 	elfClass64 = 2
 
+	// e_type values. ET_NONE (0) is a header with no object at all, and
+	// ET_REL (1) is a relocatable object: `go build -o x` without linking
+	// produces one, and it carries the right class and machine while the
+	// kernel refuses to exec it ("Exec format error" is what a package
+	// holding one dies with on the router).
+	etNone = 0
+	etRel  = 1
+	etExec = 2
+	etDyn  = 3
+
 	emI386    = 3
 	emARM     = 40
 	emX8664   = 62
@@ -173,24 +183,50 @@ func validateBinaryForArch(arch, bin string, data []byte) error {
 	if !ok {
 		return nil
 	}
-	class, machine, ok := elfIdentity(data)
+	class, machine, etype, ok := elfIdentity(data)
 	if !ok {
 		return fmt.Errorf("%s for %s is not an ELF executable", bin, arch)
 	}
 	if class == want.class && machine == want.machine {
+		// e_type is the one field that separates something the kernel can
+		// exec from something it cannot: a relocatable object (ET_REL) and a
+		// header with no object (ET_NONE) both carry the right class and
+		// machine, and both install cleanly because opkg compares only the
+		// Architecture field.
+		if etype != etExec && etype != etDyn {
+			return fmt.Errorf("%s for %s is %s, but %s needs an executable (ET_EXEC or ET_DYN)",
+				bin, arch, elfTypeLabel(etype), arch)
+		}
 		return nil
 	}
 	return fmt.Errorf("%s for %s is %s, but %s needs %s",
 		bin, arch, elfLabel(class, machine), arch, want.desc)
 }
 
-func elfIdentity(data []byte) (class byte, machine uint16, ok bool) {
-	// e_ident is 16 bytes and e_machine follows at offset 18. Every
-	// architecture this tool packages is little-endian, so no byte swap.
-	if len(data) < 20 || !bytes.HasPrefix(data, []byte("\x7fELF")) {
-		return 0, 0, false
+// elfTypeLabel names an e_type the way the ELF spec spells it, so a rejection
+// message names the field the reader has to fix.
+func elfTypeLabel(etype uint16) string {
+	switch etype {
+	case etRel:
+		return "a relocatable object (ET_REL)"
+	case etExec:
+		return "an executable (ET_EXEC)"
+	case etDyn:
+		return "a shared object (ET_DYN)"
+	case 4:
+		return "a core dump (ET_CORE)"
 	}
-	return data[4], uint16(data[18]) | uint16(data[19])<<8, true
+	return fmt.Sprintf("an ELF object with no type (e_type %d, ET_NONE)", etype)
+}
+
+func elfIdentity(data []byte) (class byte, machine, etype uint16, ok bool) {
+	// e_ident is 16 bytes, e_type follows at offset 16 and e_machine at 18.
+	// Every architecture this tool packages is little-endian, so no byte swap.
+	if len(data) < 20 || !bytes.HasPrefix(data, []byte("\x7fELF")) {
+		return 0, 0, 0, false
+	}
+	return data[4], uint16(data[18]) | uint16(data[19])<<8,
+		uint16(data[16]) | uint16(data[17])<<8, true
 }
 
 func elfLabel(class byte, machine uint16) string {

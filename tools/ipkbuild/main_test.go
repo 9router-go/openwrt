@@ -29,11 +29,19 @@ import (
 // extra coverage; the header is what ipkbuild reads, so it is the part that has
 // to be real.
 func fakeELF(class byte, machine uint16, payload string) []byte {
+	return fakeELFType(class, machine, etExec, payload)
+}
+
+// fakeELFType builds the same header with an explicit e_type, so the guard's
+// type check can be exercised rather than only the class and machine ones.
+func fakeELFType(class byte, machine, etype uint16, payload string) []byte {
 	hdr := make([]byte, 64)
 	copy(hdr, "\x7fELF")
 	hdr[4] = class // EI_CLASS
 	hdr[5] = 1     // EI_DATA: little-endian
 	hdr[6] = 1     // EI_VERSION: EV_CURRENT
+	hdr[16] = byte(etype)
+	hdr[17] = byte(etype >> 8)
 	hdr[18] = byte(machine)
 	hdr[19] = byte(machine >> 8)
 	return append(hdr, []byte(payload)...)
@@ -311,6 +319,12 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 	}
 	arm64 := write("linux-arm64", fakeELF(elfClass64, emAArch64, "arm64\n"))
 	arm32 := write("linux-arm", fakeELF(elfClass32, emARM, "arm32\n"))
+	// e_type ET_REL: a relocatable object, the payload `go build` writes
+	// without the link step. Its class and machine are exactly right for
+	// aarch64, which is why reading only those two fields built a full,
+	// successful package around it - opkg installs it and the router cannot
+	// exec it. e_type is the one field that separates the two.
+	armRel := write("linux-arm64-rel", fakeELFType(elfClass64, emAArch64, etRel, "relocatable\n"))
 	cases := []struct {
 		name string
 		arch string
@@ -319,6 +333,7 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 	}{
 		{"64-bit binary under a 32-bit name", "arm_cortex-a9_vfpv3", arm64, "32-bit ARM (armv7)"},
 		{"32-bit binary under a 64-bit name", "aarch64_generic", arm32, "64-bit ARM (aarch64)"},
+		{"relocatable object under a matching name", "aarch64_generic", armRel, "ET_REL"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
