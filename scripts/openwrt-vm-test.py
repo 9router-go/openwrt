@@ -37,9 +37,18 @@ import time
 
 # QEMU is the only external binary required. Prefer a KVM-accelerated machine
 # (GitHub runners expose /dev/kvm, so boot is ~30s not ~5min); fall back to TCG.
-QEMU = shutil.which("qemu-system-x86_64")
-if QEMU is None:
-    sys.exit("qemu-system-x86_64 not found; install qemu-system-x86")
+def qemu_binary():
+    """The QEMU binary, resolved at call time.
+
+    This check used to run at import, so importing the module without QEMU on
+    PATH exited the interpreter: the Serial/command/command_retry assertions
+    could not be unit tested anywhere QEMU is not installed. main() calls this
+    once and fails with the same message.
+    """
+    path = shutil.which("qemu-system-x86_64")
+    if path is None:
+        raise RuntimeError("qemu-system-x86_64 not found; install qemu-system-x86")
+    return path
 
 SERIAL_TIMEOUT = 240  # seconds to wait for the login prompt after boot
 CMD_TIMEOUT = 90      # seconds per in-guest command
@@ -234,6 +243,11 @@ def main():
     ap.add_argument("--memory", default="1024")
     args = ap.parse_args()
 
+    try:
+        qemu = qemu_binary()
+    except RuntimeError as err:
+        sys.exit(str(err))
+
     ipk = os.path.join(args.ipk_dir, f"9router-go_{args.version}_x86_64.ipk")
     luci = os.path.join(args.ipk_dir, f"luci-app-9router-go_{args.version}_all.ipk")
     for f in (ipk, luci):
@@ -248,7 +262,7 @@ def main():
     print(f"booting OpenWrt (accel={accel})...", flush=True)
     def launch(accel):
         qargs = [
-            QEMU,
+            qemu,
             "-m", args.memory,
             "-drive", f"file={args.image},format=raw,if=virtio",
             "-netdev", "user,id=net0",
