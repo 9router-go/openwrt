@@ -222,14 +222,22 @@ status badge, so a device never opened from a shell still gets a backup.
 
 The package ships the **Lua** LuCI tree (`luasrc/`), because that is what 18.06
 and 19.07 run natively. On 21.02 and later, LuCI is JS-only and the Lua runtime
-lives in a separate package:
+lives in a separate package, so `luci-compat` is a prerequisite and is installed
+**before** the app:
 
 ```sh
-opkg install luci-compat     # only needed on 21.02+
+opkg install luci-compat     # 21.02+ only, install before the app
+opkg install ./luci-app-9router-go_<version>_all.ipk
 ```
 
-Installing on such an image prints that hint. The gateway itself does not
-depend on LuCI; the page is optional.
+The package cannot declare the dependency itself: it ships `Depends:
+luci-base` on purpose, because `luci-compat` does not exist on 18.06 and
+depending on it would make the app uninstallable on the oldest release this
+repository supports. On a stock 21.02+ image a reader who skips it installs a
+page that never appears — installing the app prints a hint naming the missing
+package.
+
+The gateway itself does not depend on LuCI; the page is optional.
 
 ## Dashboard password
 The gateway ships no password of its own. With `initial_password` empty, the
