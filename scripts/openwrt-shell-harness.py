@@ -4694,38 +4694,15 @@ def main():
                  and not f.get("PARSE"),
                  "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
 
-        # 5e. the LuCI controller's service endpoint, and the backup button's
-        # answer. run_backup maps the helper's exit status to ok:, and the
-        # helper's lock refusal is a deliberate exit 0: it backs off quietly
-        # so cron says nothing, and reports the refusal in its output instead
-        # of a code. The page colours any non-empty message green beside the
-        # status badge, so a backup that did NOT run was reported as a
-        # successful one. The stub loads the shipped controller text and
-        # answers with the two values a real run produces — the helper's
-        # exit status and its captured output.
-        ctrl_lua = os.path.join(
-            src, "luci-app-9router-go/luasrc/controller/9router-go.lua")
-        if os.path.exists(ctrl_lua):
-            ctrl_stub = os.path.join(tmp, "luci-ctrl-stub.lua")
-            write(ctrl_stub, LUCI_CTRL_STUB, 0o644)
-
-            def ctrl_round(action, rc, helper_out=None, pid=None):
-                # The stub reads its canned values positionally, so both
-                # optional ones are passed in order: an absent helper output
-                # is the empty string, which the stub answers as "no file".
-                argv = [action, str(rc), helper_out or ""]
-                if pid is not None:
-                    argv.append(str(pid))
-                r = run([lua, ctrl_stub, ctrl_lua] + argv, dict(env), cwd=tmp)
-                if r.returncode != 0:
-                    return {"PARSE": "exit %d: %r" % (
-                        r.returncode, (r.stderr or "")[-200:])}
-                fields = {}
-                for line in (r.stdout or "").splitlines():
-                    if "|" in line:
-                        k, _, v = line.partition("|")
-                        fields[k] = v
-                return fields
+        # The backup button's answer. run_backup maps the helper's exit
+        # status to ok:, and the helper's lock refusal is a deliberate exit
+        # 0: it backs off quietly so cron says nothing, and reports the
+        # refusal in its output instead of a code. The page colours any
+        # non-empty message green beside the status badge, so a backup that
+        # did NOT run was reported as a successful one. The same stub above
+        # loads the shipped controller text and answers with the two values a
+        # real run produces — the helper's exit status and its captured
+        # output.
 
             busy = ("9router-go-backup: another backup is running "
                     "(pid 4242), not starting")
