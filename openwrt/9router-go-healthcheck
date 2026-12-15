@@ -478,13 +478,24 @@ if [ "$fails" -ge "$THRESHOLD" ]; then
 	case "$restarted" in ''|*[!0-9]*) restarted=0 ;; esac
 	if [ $((now - restarted)) -ge $((window * 60)) ]; then
 		logger -t 9router-go "restarting after $fails failed probes"
-		/etc/init.d/9router-go restart >/dev/null 2>&1 || true
-		printf '%s\n' "$now" > "$RESTART_FILE"
+		# The init's start answers 1 when it cannot even mkdir the data dir,
+		# and `|| true` discarded that status: the quiet window was armed
+		# anyway, so a restart that failed left the gateway wedged AND
+		# suppressed the probe that would have retried for BACKOFF minutes,
+		# with no log line — and BACKOFF > 0 is exactly what an operator sets
+		# because the gateway needs time to come up. Capture the status, log
+		# the failure, and arm both windows only on success, so the next
+		# failing probe run retries the restart instead of waiting in silence.
+		if /etc/init.d/9router-go restart >/dev/null 2>&1; then
+			printf '%s\n' "$now" > "$RESTART_FILE"
+			if [ "$BACKOFF" -gt 0 ]; then
+				printf '%s\n' "$(( $(date +%s) + BACKOFF * 60 ))" > "$BACKOFF_FILE"
+			fi
+		else
+			logger -t 9router-go "restart failed (status $?): the gateway is still not answering, and no quiet window was armed"
+		fi
 	else
 		logger -t 9router-go "restart throttled: the last one was $(( (now - restarted) / 60 )) minutes ago, window is $window"
 	fi
 	rm -f "$FAIL_FILE"
-	if [ "$BACKOFF" -gt 0 ]; then
-		printf '%s\n' "$(( $(date +%s) + BACKOFF * 60 ))" > "$BACKOFF_FILE"
-	fi
 fi

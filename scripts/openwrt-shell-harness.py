@@ -540,7 +540,7 @@ def main():
               '  status)\n'
               "    if [ -n \"${INITD_STATUS_OUT+x}\" ]; then printf '%s\\n' \"$INITD_STATUS_OUT\";\n"
               '    elif [ -f "' + sh_path(running_flag) + '" ]; then echo running; else echo "not running"; fi ;;\n'
-              '  restart) echo x >> "' + sh_path(restart_log) + '" ;;\n'
+              '  restart) echo x >> "' + sh_path(restart_log) + '"; exit "${INITD_RESTART_RC:-0}" ;;\n'
               "esac\n")
         # The health-check cron entry lives in /etc/crontabs/root; pointing the
         # scripts at a temp directory is what lets a case assert the file.
@@ -4650,6 +4650,31 @@ def main():
         case("a healthy probe clears the restart throttle",
              not os.path.exists(restart_marker) and r.returncode == 0,
              "marker %r" % (os.path.exists(restart_marker),))
+        # 18a. the restart's status used to be discarded and the quiet window
+        # armed anyway: the init's start_service answers 1 when it cannot
+        # mkdir the data dir, so a failed restart left the gateway wedged AND
+        # suppressed the probe that would have retried, for BACKOFF minutes,
+        # with no log line - and BACKOFF > 0 is exactly what an operator sets
+        # because the gateway needs time to come up. The status is captured,
+        # the failure logged, and both windows armed only on success.
+        backoff_state()
+        envF = dict(env2)
+        envF["UCI_BACKOFF"] = "10"
+        envF["INITD_RESTART_RC"] = "1"
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        for _ in range(4):
+            r = run([sh, hc_path], envF)
+        restarts = [l for l in open(restart_log).read().splitlines() if l.strip()]
+        armed = open(backoff_file).read().strip() if os.path.exists(backoff_file) else ""
+        new = (open(logger_file).read() if os.path.exists(logger_file) else "")[before:]
+        case("a failed restart logs, arms no window, and leaves the throttle unset",
+             r.returncode == 0 and len(restarts) == 1
+             and not os.path.exists(restart_marker) and armed == ""
+             and "restart failed" in new,
+             "rc %d, restarts %r, marker %r, armed %r, new %r"
+             % (r.returncode, restarts, os.path.exists(restart_marker), armed, new))
     # 19. a clock step backwards can leave the probe suppressed for hours or
         # days: the quiet window was honoured whenever now was below the
         # stored expiry, with no upper bound, so an NTP correction after the
