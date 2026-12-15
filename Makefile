@@ -65,7 +65,7 @@ endif
 ## changelog-merge — file .changes/ fragments into CHANGELOG.md under TAG
 changelog-merge:
 	@test -n "$(TAG)" || { echo "TAG is required: make changelog-merge TAG=v1.9.11"; exit 1; }
-	go run ./cmd/changelog-merge --tag $(TAG)
+	go run ./cmd/changelog-merge --tag "$(TAG)"
 
 ## version — the gateway release this tree targets (VERSION and version.json)
 version:

@@ -1,0 +1,1 @@
+- fix(changelog): refuse a stray positional argument and quote TAG in the Makefile — a leftover argv word was dropped and the fragments folded anyway; a tag with a space now fails naming the argument.

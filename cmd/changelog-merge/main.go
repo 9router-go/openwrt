@@ -27,6 +27,16 @@ func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
 
+	// A leftover positional argument is a quoting bug in the caller, not a
+	// second flag: the Makefile used to hand `--tag $(TAG)` to the shell
+	// unquoted, so `make changelog-merge TAG="v1.9.11 rc"` arrived as two
+	// words and the `rc` was dropped here — the fragments folded under
+	// `## [v1.9.11]`, a heading for a tag nobody asked for, and the release
+	// page's `## [<tag>]` extraction can never match it.
+	if flag.NArg() > 0 {
+		fail(fmt.Errorf("unexpected argument %q: pass the tag as --tag v1.9.11, and quote it in the Makefile recipe", flag.Arg(0)))
+	}
+
 	if strings.TrimSpace(*tag) == "" {
 		fail(errors.New("--tag is required, e.g. --tag v1.9.11"))
 	}
