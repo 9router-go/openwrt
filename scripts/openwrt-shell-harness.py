@@ -4934,6 +4934,105 @@ def main():
              and time.time() - t0 < 1.0 and r.returncode == 0,
              "runtime exists=%r, elapsed %.1fs, exit %d"
              % (os.path.exists(runtime_of(d)), time.time() - t0, r.returncode))
+        # 25. 9router-go.wrapper and 9router-go.keep.d carried zero assertions:
+        # the launcher's selection order (a writable runtime copy wins over the
+        # package binary, a non-executable one falls through), the DATA_DIR
+        # fallback, the pidfile write, and the keep list itself. A regression in
+        # any of them - exec'ing the package binary first, or -f instead of -x -
+        # shipped with a green harness. exec is stubbed by recording argv, so the
+        # process that answers is the one the wrapper selected.
+        wr_dir = os.path.join(tmp, "wrapper")
+        wr_data = os.path.join(wr_dir, "data")
+        wr_bin = os.path.join(wr_data, "bin")
+        wr_pkgbin = os.path.join(wr_dir, "pkg-9router-go")
+        wr_pidfile = os.path.join(wr_dir, "9router-go.pid")
+        exec_log = os.path.join(wr_dir, "exec.log")
+        os.makedirs(wr_bin, exist_ok=True)
+        write(wr_pkgbin, "#!/bin/sh\ntrue\n", 0o755)
+        write(exec_log, "", 0o644)
+        wrapper_text = open(os.path.join(src, "9router-go.wrapper")).read()
+        wrapper_text = wrapper_text.replace(
+            "PKG_BIN=/usr/libexec/9router-go/9router-go",
+            "PKG_BIN=%s" % sh_path(wr_pkgbin))
+        wrapper_text = wrapper_text.replace('exec "$runtime" "$@"',
+                                            'exec_record "$runtime" "$@"')
+        wrapper_text = wrapper_text.replace('exec "$PKG_BIN" "$@"',
+                                            'exec_record "$PKG_BIN" "$@"')
+        wrapper_path = os.path.join(wr_dir, "9router-go.wrapper")
+        write(wrapper_path,
+              "#!/bin/sh\n"
+              "exec_record() {\n"
+              '    wr_bin="$1"; shift\n'
+              "    printf '%s|%s|%s\\n' \"$wr_bin\" \"$DATA_DIR\" \"$*\" >> "
+              + sh_path(exec_log) + "\n"
+              "    exit 0\n"
+              "}\n"
+              + retarget(wrapper_text), 0o755)
+
+        def wr_run(extra_env):
+            open(exec_log, "w").close()
+            wr_env = dict(env)
+            wr_env.update(extra_env)
+            return run([sh, wrapper_path, "version"], wr_env, cwd=wr_dir)
+
+        def wr_exec():
+            return (open(exec_log).read().strip().split("|")
+                    if os.path.exists(exec_log) and open(exec_log).read().strip()
+                    else ["", "", ""])
+
+        # The writable copy is what `9router-go update` rewrites and what the
+        # procd service starts, so the launcher has to prefer it.
+        write(os.path.join(wr_bin, "9router-go"), "#!/bin/sh\ntrue\n", 0o755)
+        wr_run({"DATA_DIR": wr_data, "NINE_ROUTER_PIDFILE": wr_pidfile})
+        case("a writable runtime copy is exec'd, not the package binary",
+             wr_exec()[0] == os.path.join(wr_bin, "9router-go")
+             and wr_exec()[1] == wr_data and wr_exec()[2] == "version",
+             "exec: %r" % (wr_exec(),))
+        case("the launcher writes the pidfile the init script names",
+             os.path.exists(wr_pidfile)
+             and open(wr_pidfile).read().strip().isdigit(),
+             "pidfile: %r" % (open(wr_pidfile).read().strip()
+                              if os.path.exists(wr_pidfile) else None,))
+        # A runtime copy that lost its exec bit is an update gone wrong, not a
+        # reason to leave the gateway down: the launcher falls through to the
+        # package binary.
+        os.chmod(os.path.join(wr_bin, "9router-go"), 0o644)
+        wr_run({"DATA_DIR": wr_data})
+        case("a non-executable runtime copy falls through to the package binary",
+             wr_exec()[0] == wr_pkgbin,
+             "exec: %r" % (wr_exec(),))
+        # DATA_DIR answers /opt/9router when the option is absent: the empty uci
+        # database is the absent option, which is the only way to reach the
+        # fallback with the stub uci present.
+        empty_db = os.path.join(wr_dir, "empty-uci.db")
+        write(empty_db, "", 0o644)
+        open(exec_log, "w").close()
+        wr_env = dict(env)
+        wr_env.pop("DATA_DIR", None)
+        wr_env["UCI_DB"] = sh_path(empty_db)
+        run([sh, wrapper_path, "version"], wr_env, cwd=wr_dir)
+        case("an absent data_dir falls back to /opt/9router",
+             wr_exec()[0] == wr_pkgbin and wr_exec()[1] == "/opt/9router",
+             "exec: %r" % (wr_exec(),))
+        # The pidfile write exists for the init script's service run: a CLI
+        # invocation with the variable unset must not create one.
+        if os.path.exists(wr_pidfile):
+            os.remove(wr_pidfile)
+        wr_run({"DATA_DIR": wr_data, "NINE_ROUTER_PIDFILE": ""})
+        case("a CLI run writes no pidfile when the init script named none",
+             not os.path.exists(wr_pidfile),
+             "pidfile exists: %r" % (os.path.exists(wr_pidfile),))
+        # The keep list is the other half: /etc/9router-go itself and
+        # /opt/9router/bin are deliberately not in it, and the four paths that
+        # are have to be exactly those.
+        keepd = open(os.path.join(src, "9router-go.keep.d")).read()
+        keep_paths = [l.strip() for l in keepd.splitlines()
+                      if l.strip() and not l.lstrip().startswith("#")]
+        case("the keep list names the state paths and neither the binary nor the backup dir",
+             keep_paths == ["/etc/9router-go/runtime-version",
+                            "/etc/9router-go/sysupgrade-data-dir",
+                            "/opt/9router/db", "/opt/9router/uploads"],
+             "keep list: %r" % (keep_paths,))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
