@@ -495,6 +495,11 @@ def main():
         pki_dir = os.path.join(tmp, "pki", "tls", "certs")
         os.makedirs(pki_dir, exist_ok=True)
         pki_ca = os.path.join(pki_dir, "ca-bundle.crt")
+        # 9router-go-feed's detect_arch reads /etc/openwrt_release first. It is
+        # absent on a Debian-family runner, so the sed branch was dead code and
+        # every arch assertion depended on the opkg stub's answer instead: the
+        # path was a fixture of the developer's machine, not of the case.
+        openwrt_release = os.path.join(tmp, "openwrt_release")
         feeds_conf = os.path.join(tmp, "customfeeds.conf")
         opkg_stub = os.path.join(tmp, "opkg")
         write(opkg_stub,
@@ -580,6 +585,7 @@ def main():
             text = text.replace("/etc/ssl/certs/ca-certificates.crt", sh_path(ca_file))
             text = text.replace("/etc/ssl/cert.pem", sh_path(cert_pem))
             text = text.replace("/etc/pki/tls/certs/ca-bundle.crt", sh_path(pki_ca))
+            text = text.replace("/etc/openwrt_release", sh_path(openwrt_release))
             text = text.replace("/etc/crontabs", sh_path(crontab_dir))
             text = text.replace("/etc/init.d/9router-go", sh_path(initd_stub))
             return text
@@ -2948,6 +2954,29 @@ def main():
         case("feed add is silent when https is available",
              "warning" not in r.stderr and "src/gz 9router-go https://" in open(feeds_conf).read(),
              "stderr: %r" % (r.stderr[-200:],))
+        # 9a. detect_arch's FIRST branch reads /etc/openwrt_release, and that
+        # path used to be host-dependent: absent on a Debian-family runner, so
+        # the branch was dead code and every arch case above measured the opkg
+        # stub instead. Retargeted into the temp dir the file becomes a fixture
+        # of the case, so a case can name the architecture the way a real box
+        # does — and the fallback still applies when the file is absent.
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        write(openwrt_release, "DISTRIB_ARCH='mvebu'\n", 0o644)
+        r = run([sh, feed_path, "add", "http://feed.invalid"], env, cwd=tmp)
+        conf = open(feeds_conf).read() if os.path.exists(feeds_conf) else ""
+        case("DISTRIB_ARCH in the temp openwrt_release names the feed arch",
+             r.returncode == 0 and "http://feed.invalid/mvebu" in conf
+             and "x86_64" not in conf,
+             "rc %s, conf %r" % (r.returncode, conf[:120]))
+        os.remove(openwrt_release)
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        r = run([sh, feed_path, "add", "http://feed.invalid"], env, cwd=tmp)
+        conf = open(feeds_conf).read() if os.path.exists(feeds_conf) else ""
+        case("an absent openwrt_release still falls back to opkg",
+             "http://feed.invalid/x86_64" in conf,
+             "conf %r" % (conf[:120],))
         # The base is written verbatim into a `src/gz name url` line, and
         # opkg parses that line by fields: a base carrying a space writes a
         # URL that ends at the space with the rest read as a comment, a base
