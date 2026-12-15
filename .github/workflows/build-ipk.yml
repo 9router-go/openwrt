@@ -98,6 +98,38 @@ jobs:
           fi
           echo "all scripts/*.sh are 100755 in the index"
 
+      # The README is the only copy of these commands an operator runs, so it is
+      # executed out of the document rather than copied in here. It carried the
+      # gateway repo's layout (`--src .`), where the packaging files sit at the
+      # repository root; here they live under openwrt/, so the documented
+      # harness invocation died in a traceback on src/9router-go.init. A step
+      # that names the command itself is a second copy that drifts the same way.
+      - name: Run the commands the README documents
+        run: |
+          set -euo pipefail
+          block="$(mktemp)"
+          trap 'rm -f "$block"' EXIT
+          awk '/^## Verifying a package/{seen=1; next} seen && /^```sh$/{code=1; next} code && /^```$/{exit} code' README.md > "$block"
+          if [ ! -s "$block" ]; then
+            echo "::error::README.md has no sh block under '## Verifying a package' to execute"
+            exit 1
+          fi
+          echo "== the block README.md documents =="
+          cat "$block"
+          bash -n "$block"
+          out="$(sh "$block" 2>&1)" || {
+            echo "$out"
+            echo "::error::a command the README documents exited non-zero"
+            exit 1
+          }
+          echo "$out"
+          # The harness prints its case count: a SKIP, an early return or an
+          # aborted run is not a pass, and this is the step that has to notice.
+          printf '%s\n' "$out" | grep -Eq '^[0-9]+/[0-9]+ passed$' || {
+            echo "::error::the README's harness command printed no case summary"
+            exit 1
+          }
+
   build:
     name: OpenWrt ${{ matrix.openwrt }}
     needs: test

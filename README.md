@@ -8,8 +8,8 @@ that installs them on a real 18.06.9 and 23.05.5 image.
 
 | | |
 |---|---|
-| `*.init` `*.config` `control.in` `postinst` `prerm` | the package itself — `procd` service, UCI defaults, install/remove logic |
-| `luci-app-9router-go/` | the LuCI page and its ACL |
+| `openwrt/*.init` `openwrt/*.config` `openwrt/control.in` `openwrt/postinst` `openwrt/prerm` | the package itself — `procd` service, UCI defaults, install/remove logic |
+| `openwrt/luci-app-9router-go/` | the LuCI page and its ACL |
 | `tools/ipkbuild/` | builds both `.ipk` files and the `Packages` index, in pure Go |
 | `scripts/openwrt-vm-test.py` | boots the images in QEMU and walks the package lifecycle |
 | `scripts/openwrt-shell-harness.py` | checks the shell logic without a VM |
@@ -17,7 +17,7 @@ that installs them on a real 18.06.9 and 23.05.5 image.
 | `.github/workflows/build-ipk.yml` | builds every architecture and uploads the packages as an artifact |
 | `.github/workflows/release.yml` | on a `v*` tag, calls the build and attaches the packages to the release |
 | `.github/workflows/watch-upstream.yml` | daily: one issue while the newest stable (`version.json`) or experimental (`VERSION`) release is not packaged yet; never bumps or tags |
-| `scripts/openwrt-kiri-test.sh` | installs the built packages on 18.06, 21.02, 23.05 and 24.10 through kiri |
+| `scripts/openwrt-kiri-test.sh` | installs the built packages on 18.06.9, 19.07.10, 21.02.7, 22.03.7, 23.05.6 and 24.10.8 through kiri (the same set as `OPENWRT_VERSIONS`) |
 | `docs/OPENWRT.md` | packaging layout, install paths, and the support matrix |
 
 ## Building
@@ -37,7 +37,7 @@ can actually fetch. That is the whole reason this is a separate repository.
 
 ```sh
 scripts/python scripts/openwrt-vm-test.py --help
-scripts/python scripts/openwrt-shell-harness.py --src .
+scripts/python scripts/openwrt-shell-harness.py --src openwrt
 scripts/openwrt-kiri-test.sh --help
 ```
 
