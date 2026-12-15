@@ -346,6 +346,19 @@ def text_of(path):
     return open(path).read() if os.path.exists(path) else None
 
 
+# The only bytes a spliced path may hold. The suite builds shell text by
+# substituting paths into it, and a byte outside this set — a space above all —
+# word-splits inside the scripts' `eval` or a redirection, so the run dies
+# mid-file with no summary. Windows profiles with spaces are normal, so the
+# answer is to refuse early and name the variable, not to fail at case 300.
+SAFE_PATH_BYTES = set(
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "0123456789"
+    "._/-"
+)
+
+
 def sections(db):
     out = {}
     if not os.path.exists(db):
@@ -391,6 +404,19 @@ def main():
         cases.append((name, bool(ok), detail))
 
     tmp = tempfile.mkdtemp(prefix="openwrt-harness-")
+    # Every path the suite splices into generated shell text is built from this
+    # directory or from --src. A byte outside SAFE_PATH_BYTES — a space in
+    # TMPDIR or in the checkout path — makes the run die mid-file with no
+    # summary, so refuse before any case runs and name what to change.
+    for label, path in (("TMPDIR", tmp), ("--src", src)):
+        for ch in path:
+            if ch not in SAFE_PATH_BYTES:
+                print(
+                    "harness refuses to run: %s (%s) holds %r, and every spliced "
+                    "path reaches generated shell text. Set TMPDIR to a directory "
+                    "whose path uses only A-Z a-z 0-9 . _ - / and run again."
+                    % (label, path, ch), file=sys.stderr)
+                sys.exit(2)
     try:
         bindir = os.path.join(tmp, "bin")
         os.makedirs(bindir)
@@ -580,7 +606,8 @@ def main():
                 "CFG_trusted_proxies=%s\n"
                 "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
-                "CFG_nofile_limit=%s\n" % (enabled, port, shquote(host), data_dir,
+                "CFG_nofile_limit=%s\n" % (enabled, port, shquote(host),
+                                           shquote(data_dir),
                                            auto_update,
                                            shquote(log_level),
                                            shquote(log_file), shquote(log_format),
