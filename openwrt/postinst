@@ -30,6 +30,7 @@ fi
 while [ "${#data_dir}" -gt 1 ] && [ "${data_dir%/}" != "$data_dir" ]; do
 	data_dir="${data_dir%/}"
 done
+db_path=$(uci -q get 9router-go.main.db_path)
 
 # A random secret generated once. Every branch is a busybox applet that is
 # present in a default build; an image that ships none of them leaves the option
@@ -79,18 +80,36 @@ mkdir -p "$data_dir/bin" "$data_dir/db" "$STATE_DIR"
 
 # sysupgrade keeps the default layout through this package's keep.d drop-in
 # (/lib/upgrade/keep.d/9router-go). That file is static, so it cannot follow a
-# custom data_dir: record the operator's choice in /etc/sysupgrade.conf, which
-# sysupgrade reads for the same purpose. This is the difference between "the
-# database survives a firmware flash" and a silent wipe of every provider
-# connection and API key.
-# The keep entries this package added last time, one path per line, and the
-# data_dir they came from. The record is what makes the entries removable: a
-# path in /etc/sysupgrade.conf carries no proof it is ours, so without the
-# record a data_dir that moved back to the default (or to another mount) left
-# the old pair behind forever and the new pair was added beside it — two paths
-# archived, one of them gone, and the operator reading a list that no longer
-# describes the box.
+# custom data_dir or a database the operator moved with db_path: record the
+# operator's choice in /etc/sysupgrade.conf, which sysupgrade reads for the
+# same purpose. This is the difference between "the database survives a
+# firmware flash" and a silent wipe of every provider connection and API key.
+# The keep entries this package added last time, and the data_dir and db_path
+# they came from: one line each, an older install's record being the data_dir
+# alone. The record is what makes the entries removable: a path in
+# /etc/sysupgrade.conf carries no proof it is ours, so without the record a
+# data_dir that moved back to the default (or to another mount), or a db_path
+# that moved, left the old pair behind forever and the new pair was added
+# beside it — two paths archived, one of them gone, and the operator reading a
+# list that no longer describes the box.
 sysup_record="$STATE_DIR/sysupgrade-data-dir"
+
+# keep_dirs answers with the two directories a "keep settings" flash must
+# preserve for the install described by $1 (data_dir) and $2 (db_path). The
+# database lives wherever the operator put it: the directory holding db_path
+# when the gateway was pointed at one, the default DATA_DIR/db otherwise. The
+# gateway creates that directory itself (openSQLite MkdirAll's the parent of
+# the file), so nothing has to prepare it — only sysupgrade has to know.
+# Uploads always follow data_dir. A db_path with no directory of its own — a
+# lone name, '/' or a path with no second slash — leaves the database pair at
+# the default, because there is no directory worth naming to sysupgrade.
+keep_dirs() {
+	KEEP_DB="$1/db"
+	case "$2" in
+		/*/*) KEEP_DB="${2%/*}" ;;
+	esac
+	KEEP_UPLOADS="$1/uploads"
+}
 
 # conf_write replaces the file in place (cat into it, not mv over
 # it) so the mode and the inode - and therefore any editor's watch on it - stay
@@ -119,32 +138,40 @@ conf_write() {
 }
 
 # Retire the pair we added last time when the data_dir moved or went back to
-# the default. An operator's hand-written line that happens to equal one of
-# them is the same line we added, so dropping it is correct.
+# the default, or when the database moved with db_path. An operator's
+# hand-written line that happens to equal one of them is the same line we
+# added, so dropping it is correct. The pair is derived from what the record
+# names, which is what makes it exact: a record written by an older install
+# holds the data_dir alone, and the same derivation answers for it.
 if [ -f "$sysup_record" ]; then
-	old_dir=$(cat "$sysup_record" 2>/dev/null)
-	if [ -n "$old_dir" ] && [ "$old_dir" != "$data_dir" ] && [ -f /etc/sysupgrade.conf ]; then
-		if grep -qxF "$old_dir/db" /etc/sysupgrade.conf 2>/dev/null; then
-			conf_write "$old_dir/db" "$old_dir/uploads"
+	old_dir=$(sed -n '1p' "$sysup_record" 2>/dev/null)
+	old_db=$(sed -n '2p' "$sysup_record" 2>/dev/null)
+	if [ -n "$old_dir" ] && [ -f /etc/sysupgrade.conf ] &&
+		{ [ "$old_dir" != "$data_dir" ] || [ "$old_db" != "$db_path" ]; }; then
+		keep_dirs "$old_dir" "$old_db"
+		if grep -qxF "$KEEP_DB" /etc/sysupgrade.conf 2>/dev/null; then
+			conf_write "$KEEP_DB" "$KEEP_UPLOADS"
 			logger -t 9router-go "removed the stale $old_dir keep entries: data_dir is now $data_dir"
 		fi
 	fi
 fi
 
-if [ "$data_dir" != "$DEFAULT_DATA_DIR" ]; then
-	# A minimal image has no /etc/sysupgrade.conf, and without it the custom
-	# data_dir is in no keep set: every "keep settings" flash then discards the
-	# database. The keep.d drop-in's own comment says postinst warns here, so
-	# warn — an operator who never opens a log needs the echo too.
+keep_dirs "$data_dir" "$db_path"
+if [ "$KEEP_DB" != "$DEFAULT_DATA_DIR/db" ]; then
+	# A minimal image has no /etc/sysupgrade.conf, and without it the
+	# custom data_dir is in no keep set: every "keep settings" flash then
+	# discards the database. The keep.d drop-in's own comment says postinst
+	# warns here, so warn — an operator who never opens a log needs the echo
+	# too.
 	if [ ! -f /etc/sysupgrade.conf ]; then
-		logger -t 9router-go "no /etc/sysupgrade.conf: $data_dir is in no sysupgrade keep set"
-		echo "9router-go: warning: no /etc/sysupgrade.conf, so $data_dir is not in any"
-		echo "sysupgrade keep set. Create the file with the two lines below or accept"
+		logger -t 9router-go "no /etc/sysupgrade.conf: $KEEP_DB is in no sysupgrade keep set"
+		echo "9router-go: warning: no /etc/sysupgrade.conf, so $KEEP_DB is not in any"
+		echo "sysupgrade keep set. Create the file with the lines below or accept"
 		echo "that a firmware upgrade discards the database:"
-		echo "  echo '$data_dir/db' >> /etc/sysupgrade.conf"
-		echo "  echo '$data_dir/uploads' >> /etc/sysupgrade.conf"
-elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null ||
-		! grep -qxF "$data_dir/uploads" /etc/sysupgrade.conf 2>/dev/null; then
+		echo "  echo '$KEEP_DB' >> /etc/sysupgrade.conf"
+		echo "  echo '$KEEP_UPLOADS' >> /etc/sysupgrade.conf"
+	elif ! grep -qxF "$KEEP_DB" /etc/sysupgrade.conf 2>/dev/null ||
+		! grep -qxF "$KEEP_UPLOADS" /etc/sysupgrade.conf 2>/dev/null; then
 		# An append lands where the file ends, not where a line ends: a
 		# /etc/sysupgrade.conf whose last line carries no newline (an
 		# operator's editor, or a script that wrote it with printf '%s') gets
@@ -161,22 +188,30 @@ elif ! grep -qxF "$data_dir/db" /etc/sysupgrade.conf 2>/dev/null ||
 		# and no later install repaired it because the db line was still
 		# present. Each path is checked and appended on its own, so a
 		# half-written pair is completed and a complete one is untouched.
-		for keep_path in "$data_dir/db" "$data_dir/uploads"; do
+		for keep_path in "$KEEP_DB" "$KEEP_UPLOADS"; do
+			# The keep.d drop-in already names the default pair, and a line
+			# that says the same thing twice in the operator's own file makes
+			# sysupgrade tar it twice out of RAM-staged space.
+			case "$keep_path" in
+				"$DEFAULT_DATA_DIR"/db|"$DEFAULT_DATA_DIR"/uploads) continue ;;
+			esac
 			grep -qxF "$keep_path" /etc/sysupgrade.conf 2>/dev/null ||
 				printf '%s\n' "$keep_path" >> /etc/sysupgrade.conf
 		done
-		printf '%s\n' "$data_dir" > "$sysup_record" 2>/dev/null || true
-		logger -t 9router-go "added $data_dir to /etc/sysupgrade.conf so sysupgrade keeps it"
+		printf '%s\n%s\n' "$data_dir" "$db_path" > "$sysup_record" 2>/dev/null || true
+		logger -t 9router-go "added $KEEP_DB to /etc/sysupgrade.conf so sysupgrade keeps it"
 	else
-		printf '%s\n' "$data_dir" > "$sysup_record" 2>/dev/null || true
-		logger -t 9router-go "$data_dir already in /etc/sysupgrade.conf"
+		printf '%s\n%s\n' "$data_dir" "$db_path" > "$sysup_record" 2>/dev/null || true
+		logger -t 9router-go "$KEEP_DB already in /etc/sysupgrade.conf"
 	fi
 elif [ -f "$sysup_record" ]; then
 	# Back to the default layout: the keep.d drop-in covers it, so our record
 	# and its entries are both stale.
-	old_dir=$(cat "$sysup_record" 2>/dev/null)
+	old_dir=$(sed -n '1p' "$sysup_record" 2>/dev/null)
+	old_db=$(sed -n '2p' "$sysup_record" 2>/dev/null)
 	if [ -n "$old_dir" ] && [ -f /etc/sysupgrade.conf ]; then
-		conf_write "$old_dir/db" "$old_dir/uploads"
+		keep_dirs "$old_dir" "$old_db"
+		conf_write "$KEEP_DB" "$KEEP_UPLOADS"
 		logger -t 9router-go "removed $old_dir from /etc/sysupgrade.conf: data_dir is the default"
 	fi
 	rm -f "$sysup_record"

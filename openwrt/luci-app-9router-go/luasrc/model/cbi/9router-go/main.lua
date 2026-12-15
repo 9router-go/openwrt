@@ -701,6 +701,16 @@ o.validate = function(self, value, section)
 	end
 	return normalized or value
 end
+-- Where the database file lives. The gateway resolves the database through
+-- DATABASE_URL and then DB_PATH, with DATA_DIR/db/data.sqlite as the default,
+-- and creates the directory holding the file itself. Empty keeps the packaged
+-- layout; a path on a USB mount keeps the database off flash. postinst names
+-- the directory holding it to sysupgrade, so a "keep settings" flash does not
+-- discard it.
+o = s:option(Value, "db_path", translate("Database file (DB_PATH)"),
+	translate("Absolute path of the SQLite database, for a USB mount. Leave empty for the default in the data directory. The directory holding it must be writable storage that sysupgrade keeps; postinst adds it to /etc/sysupgrade.conf."))
+o.datatype = "string"
+o.placeholder = "/mnt/sda1/9router/data.sqlite"
 
 -- The session secret. postinst fills it once from /dev/urandom at install
 -- time and the gateway uses it to sign dashboard sessions; rotating it

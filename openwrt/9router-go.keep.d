@@ -12,8 +12,9 @@
 #   /etc/9router-go/runtime-version     the marker postinst compares against
 #                                       the package version to decide whether
 #                                       the runtime copy is current.
-#   /etc/9router-go/sysupgrade-data-dir the data_dir pair postinst
-#                                       reconciles into /etc/sysupgrade.conf.
+#   /etc/9router-go/sysupgrade-data-dir the data_dir and db_path the keep
+#                                       pair postinst reconciles into
+#                                       /etc/sysupgrade.conf.
 #   /opt/9router/db          the SQLite database: every provider connection,
 #                            combo and API key. The reason this file exists.
 #   /opt/9router/uploads     operator-uploaded media referenced from the
@@ -36,7 +37,9 @@
 # postinst rewrites that copy from the package on the next boot.
 #
 # A non-default `data_dir` is covered by hand: add it to /etc/sysupgrade.conf.
-# postinst warns when it sees one and the warning is not there.
+# postinst warns when it sees one and the warning is not there. The same is
+# true of a database moved with `db_path`: the file then lives outside
+# DATA_DIR/db, and postinst keeps the directory holding it instead.
 /etc/9router-go/runtime-version
 /etc/9router-go/sysupgrade-data-dir
 /opt/9router/db

@@ -244,6 +244,7 @@ start_service() {
 	local max_json_body_mb
 	local api_key_secret machine_id_salt
 	local base_url base_host
+	local db_path
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -401,6 +402,16 @@ start_service() {
 		procd_set_param env INITIAL_PASSWORD="$initial_password"
 	fi
 	procd_set_param env DATA_DIR="$data_dir"
+	# The gateway resolves the database through DATABASE_URL first and
+	# DB_PATH second, with DATA_DIR/db/data.sqlite as the default, and it
+	# creates the directory holding the file itself. Empty - the default -
+	# keeps the packaged layout; a value here is the only way to keep the
+	# database off flash, on a USB mount, and postinst names the directory
+	# holding it to sysupgrade so a "keep settings" flash does not discard it.
+	config_get db_path main db_path ''
+	if [ -n "$db_path" ]; then
+		procd_set_param env DB_PATH="$db_path"
+	fi
 	procd_set_param env PORT="$port"
 	# The LuCI page and 9router-go.config both ship this option, but the read
 	# was missing: every start exported an empty LOG_LEVEL and the gateway

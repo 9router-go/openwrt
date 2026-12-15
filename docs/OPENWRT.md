@@ -155,8 +155,10 @@ reproducible with `9router-go-backup save`. The drop-in is static, so a custom
 `/etc/sysupgrade.conf`; when that file is absent on a minimal image, postinst
 warns with the two lines to add, because without them nothing keeps the
 custom directory. The pair this package added is recorded in
-`/etc/9router-go/sysupgrade-data-dir`, and the next install reconciles it: move
-`data_dir` to another path and the old pair is removed, move it back to the
+`/etc/9router-go/sysupgrade-data-dir` — the `data_dir` it came from, and the
+`db_path` when the database was moved with one — and the next install
+reconciles it: move `data_dir` to another path and the old pair is removed,
+move `db_path` and its keep directory is replaced, move either back to the
 default and both the pair and the record go away. Hand-written lines in
 `/etc/sysupgrade.conf` are never touched. `/tmp` and `/var` are still not preserved, which is why the
 database is not there.
@@ -216,6 +218,8 @@ uci set 9router-go.main.host=''           # empty = all interfaces: the listener
 # refused legal hostname is never mistaken for a value no parser would read,
 # and the every-interface fallback is visible rather than silent.
 uci set 9router-go.main.data_dir='/opt/9router'
+# the database can also be moved on its own: DB_PATH names the file, and postinst keeps the directory holding it (see Database on a USB mount)
+uci set 9router-go.main.db_path=''
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
 uci set 9router-go.main.log_format='text'   # only text/json are exported; anything else keeps the gateway's own default
@@ -637,6 +641,35 @@ and `:` — the same host charset the `host` option carries — so a pasted valu
 with whitespace, a path or any other byte exports nothing and leaves a line
 in the log naming it, rather than being handed to the gateway as a redirect
 origin it cannot use. Empty (the default) leaves `BASE_URL` unset.
+
+## Database on a USB mount
+
+```sh
+uci set 9router-go.main.db_path='/mnt/sda1/9router/data.sqlite'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway resolves the database through `DATABASE_URL` and then `DB_PATH`,
+with `DATA_DIR/db/data.sqlite` as the default, and it creates the directory
+holding the file itself. `db_path ''` (the default) exports nothing and the
+packaged layout stands; a value is exported as `DB_PATH` and is the only way
+to keep the database off flash when the router's own storage is too small.
+
+The keep set follows the file. `9router-go.keep.d` is static and names the
+default `/opt/9router/db`, so postinst appends the directory holding
+`db_path` to `/etc/sysupgrade.conf` beside the uploads directory, and the pair
+it wrote is recorded in `/etc/9router-go/sysupgrade-data-dir`. Moving
+`db_path` replaces the recorded directory on the next install; clearing the
+option removes the entry and the record, because the keep.d drop-in covers
+the default path again. The uploads directory is not appended when it is the
+default one the drop-in already names.
+
+A `db_path` with no directory of its own — a bare name, or a path with no
+second slash — leaves the keep pair at the default: sysupgrade keeps
+directories, and there is nothing worth naming for a file at the root or
+relative to the working directory. Set `data_dir` instead if the whole state
+should move.
 
 ## Backup before a flash
 
