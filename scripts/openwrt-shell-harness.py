@@ -2628,11 +2628,14 @@ def main():
         # never exists). The stop/start rewrite is recorded rather than
         # replaced with `true`: the restart-after-copy line it stands for has
         # no other observable, and the redirections are part of the match
-        # because the replacement appends to its own log.
+        # because the replacement appends to its own log. The `|| true` is
+        # optional: start_service now checks the init's status and only the
+        # stop helper still carries the `|| true`, so the start match must
+        # not require it.
         def retarget_helper(text):
             text = text.replace("/var/run/9router-go.pid", sh_path(pidfile))
             text = text.replace("/etc/9router-go", sh_path(state_dir))
-            text = re.sub(r"/etc/init\.d/9router-go\s+(stop|start)\s*>/dev/null\s*2>&1\s*\|\|\s*true",
+            text = re.sub(r"/etc/init\.d/9router-go\s+(stop|start)\s*>/dev/null\s*2>&1(?:\s*\|\|\s*true)?",
                           "printf '%s\\\\n' '\\1' >> \"${BK_INITD_LOG:-/dev/null}\"", text)
             text = retarget(text)
             return text
@@ -2666,6 +2669,42 @@ def main():
         case("a live pid restarts the gateway after the copy",
              "start" in calls,
              "init.d calls: %r" % (calls.strip(),))
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
+        # 8b. stop_service asks procd for a SIGTERM and the gateway's handler
+        # drains: it can still have SQLite open for writes when the copy
+        # starts - the exact half-written page the script's header says the
+        # stop exists to prevent. An init stub whose stop leaves a live pid
+        # for 3s must delay the cp until that pid is gone; the restart is
+        # then confirmed, and a gateway that never came back up is a loud
+        # failure instead of "saved ..." printed over a gateway left down.
+        drain_writer = os.path.join(tmp, "drain-spawn.sh")
+        write(drain_writer,
+              "#!/bin/sh\nsleep 3 &\necho $! > %s\n" % sh_path(pidfile),
+              0o755)
+        # The writer exits immediately, so the draining sleep is orphaned and
+        # reaped by pid 1: a child this process has not wait()ed on stays a
+        # zombie, and kill -0 answers true for a zombie. The writer is spawned
+        # without capture, because run()'s pipes make it block on the orphan's
+        # inherited fd until the sleep's natural death.
+        subprocess.Popen([sh, drain_writer])
+        time.sleep(0.3)
+        if os.path.exists(bk_log):
+            os.remove(bk_log)
+        env_bk2 = dict(helper_env)
+        env_bk2["BK_INITD_LOG"] = bk_log
+        started = time.time()
+        r = run([sh, bk_path, "save", out], env_bk2, cwd=tmp)
+        elapsed = time.time() - started
+        calls = open(bk_log).read() if os.path.exists(bk_log) else ""
+        case("a stop that leaves a draining pid delays the copy until it exits",
+             elapsed >= 2.5 and os.path.exists(out)
+             and "stop" in calls and "start" in calls,
+             "elapsed: %.1fs, out: %r, calls: %r" % (
+                 elapsed, os.path.exists(out), calls.strip()))
+        case("a gateway that did not come back up is a loud failure, not silence",
+             r.returncode != 0 and "did not come back up" in r.stderr,
+             "rc: %s, stderr: %r" % (r.returncode, r.stderr[-200:]))
         if os.path.exists(pidfile):
             os.remove(pidfile)
         # 8a. one copy at a time. Three entry points reach copy_state — the cron
