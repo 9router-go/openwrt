@@ -4611,7 +4611,11 @@ def main():
         # same value a failed init script produces.
         ctrl_lua = os.path.join(
             src, "luci-app-9router-go/luasrc/controller/9router-go.lua")
-        if os.path.exists(ctrl_lua):
+        if not lua:
+            print("SKIP: no Lua interpreter on PATH (luci controller cases)")
+        elif not os.path.exists(ctrl_lua):
+            print("SKIP: no packaged controller at %s" % ctrl_lua)
+        else:
             ctrl_stub = os.path.join(tmp, "luci-ctrl-stub.lua")
             write(ctrl_stub, LUCI_CTRL_STUB, 0o644)
 
