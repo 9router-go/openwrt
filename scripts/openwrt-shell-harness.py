@@ -438,6 +438,45 @@ ctrl.service_action()
 io.write("BODY|", written, "\n")
 io.write("CMDS|", table.concat(commands, "@"), "\n")
 '''
+# Stub LuCI environment for the shipped overview template. The template's
+# own preamble runs unmodified against it and prints the address the
+# dashboard link is built from, so what the cases assert is the shipped
+# text rather than a reimplementation of its logic. The pid file and the
+# version record the template reads answer nothing here, which leaves the
+# address decision the only thing the preamble exercises.
+LUCI_VIEW_STUB = r'''local fs_stub = {}
+function fs_stub.readfile(path) return nil end
+function fs_stub.access(path) return false end
+package.preload["nixio.fs"] = function() return fs_stub end
+
+local uci_stub = {}
+uci_stub.cursor = function()
+	return {
+		get = function(self, config, section, option)
+			local names = {
+				port = "LUCI_OPT_PORT",
+				host = "LUCI_OPT_HOST",
+				data_dir = "LUCI_OPT_DATA_DIR",
+			}
+			local v = os.getenv(names[option] or "")
+			if v and v ~= "" then return v end
+			return nil
+		end,
+	}
+end
+package.preload["luci.model.uci"] = function() return uci_stub end
+
+local http_stub = {}
+http_stub.getenv = function(name)
+	return os.getenv(name) or nil
+end
+package.preload["luci.http"] = function() return http_stub end
+
+function url(...) return "/cgi-bin/luci/admin/services/9router-go/action" end
+function translate(s) return s end
+
+dofile(arg[1])
+'''
 
 
 def write(path, text, mode=0o755):
@@ -4426,6 +4465,96 @@ def main():
                      "stored=%r error=%r uci=%r parse=%r" % (
                          f.get("STORED"), f.get("ERROR"), f.get("UCI"),
                          f.get("PARSE")))
+            # 5h. the overview template's dashboard link has to name the
+            # address the gateway is bound to, not the one the browser
+            # happened to reach LuCI on: with host='127.0.0.1' (the
+            # documented LAN-off setting) the old link pointed a LAN browser
+            # at a port bound to loopback, and an IPv6 bind was emitted
+            # unbracketed ("http://2001:db8::1:20130/"), an address no
+            # browser resolves. The shipped template is executed, not
+            # reimplemented: its own preamble runs against a stub LuCI
+            # environment and prints the address the link is built from, so
+            # what the case asserts is the shipped text.
+            overview = os.path.join(
+                src, "luci-app-9router-go/luasrc/view/9router-go/overview.htm")
+            overview_text = open(overview).read()
+            case("the overview template reads the host option",
+                 'uci:get("9router-go", "main", "host")' in overview_text,
+                 "the template never reads 9router-go.main.host")
+            # The anchor is gated, not just re-aimed: the loopback bind is
+            # the case where no link can be followed from a LAN browser, and
+            # the pin below is what stops the gate from being dropped again.
+            case("the overview template gates the dashboard link on the bind",
+                 "<% if show_link then %>" in overview_text
+                 and "pcdata(hostname)" in overview_text
+                 and "<%= hostname %>" not in overview_text,
+                 "the anchor is unconditional, or renders hostname unescaped")
+            # The preamble is the text between the file's first `<%` and
+            # its `%>`, with the leading `<%#...-%>` comment block dropped
+            # first: it is a plain run of Lua statements, so a stub that
+            # provides the modules it requires is all a render needs.
+            chunk = overview_text.split("-%>", 1)[1].split("%>", 1)[0]
+            chunk = chunk.split("<%", 1)[1]
+            # The preamble's own terminator is `-%>`, so the split on `%>`
+            # leaves its trailing hyphen behind: a bare `-` is not Lua.
+            chunk = chunk.strip()
+            if chunk.endswith("-"):
+                chunk = chunk[:-1]
+            view_preamble = os.path.join(tmp, "overview-preamble.lua")
+            # The probe is appended to the chunk rather than printed after
+            # it: dofile's chunk cannot see a `local` of another chunk, and
+            # the address the template decides is a local. One statement,
+            # and everything above it is the shipped text.
+            write(view_preamble,
+                  chunk + '\nio.write(hostname or "")\nio.write("\\n")\n')
+            view_stub = os.path.join(tmp, "luci-view-stub.lua")
+            write(view_stub, LUCI_VIEW_STUB, 0o644)
+
+            def view_dash(port, host, server_name):
+                # The pid file and the version record do not exist here, so
+                # the template's liveness probe and version badge both stay
+                # silent and the address decision is all that is exercised.
+                e = dict(env)
+                e["LUCI_OPT_PORT"] = port
+                e["LUCI_OPT_HOST"] = host
+                e["SERVER_NAME"] = server_name
+                e.pop("HTTP_HOST", None)
+                r = run([lua, view_stub, view_preamble], e, cwd=tmp)
+                return (r.stdout or "").strip(), r
+
+            # (host option, SERVER_NAME, port option, the link's host part)
+            for host, server_name, port, want in (
+                # every interface: the address LuCI was reached on is one
+                # the gateway listens on too, so it stays
+                ("", "192.168.1.1", "20130", "192.168.1.1"),
+                ("::", "192.168.1.1", "20130", "192.168.1.1"),
+                ("0.0.0.0", "192.168.1.1", "20130", "192.168.1.1"),
+                ("", "router.lan:8080", "20130", "router.lan"),
+                # a loopback bind is deliberately off the LAN: no browser on
+                # another address can follow the link, so there is none
+                ("127.0.0.1", "192.168.1.1", "20130", ""),
+                ("::1", "192.168.1.1", "20130", ""),
+                # an IPv6 literal needs its brackets: the unbracketed
+                # spelling is one address a browser cannot parse
+                ("2001:db8::1", "192.168.1.1", "20130", "[2001:db8::1]"),
+                ("::ffff:192.168.1.1", "192.168.1.1", "20130",
+                 "[::ffff:192.168.1.1]"),
+                # a bind an operator chose: the link is that address
+                ("192.168.1.10", "192.168.1.1", "20130", "192.168.1.10"),
+                ("gateway.lan", "192.168.1.1", "20131", "gateway.lan"),
+                # the port the option names, not the packaged default
+                ("", "192.168.1.1", "20131", "192.168.1.1"),
+            ):
+                got, r = view_dash(port, host, server_name)
+                case("the dashboard link for host %r follows the bind (%s)"
+                     % (host or "none", port), got == want,
+                     "link host: %r, rc %d, stderr %r" % (
+                         got, r.returncode, (r.stderr or "")[-200:]))
+                case("the dashboard link for host %r leaves stderr clean"
+                     % (host or "none",), r.returncode == 0
+                     and r.stderr.strip() == "",
+                     "rc %d, stderr %r" % (r.returncode,
+                                           (r.stderr or "")[-200:]))
 
             # The numeric fields carry only datatype uinteger, which starts
             # at 0 and stops nowhere, while every reader clamps: the init

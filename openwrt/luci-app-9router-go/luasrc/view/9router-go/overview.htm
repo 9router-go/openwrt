@@ -45,6 +45,31 @@ local hostname = http.getenv("SERVER_NAME") or http.getenv("HTTP_HOST") or ""
 hostname = (hostname:gsub(":%d+$", ""))
 if not hostname:match("^[%w_%.%-%[%]:]+$") then hostname = "" end
 
+-- The link has to name the address the gateway is bound to, not the one the
+-- browser happened to reach LuCI on, so the option is read here beside port
+-- and data_dir, which the page already read from it. Two spellings of `host`
+-- make a SERVER_NAME-built link wrong: a loopback bind ('127.0.0.1', '::1',
+-- the documented LAN-off setting) leaves a LAN browser following a link to a
+-- port nothing there answers, and an IPv6 literal emitted unbracketed
+-- ("http://2001:db8::1:20130/") is one address no browser resolves. An empty
+-- host - and every-interface spellings - leave SERVER_NAME the right answer,
+-- because the gateway listens on that address too. The anchor below is
+-- gated on show_link so a bind this browser cannot reach renders a note
+-- instead of a dead href.
+local host = uci:get("9router-go", "main", "host") or ""
+local show_link = true
+if host == "" or host == "0.0.0.0" or host == "::" then
+	show_link = (hostname ~= "")
+elseif host == "127.0.0.1" or host == "::1" then
+	show_link = false
+	hostname = ""
+elseif host:find(":") then
+	-- An IPv6 literal: the brackets are the only form a browser parses.
+	hostname = "[" .. host .. "]"
+else
+	hostname = host
+end
+
 local action_url = url("admin", "services", "9router-go", "action")
 local ver = fs.readfile("/etc/9router-go/runtime-version")
 if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
@@ -95,8 +120,13 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 		</span>
 		<% if pid then %><code style="margin-left:1em">PID <%= pid %></code><% end %>
 		<% if ver then %><code style="margin-left:1em">v<%= ver %></code><% end %>
-		<a style="margin-left:1.5em" href="http://<%= pcdata(hostname) %>:<%= port %>/"
+		<% if show_link then %><a style="margin-left:1.5em"
+			href="http://<%= pcdata(hostname) %>:<%= port %>/"
 			target="_blank" rel="noopener"><%:Open dashboard%></a>
+		<% else %><span style="margin-left:1.5em">Dashboard bound to
+			<code><%= pcdata(host == "" and "every address" or host) %></code>;
+			no link from this address</span>
+		<% end %>
 	</div>
 </div>
 
