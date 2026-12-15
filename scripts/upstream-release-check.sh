@@ -218,8 +218,15 @@ echo "stable:       upstream v${STABLE_VERSION:-none}, $MANIFEST_FILE $MANIFEST$
 echo "experimental: upstream v${EXP_VERSION:-none}, $PACKAGED_FILE $PACKAGED$exp_suffix"
 
 TRACKER_REPO="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
+# Search by title, never window the list: `--limit 100` returns the NEWEST 100
+# open issues, and the tracker is the oldest by construction, so past 100 open
+# issues it falls outside the window, EXISTING comes back empty and the job opens
+# a second "Upstream release available" issue - the duplicate the "One tracker
+# at a time" comment above claims cannot happen. GitHub's own search is not
+# bounded that way, and the jq filter below still applies the prefix on top.
 EXISTING="$(
-	gh issue list --repo "$TRACKER_REPO" --state open --limit 100 \
+	gh issue list --repo "$TRACKER_REPO" --state open \
+		--search "$TRACKER_PREFIX in:title" \
 		--json number,title --jq ".[] | select(.title | startswith(\"$TRACKER_PREFIX\")) | .number" |
 		head -1
 )"
