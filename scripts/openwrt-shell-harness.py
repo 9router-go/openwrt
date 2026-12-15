@@ -3720,6 +3720,75 @@ def main():
                  and f.get("UCI") == "2001:db8::1",
                  "stored=%r parse=%r" % (f.get("STORED"), f.get("PARSE")))
 
+            # data_dir is the one option every consumer resolves verbatim,
+            # with the empty string as the runtime's own spelling for the
+            # default: the init script's `case` maps it to /opt/9router, and
+            # so do postinst, prerm, the backup helper and the launcher. The
+            # field accepted anything, so a relative path stored, postinst's
+            # `mkdir -p` ran it relative to '/', the keep-set pair named a
+            # path sysupgrade cannot use, and the page showed a directory
+            # that means nothing. The page must refuse what the runtime
+            # cannot use, the way the host field beside it does.
+            for spelling, expected in [
+                ("/opt/9router", "/opt/9router"),
+                ("/mnt/sda1/9router", "/mnt/sda1/9router"),
+                ("/mnt/usb/9router-data", "/mnt/usb/9router-data"),
+                # the runtime resolves these relative to '/': the service
+                # mkdirs /db, postinst mkdirs /bin, and the keep set names a
+                # path sysupgrade cannot reach
+                ("opt/9router", None),
+                ("data", None),
+                ("./data", None),
+                # a leading or trailing space is a different directory to
+                # every reader, and mkdir -p creates both spellings
+                (" /opt/9router", None),
+                ("/opt/9router ", None),
+                ("/opt/9 router", None),
+                ("/opt/9router\tdb", None),
+                # the shell's own spelling, which no reader expands
+                ("~/9router", None),
+            ]:
+                f = cbi_round("data_dir", spelling)
+                label = "luci data_dir %r" % (spelling,)
+                if f.get("PARSE"):
+                    case(label, False, "the CBI tree does not parse: %s"
+                         % f["PARSE"])
+                elif expected is None:
+                    case(label, f.get("STORED") == "-" and
+                         f.get("ERROR") != "-",
+                         "stored=%r error=%r" % (f.get("STORED"),
+                                                 f.get("ERROR")))
+                else:
+                    case(label, f.get("STORED") == expected and
+                         f.get("ERROR") == "-" and f.get("UCI") == expected,
+                         "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                        f.get("ERROR"), f.get("UCI")))
+
+            # A refused submission must not disturb what is stored: a typo
+            # beside a good directory cannot drop it silently, or the next
+            # Save moves the gateway back to the default.
+            f = cbi_round("data_dir", "data", uci="/mnt/sda1/9router")
+            case("luci data_dir keeps the stored directory when the "
+                 "submission is refused",
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "/mnt/sda1/9router",
+                 "stored=%r error=%r uci=%r" % (f.get("STORED"), f.get("ERROR"),
+                                                f.get("UCI")))
+
+            # The empty submission is the runtime's spelling for the default,
+            # so the field has to be able to reach that state.
+            for label, kw in [
+                ("an empty submission", {}),
+                ("write with no value", {"dual": True}),
+            ]:
+                f = cbi_round("data_dir", "", uci="/mnt/sda1/9router", **kw)
+                case("luci data_dir %s clears the stored option" % label,
+                     f.get("STORED") == "-" and f.get("ERROR") == "-"
+                     and f.get("UCI") == "-" and not f.get("PARSE"),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
+
             # The numeric fields carry only datatype uinteger, which starts
             # at 0 and stops nowhere, while every reader clamps: the init
             # script drops an interval above five digits back to 0, clamps
