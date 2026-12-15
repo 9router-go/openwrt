@@ -445,6 +445,88 @@ io.write("CMDS|", table.concat(commands, "@"), "\n")
 '''
 
 
+LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped controller and drives
+-- service_action with a canned os.execute status and helper output, printing
+-- the JSON the endpoint writes. The shipped controller text runs as-is.
+--
+--   lua5.1 stub.lua controller.lua <action> <rc> [helper-output] [pid]
+--
+-- os.execute answers <rc>, which is Lua 5.1's raw system() status: a command
+-- that exited 1 answers 256. The backup helper's captured output file answers
+-- [helper-output], and the pid file answers [pid] when one is given. Those
+-- are the whole input the page's badge reads, so they are what the stub
+-- varies.
+-- module() is the chunk's own call. The stub has already built the module
+-- table and set it as the chunk's environment, so the call is a no-op; on a
+-- 5.2+ interpreter there is no module() to call at all.
+local action = arg[2]
+local rc = tonumber(arg[3]) or 0
+local helper_out = arg[4] or ""
+local pidfile_out = arg[5] or ""
+
+local commands = {}
+local written = ""
+
+os.execute = function(cmd)
+	commands[#commands + 1] = cmd
+	return rc
+end
+
+local fs = {}
+fs.access = function(path) return true end
+fs.readfile = function(path)
+	if path == "/tmp/9router-go-backup.out" then
+		return helper_out ~= "" and helper_out or nil
+	end
+	if path == "/var/run/9router-go.pid" then
+		return pidfile_out ~= "" and (pidfile_out .. "\n") or nil
+	end
+	return nil
+end
+fs.unlink = function(path) end
+package.preload["nixio.fs"] = function() return fs end
+
+luci = {http = {}}
+luci.http.formvalue = function() return action end
+luci.http.status = function() end
+luci.http.prepare_content = function() end
+luci.http.write = function(s) written = written .. s end
+
+module = function() end
+
+local name = "luci.controller.9router-go"
+local m = setmetatable({}, {__index = _G})
+package.loaded[name] = m
+
+local path = arg[1]
+local fh = io.open(path, "r")
+if not fh then
+	io.write("PARSE|cannot read ", path, "\n")
+	os.exit(0)
+end
+local text = fh:read("*a")
+fh:close()
+
+local f
+if _VERSION == "Lua 5.1" then
+	f = assert(loadstring(text, path))
+	setfenv(f, m)
+else
+	f = assert(load(text, path, "t", m))
+end
+f()
+
+local ctrl = package.loaded[name]
+if type(ctrl) ~= "table" or type(ctrl.service_action) ~= "function" then
+	io.write("PARSE|the controller defines no service_action\n")
+	os.exit(0)
+end
+ctrl.service_action()
+io.write("BODY|", written, "\n")
+io.write("CMDS|", table.concat(commands, "@"), "\n")
+'''
+
+
 def write(path, text, mode=0o755):
     with open(path, "w", newline="\n") as fh:
         fh.write(text)
@@ -4677,6 +4759,76 @@ def main():
                  "fails and a pid file is left",
                  '"ok":false' in (f.get("BODY") or "")
                  and '"pid":"4242"' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+
+        # 5e. the LuCI controller's service endpoint, and the backup button's
+        # answer. run_backup maps the helper's exit status to ok:, and the
+        # helper's lock refusal is a deliberate exit 0: it backs off quietly
+        # so cron says nothing, and reports the refusal in its output instead
+        # of a code. The page colours any non-empty message green beside the
+        # status badge, so a backup that did NOT run was reported as a
+        # successful one. The stub loads the shipped controller text and
+        # answers with the two values a real run produces — the helper's
+        # exit status and its captured output.
+        ctrl_lua = os.path.join(
+            src, "luci-app-9router-go/luasrc/controller/9router-go.lua")
+        if os.path.exists(ctrl_lua):
+            ctrl_stub = os.path.join(tmp, "luci-ctrl-stub.lua")
+            write(ctrl_stub, LUCI_CTRL_STUB, 0o644)
+
+            def ctrl_round(action, rc, helper_out=None, pid=None):
+                # The stub reads its canned values positionally, so both
+                # optional ones are passed in order: an absent helper output
+                # is the empty string, which the stub answers as "no file".
+                argv = [action, str(rc), helper_out or ""]
+                if pid is not None:
+                    argv.append(str(pid))
+                r = run([lua, ctrl_stub, ctrl_lua] + argv, dict(env), cwd=tmp)
+                if r.returncode != 0:
+                    return {"PARSE": "exit %d: %r" % (
+                        r.returncode, (r.stderr or "")[-200:])}
+                fields = {}
+                for line in (r.stdout or "").splitlines():
+                    if "|" in line:
+                        k, _, v = line.partition("|")
+                        fields[k] = v
+                return fields
+
+            busy = ("9router-go-backup: another backup is running "
+                    "(pid 4242), not starting")
+            f = ctrl_round("backup", 0, busy)
+            resp = f.get("BODY")
+            case("luci backup answers ok:false when the lock refuses",
+                 resp is not None and '"ok":false' in resp
+                 and '"action":"backup"' in resp
+                 and '"error":"9router-go-backup: another backup is running '
+                 '(pid 4242), not starting"' in resp
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (resp, f.get("PARSE")))
+            # The other documented refusal: a lock whose holder has not
+            # written its pid yet. Same exit-0 shape, same demotion.
+            starting = ("9router-go-backup: another backup is starting "
+                        "(no pid recorded), not starting")
+            f = ctrl_round("backup", 0, starting)
+            case("luci backup answers ok:false when the lock has no pid yet",
+                 '"ok":false' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # The control half: a backup that ran still answers ok:true, so
+            # the demotion did not turn every backup red.
+            saved = "/opt/9router-backups/9router-1.9.18.tar.gz"
+            f = ctrl_round("backup", 0, saved)
+            case("luci backup answers ok:true with the saved path",
+                 '"ok":true' in (f.get("BODY") or "")
+                 and ('"message":"%s"' % saved) in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # And a helper that failed still answers ok:false, whatever its
+            # output says.
+            f = ctrl_round("backup", 256, "9router-go-backup: cannot copy the db")
+            case("luci backup answers ok:false when the helper fails",
+                 '"ok":false' in (f.get("BODY") or "")
                  and not f.get("PARSE"),
                  "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
 
