@@ -299,22 +299,33 @@ do_restore() {
 	# against, one command later, in the direction an operator is most likely to
 	# take after a bad restore.
 	if [ -f "$db" ]; then
+		# Copy first, rotate on success. The rotation used to run before the
+		# copy: <db>.before-restore.1 was deleted, <db>.before-restore renamed
+		# to .1, and only then did the copy to <db>.before-restore run. A copy
+		# that failed (a full disk) left the restore not applied and both undo
+		# generations already destroyed - the operator who restored the wrong
+		# backup and then hit a full disk lost the only way back. The staged
+		# .new name is what fails now, exactly the way the restore's own staged
+		# .tmp fails in the copy above.
+		if ! cp -f "$db" "$db.before-restore.new"; then
+			[ "$was_running" -eq 1 ] && start_service
+			rm -f "$db.tmp" "$db.before-restore.new"
+			echo "9router-go-backup: could not keep the previous database, restore from $in not applied" >&2
+			exit 1
+		fi
+		if [ -f "$db-wal" ]; then
+			if ! cp -f "$db-wal" "$db.before-restore.new-wal"; then
+				rm -f "$db.before-restore.new-wal"
+				echo "9router-go-backup: could not keep the previous database's WAL, the undo restores only checkpointed writes" >&2
+			fi
+		fi
 		[ -f "$db.before-restore.1" ] && rm -f "$db.before-restore.1" "$db.before-restore.1-wal"
 		if [ -f "$db.before-restore" ]; then
 			mv -f "$db.before-restore" "$db.before-restore.1"
 			[ -f "$db.before-restore-wal" ] && mv -f "$db.before-restore-wal" "$db.before-restore.1-wal"
 		fi
-		if ! cp -f "$db" "$db.before-restore"; then
-			[ "$was_running" -eq 1 ] && start_service
-			rm -f "$db.tmp"
-			echo "9router-go-backup: could not keep the previous database, restore from $in not applied" >&2
-			exit 1
-		fi
-		if [ -f "$db-wal" ]; then
-			if ! cp -f "$db-wal" "$db.before-restore-wal"; then
-				echo "9router-go-backup: could not keep the previous database's WAL, the undo restores only checkpointed writes" >&2
-			fi
-		fi
+		mv -f "$db.before-restore.new" "$db.before-restore"
+		[ -f "$db.before-restore.new-wal" ] && mv -f "$db.before-restore.new-wal" "$db.before-restore-wal"
 	fi
 	# SQLite replays any -wal file it finds beside the database it opens. One
 	# belonging to the database being replaced must not survive into the
