@@ -2296,3 +2296,81 @@ func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
 	}
 
 }
+
+// TestIndexWriteFailureLeavesThePairByteIdentical pins the atomic pair. The
+// two index files were written one after the other in place, so a failure on
+// the second left Packages.gz describing the previous build beside the new
+// plain index - opkg reads the .gz, sees no update, and a feed that has one
+// appears to have none. The writeFile hook fails on the second call, which is
+// the mid-write failure, and the pair that was already on disk must come back
+// byte for byte.
+func TestIndexWriteFailureLeavesThePairByteIdentical(t *testing.T) {
+	// The failing write carries DIFFERENT bytes from the pair already on disk:
+	// it is the next version's index, which is the only way a half-replaced
+	// pair is visible - an identical write would leave both files equal
+	// whether or not they were replaced.
+	older := []builtPkg{{
+		meta: pkgMeta{Name: "9router-go", Version: "1.9.14", Arch: "x86_64", Section: "net", Description: "x"},
+		file: "9router-go_1.9.14_x86_64.ipk",
+		size: 42,
+		sum:  strings.Repeat("a", 64),
+	}}
+	newer := []builtPkg{{
+		meta: pkgMeta{Name: "9router-go", Version: "1.9.15", Arch: "x86_64", Section: "net", Description: "x"},
+		file: "9router-go_1.9.15_x86_64.ipk",
+		size: 43,
+		sum:  strings.Repeat("b", 64),
+	}}
+	dir := t.TempDir()
+	if err := writeIndex(dir, older, ""); err != nil {
+		t.Fatalf("writeIndex: %v", err)
+	}
+	before := make(map[string][]byte)
+	for _, name := range []string{"Packages", "Packages.gz"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		before[name] = raw
+	}
+
+	real := writeFile
+	defer func() { writeFile = real }()
+	calls := 0
+	writeFile = func(name string, data []byte, perm os.FileMode) error {
+		calls++
+		if calls == 2 {
+			return errors.New("simulated failure on the second index file")
+		}
+		return real(name, data, perm)
+	}
+	err := writeIndex(dir, newer, "")
+	if err == nil {
+		t.Fatal("writeIndex succeeded with the second write failing; the test hook did not fire")
+	}
+	if calls != 2 {
+		t.Errorf("writeIndex made %d writes, want 2 (one per index file)", calls)
+	}
+	for _, name := range []string{"Packages", "Packages.gz"} {
+		after, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s after the failure: %v", name, err)
+		}
+		if !bytes.Equal(after, before[name]) {
+			t.Errorf("%s changed after a failed index write (%d bytes now, %d before): "+
+				"a half-replaced pair is a feed that has an update opkg cannot see",
+				name, len(after), len(before))
+		}
+		if strings.Contains(string(after), "1.9.15") {
+			t.Errorf("%s carries the newer version the failed write was staging:\n%s",
+				name, after)
+		}
+	}
+	// No staged half of the pair may survive: a leftover .tmp beside a feed is
+	// what makes the next reader wonder which file is the index.
+	for _, name := range []string{"Packages.tmp", "Packages.gz.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s survived the failed write", name)
+		}
+	}
+}

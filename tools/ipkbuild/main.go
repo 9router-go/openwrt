@@ -738,11 +738,27 @@ func writeIndex(dir string, pkgs []builtPkg, baseURL string) error {
 		b.WriteString(p.meta.stanza(filename, p.size, p.sum))
 	}
 	idx := []byte(b.String())
-	if err := os.WriteFile(filepath.Join(dir, "Packages"), idx, 0o644); err != nil {
+	// Both files are staged beside their destination and renamed only after
+	// both writes succeeded. Written one after the other in place, a failure
+	// on the second leaves Packages.gz describing the previous build beside
+	// the new plain index: opkg reads the .gz, sees no update, and a feed that
+	// has one appears to have none - the failure the equality assertion in the
+	// test names, which only ever ran on the happy path.
+	plain := filepath.Join(dir, "Packages")
+	gz := filepath.Join(dir, "Packages.gz")
+	if err := writeFile(plain+".tmp", idx, 0o644); err != nil {
 		return fmt.Errorf("write Packages: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Packages.gz"), gzipBytes(idx), 0o644); err != nil {
+	if err := writeFile(gz+".tmp", gzipBytes(idx), 0o644); err != nil {
+		os.Remove(plain + ".tmp")
 		return fmt.Errorf("write Packages.gz: %w", err)
+	}
+	if err := os.Rename(plain+".tmp", plain); err != nil {
+		os.Remove(gz + ".tmp")
+		return fmt.Errorf("replace Packages: %w", err)
+	}
+	if err := os.Rename(gz+".tmp", gz); err != nil {
+		return fmt.Errorf("replace Packages.gz: %w", err)
 	}
 	return nil
 }
@@ -836,6 +852,11 @@ type ipkMember struct {
 	name string
 	data []byte
 }
+
+// writeFile is the seam the index test drives: every index write goes through
+// it, so a failure on the second of the pair can be simulated and the previous
+// pair proven untouched.
+var writeFile = os.WriteFile
 
 // writeIpk encodes the package container OpenWrt's opkg actually reads: a
 // gzip'd tar holding debian-binary, control.tar.gz and data.tar.gz, members
