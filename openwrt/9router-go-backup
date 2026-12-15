@@ -32,6 +32,16 @@ BACKUP_DIR="$STATE_DIR/backup"
 DEFAULT_FILE="$BACKUP_DIR/data.sqlite"
 PIDFILE=/var/run/9router-go.pid
 
+# do_scheduled writes data-<YYYYMMDD-HHMM>.sqlite, so the rotation names the
+# stamp digit by digit instead of every data-*.sqlite in $BACKUP_DIR: an
+# operator's own save placed beside the scheduled copies (an annual
+# data-1999-annual.sqlite, say) used to match the loose glob, occupy one of the
+# backup_keep slots and be deleted by the rotation. The documented "never
+# pruned" promise only ever covered the default manual target (data.sqlite,
+# which lives outside $BACKUP_DIR); a save inside $BACKUP_DIR is the same
+# promise, and this glob is what keeps it.
+SCHEDULED_STAMP='data-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].sqlite'
+
 # The default is on the read, not after it. `set -e` is active here, so a
 # failing `uci -q get` — which is what the real command answers when the
 # option or the config file is absent — aborts at the assignment and the
@@ -237,7 +247,7 @@ do_prune() {
 	fi
 	if [ "$keep" -lt 1 ]; then keep=1; fi
 	total=0
-	for f in "$BACKUP_DIR"/data-*.sqlite; do
+	for f in "$BACKUP_DIR"/$SCHEDULED_STAMP; do
 		[ -f "$f" ] || continue
 		total=$((total + 1))
 	done
@@ -248,7 +258,7 @@ do_prune() {
 	fi
 	i=0
 	removed=0
-	for f in "$BACKUP_DIR"/data-*.sqlite; do
+	for f in "$BACKUP_DIR"/$SCHEDULED_STAMP; do
 		[ -f "$f" ] || continue
 		i=$((i + 1))
 		if [ "$i" -le "$extra" ]; then
@@ -301,7 +311,7 @@ do_restore() {
 	# and `.before-restore.1` the one before it; anything older is dropped,
 	# since every generation is the size of the database and a router's flash is
 	# the constraint. The names cannot collide with do_prune's glob: that one
-	# walks $BACKUP_DIR/data-*.sqlite, not the db directory.
+	# walks $BACKUP_DIR/$SCHEDULED_STAMP, not the db directory.
 	#
 	# The undo carries the WAL that sat beside the database it is undoing. It was
 	# left behind before, so the undo restored a database whose uncheckpointed

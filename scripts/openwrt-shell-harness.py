@@ -3069,6 +3069,33 @@ def main():
             case("an oversized backup_keep (%s) leaves stderr clean" % btime,
                  r.stderr.strip() == "",
                  "stderr: %r" % (r.stderr[-200:],))
+        # 8e''. the rotation can only name the stamp do_scheduled writes. The
+        # data-*.sqlite glob also matched an operator's own save inside
+        # $BACKUP_DIR - an annual data-1999-annual.sqlite, a keep-forever copy
+        # - which then took one of the backup_keep slots and was deleted by the
+        # rotation, the opposite of the documented "never pruned" promise. The
+        # promise only ever covered the default manual target (data.sqlite,
+        # which lives outside $BACKUP_DIR); a save beside the scheduled copies
+        # is the same promise, so the glob names the fixed-width stamp instead.
+        set_uci_option("backup_keep", "7")
+        for name in os.listdir(backup_dir):
+            if name.startswith("data-"):
+                os.remove(os.path.join(backup_dir, name))
+        for day in range(1, 9):
+            write(os.path.join(backup_dir, "data-2020020%d-0300.sqlite" % day),
+                  "copy-%d\n" % day, 0o644)
+        for name in ("data-1999-annual.sqlite", "data-keep-forever.sqlite"):
+            write(os.path.join(backup_dir, name),
+                  "operator-%s\n" % name, 0o644)
+        run([sh, bk_path, "prune"], helper_env, cwd=tmp)
+        left = sorted(os.listdir(backup_dir))
+        scheduled = [f for f in left
+                     if re.match(r"data-[0-9]{8}-[0-9]{4}\.sqlite$", f)]
+        case("an operator save inside the backup dir survives the rotation",
+             "data-1999-annual.sqlite" in left
+             and "data-keep-forever.sqlite" in left
+             and len(scheduled) == 7,
+             "left: %r" % (left,))
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is
