@@ -73,6 +73,21 @@ if [ ! -f "$gw_ipk" ]; then
 	echo "  make ipk IPK_ARCHES='x86_64=linux-amd64'   # or clean $IPK_DIR" >&2
 	exit 1
 fi
+# The LuCI package is built by the same make the gateway is, and a partial
+# dist dir holding only the gateway is the common shape when one build half
+# failed. Without this guard the run reaches test_version, `kiri cp` fails
+# per release, opkg then fails to install an ipk that was never copied, and
+# the suite ends FAILED with no line naming the missing file or the command
+# that makes it — six releases of errors that name neither artifact.
+if [ ! -f "$luci_ipk" ]; then
+	echo "no luci-app-9router-go_${want}_all.ipk in $IPK_DIR (VERSION names $want)" >&2
+	if ls "$IPK_DIR"/luci-app-9router-go_*_all.ipk >/dev/null 2>&1; then
+		ls -1 "$IPK_DIR"/luci-app-9router-go_*_all.ipk >&2
+	fi
+	echo "a partial dist dir would be tested and reported as PASS:" >&2
+	echo "  make ipk IPK_ARCHES='x86_64=linux-amd64'   # or clean $IPK_DIR" >&2
+	exit 1
+fi
 
 cleanup() {
 	[ "$KEEP" = 1 ] && return 0
@@ -205,13 +220,11 @@ test_version() {
 	check_cmd "a reinstall keeps one cron line" test "$n" = 1
 	check_cmd "a reinstall keeps the gateway up" wait_health "$name"
 
-	if [ -n "$luci_ipk" ]; then
-		"$KIRI" cp "$luci_ipk" "$name:/tmp/luci.ipk" >/dev/null
-		# The rootfs image has no luci-base, so the dependency is forced: this
-		# asserts where the Lua tree lands, not that LuCI is installed.
-		check_cmd "opkg install luci-app-9router-go" "$KIRI" exec "$name" sh -c 'opkg install --force-depends /tmp/luci.ipk >/dev/null 2>&1'
-		check_cmd "luci controller installed" "$KIRI" exec "$name" sh -c 'test -f /usr/lib/lua/luci/controller/9router-go.lua'
-	fi
+	# The rootfs image has no luci-base, so the dependency is forced: this
+	# asserts where the Lua tree lands, not that LuCI is installed.
+	"$KIRI" cp "$luci_ipk" "$name:/tmp/luci.ipk" >/dev/null
+	check_cmd "opkg install luci-app-9router-go" "$KIRI" exec "$name" sh -c 'opkg install --force-depends /tmp/luci.ipk >/dev/null 2>&1'
+	check_cmd "luci controller installed" "$KIRI" exec "$name" sh -c 'test -f /usr/lib/lua/luci/controller/9router-go.lua'
 
 	check_cmd "opkg remove 9router-go" "$KIRI" exec "$name" sh -c 'opkg remove 9router-go >/dev/null 2>&1'
 	check_cmd "removal drops the init script" "$KIRI" exec "$name" sh -c 'test ! -e /etc/init.d/9router-go'

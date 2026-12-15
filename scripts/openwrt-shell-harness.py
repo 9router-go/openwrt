@@ -3939,6 +3939,31 @@ def main():
                  "exit %d, stdout=%r, stderr=%r" % (
                      r.returncode, (r.stdout or "")[-200:],
                      (r.stderr or "")[-200:]))
+
+            # A dist dir holding only the gateway is the shape a half-failed
+            # build leaves, and the suite used to walk straight into it: kiri
+            # cp failed per release, opkg failed on an ipk that was never
+            # copied, and the run ended FAILED with no line naming the
+            # missing artifact or the command that makes it. The guard at
+            # the package pick must name the file, the VERSION it expects
+            # and the make command, and exit 1 before a container is built.
+            ipk_dir2 = os.path.join(tmp, "ipk-partial")
+            os.makedirs(ipk_dir2, exist_ok=True)
+            write(os.path.join(ipk_dir2,
+                               "9router-go_exp.10_x86_64.ipk"), "ipk\n", 0o644)
+            tree2 = os.path.join(tmp, "kiri-tree-partial")
+            os.makedirs(tree2, exist_ok=True)
+            write(os.path.join(tree2, "VERSION"), "exp.10\n", 0o644)
+            r = run([bash, kiri_script, "--ipk-dir", ipk_dir2,
+                     "--versions", "18.06.9"], kiri_env, cwd=tree2)
+            case("kiri suite names a missing luci ipk and exits",
+                 r.returncode == 1
+                 and "no luci-app-9router-go_exp.10_all.ipk" in (r.stderr or "")
+                 and "VERSION names exp.10" in (r.stderr or "")
+                 and "make ipk" in (r.stderr or "")
+                 and "== OpenWrt 18.06.9 ==" not in (r.stdout or ""),
+                 "exit %d, stderr=%r" % (
+                     r.returncode, (r.stderr or "")[-300:]))
         # 10. bump-version.sh must refuse a version that is not newer than
         # VERSION, and must not write anything before the manifest edit is
         # validated. It checked shape only and wrote VERSION first:
