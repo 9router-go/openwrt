@@ -369,10 +369,12 @@ LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped cont
 --   lua5.1 stub.lua controller.lua <action> <rc> [helper-output] [pid]
 --
 -- os.execute answers <rc>, which is Lua 5.1's raw system() status: a command
--- that exited 1 answers 256. The backup helper's captured output file answers
--- [helper-output], and the pid file answers [pid] when one is given. Those
--- are the whole input the page's badge reads, so they are what the stub
--- varies.
+-- that exited 1 answers 256. run_backup does not use it: it io.popen's the
+-- helper with an appended `printf` carrying the status line, so the popen
+-- override answers [helper-output] followed by that line with <rc> as the
+-- status - the exact bytes a real run produces. The pid file answers [pid]
+-- when one is given. Those are the whole input the page's badge reads, so
+-- they are what the stub varies.
 --
 -- module() is the chunk's own call. The stub has already built the module
 -- table and set it as the chunk's environment, so the call is a no-op; on a
@@ -388,6 +390,16 @@ local written = ""
 os.execute = function(cmd)
 	commands[#commands + 1] = cmd
 	return rc
+end
+
+local RC_TAG = "9router-go-backup rc "
+io.popen = function(cmd)
+	commands[#commands + 1] = cmd
+	local body = helper_out ~= "" and (helper_out .. "\n") or ""
+	return {
+		read = function(self, fmt) return body .. RC_TAG .. rc .. "\n" end,
+		close = function(self) end,
+	}
 end
 
 local fs = {}
@@ -445,86 +457,6 @@ io.write("CMDS|", table.concat(commands, "@"), "\n")
 '''
 
 
-LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped controller and drives
--- service_action with a canned os.execute status and helper output, printing
--- the JSON the endpoint writes. The shipped controller text runs as-is.
---
---   lua5.1 stub.lua controller.lua <action> <rc> [helper-output] [pid]
---
--- os.execute answers <rc>, which is Lua 5.1's raw system() status: a command
--- that exited 1 answers 256. The backup helper's captured output file answers
--- [helper-output], and the pid file answers [pid] when one is given. Those
--- are the whole input the page's badge reads, so they are what the stub
--- varies.
--- module() is the chunk's own call. The stub has already built the module
--- table and set it as the chunk's environment, so the call is a no-op; on a
--- 5.2+ interpreter there is no module() to call at all.
-local action = arg[2]
-local rc = tonumber(arg[3]) or 0
-local helper_out = arg[4] or ""
-local pidfile_out = arg[5] or ""
-
-local commands = {}
-local written = ""
-
-os.execute = function(cmd)
-	commands[#commands + 1] = cmd
-	return rc
-end
-
-local fs = {}
-fs.access = function(path) return true end
-fs.readfile = function(path)
-	if path == "/tmp/9router-go-backup.out" then
-		return helper_out ~= "" and helper_out or nil
-	end
-	if path == "/var/run/9router-go.pid" then
-		return pidfile_out ~= "" and (pidfile_out .. "\n") or nil
-	end
-	return nil
-end
-fs.unlink = function(path) end
-package.preload["nixio.fs"] = function() return fs end
-
-luci = {http = {}}
-luci.http.formvalue = function() return action end
-luci.http.status = function() end
-luci.http.prepare_content = function() end
-luci.http.write = function(s) written = written .. s end
-
-module = function() end
-
-local name = "luci.controller.9router-go"
-local m = setmetatable({}, {__index = _G})
-package.loaded[name] = m
-
-local path = arg[1]
-local fh = io.open(path, "r")
-if not fh then
-	io.write("PARSE|cannot read ", path, "\n")
-	os.exit(0)
-end
-local text = fh:read("*a")
-fh:close()
-
-local f
-if _VERSION == "Lua 5.1" then
-	f = assert(loadstring(text, path))
-	setfenv(f, m)
-else
-	f = assert(load(text, path, "t", m))
-end
-f()
-
-local ctrl = package.loaded[name]
-if type(ctrl) ~= "table" or type(ctrl.service_action) ~= "function" then
-	io.write("PARSE|the controller defines no service_action\n")
-	os.exit(0)
-end
-ctrl.service_action()
-io.write("BODY|", written, "\n")
-io.write("CMDS|", table.concat(commands, "@"), "\n")
-'''
 
 
 def write(path, text, mode=0o755):

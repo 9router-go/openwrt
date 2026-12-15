@@ -1,0 +1,1 @@
+- fix(luci): report the lock refusal as a failed backup instead of a successful one — the helper exits 0 when a concurrent backup holds the lock, so the refusal was mapped to `ok:true` and painted green beside the status badge; a backup that did not run now reports as failed.
