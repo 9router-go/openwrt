@@ -1,0 +1,1 @@
+- fix(luci): answer ok:false when the init script's lifecycle action fails — the service endpoint ran `/etc/init.d/9router-go` and dropped its exit status, so a failed start/stop/restart was reported to the page as a success and the badge was painted green.
