@@ -1646,7 +1646,140 @@ func runChecksumScript(t *testing.T, args ...string) (int, string) {
 	return 0, string(out)
 }
 
-// sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
+// The watcher keeps ONE tracker issue. Its lookup was
+// `gh issue list --state open --limit 100`, and GitHub returns that window
+// newest-first: once the repo passes 100 open issues the tracker - the oldest,
+// by construction - falls outside it, EXISTING answers empty and the job opens a
+// second "Upstream release available" issue, the duplicate the "one tracker at a
+// time" comment claims cannot happen. The stub below models GitHub's own
+// pagination semantics (a --limit window versus a title search), so the same
+// stub fails on the windowed form and passes on the search form.
+func TestUpstreamTrackerLookupIsNotWindowed(t *testing.T) {
+	sh := "/bin/bash"
+	if _, err := os.Stat(sh); err != nil {
+		if p, err := exec.LookPath("bash"); err == nil {
+			sh = p
+		} else {
+			t.Skip("no bash on PATH")
+		}
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("no jq on PATH; the lookup pipes gh's --json output through it")
+	}
+
+	stubs := t.TempDir()
+	writeTestFile(t, filepath.Join(stubs, "gh"), ghStub, 0o755)
+	writeTestFile(t, filepath.Join(stubs, "curl"), curlStub, 0o755)
+
+	// Both channels behind: a newer stable and a newer prerelease than the
+	// packaged versions, which is the state the tracker exists for.
+	files := t.TempDir()
+	manifest := filepath.Join(files, "version.json")
+	packaged := filepath.Join(files, "VERSION")
+	writeTestFile(t, manifest, "{\"latestVersion\":\"1.0.0\"}\n", 0o644)
+	writeTestFile(t, packaged, "1.0.0\n", 0o644)
+
+	script := filepath.Join("..", "..", "scripts", "upstream-release-check.sh")
+	cmd := exec.Command(sh, script, "--dry-run",
+		"--tag", "9.9.9", "--tag-exp", "9.9.10",
+		"--manifest", manifest, "--packaged", packaged)
+	// The stub dir first: a real `gh` on PATH would answer for real. The
+	// command runs from this package's directory - the script's own ROOT_DIR
+	// is derived from $0, so it cds itself.
+	cmd.Env = append(os.Environ(),
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GITHUB_REPOSITORY=9router-go/openwrt")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run %s: %v\n%s", script, err, out)
+	}
+	text := string(out)
+
+	if !strings.Contains(text, "would update issue #5") {
+		t.Errorf("the lookup did not find the existing tracker (#5, the oldest "+
+			"of 120 open issues): a windowed list drops it and the job opens a "+
+			"second tracker. Output:\n%s", text)
+	}
+	if strings.Contains(text, "would open an issue titled") {
+		t.Errorf("the watcher would open a SECOND tracker issue, the duplicate "+
+			"the one-tracker design rules out. Output:\n%s", text)
+	}
+}
+
+func writeTestFile(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// ghStub answers the three calls the watcher makes, with GitHub's own
+// pagination semantics: `--limit N` returns the newest N, a title search
+// returns the match, and neither is the other. The repo carries 120 open
+// issues with the tracker as the oldest, so a 100-issue window misses it.
+const ghStub = `#!/usr/bin/env bash
+set -u
+if [ "$1" = "api" ]; then
+  case "$2" in
+    */releases?per_page=100)
+      printf '%s' '[{"tag_name":"v9.9.9","draft":false,"prerelease":false},{"tag_name":"v9.9.10-exp.1","draft":false,"prerelease":true}]'
+      ;;
+    */releases/tags/*)
+      printf '%s' '{"assets":[{"name":"9router-go-linux-amd64","browser_download_url":"https://example.invalid/amd64"},{"name":"9router-go-linux-arm64","browser_download_url":"https://example.invalid/arm64"}]}'
+      ;;
+    *) echo "stub gh: unhandled api $2" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
+  windowed=no
+  searched=no
+  filter=""
+  prev=""
+  for a in "$@"; do
+    case "$prev" in --limit) windowed=yes ;; esac
+    case "$prev" in --jq) filter="$a" ;; esac
+    case "$a" in *in:title*) searched=yes ;; esac
+    prev="$a"
+  done
+  if [ "$searched" = yes ]; then
+    printf '%s' '[{"number":5,"title":"Upstream release available: 9.9.9 (stable)"}]' | jq -r "$filter"
+    exit 0
+  fi
+  first=21
+  if [ "$windowed" = no ]; then first=1; fi
+  json="["
+  sep=""
+  i=120
+  while [ "$i" -ge "$first" ]; do
+    if [ "$i" -eq 5 ]; then
+      title="Upstream release available: 9.9.9 (stable)"
+    else
+      title="Unrelated issue $i"
+    fi
+    json="$json$sep{\"number\":$i,\"title\":\"$title\"}"
+    sep=","
+    i=$((i - 1))
+  done
+  printf '%s' "$json]" | jq -r "$filter"
+  exit 0
+fi
+echo "stub gh: unhandled $*" >&2
+exit 1
+`
+
+// curlStub answers the watcher's five-byte range request with the first bytes
+// of a 64-bit ELF, which is all its magic/class check reads.
+const curlStub = `#!/bin/sh
+out=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out="$a"
+  prev="$a"
+done
+if [ -z "$out" ]; then echo "stub curl: no -o" >&2; exit 1; fi
+printf '\177ELF\002\001' > "$out"
+` // sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
 // writes a sums file the same shape upstream publishes.
 // The release publish step walks the merged build artifact. Its layout is two
 // levels deep — ipkbuild writes <out>/<arch>/ and the workflow passes -out
