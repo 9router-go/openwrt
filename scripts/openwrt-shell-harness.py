@@ -597,6 +597,7 @@ def main():
                       healthcheck='1', backup_schedule='off',
                       backup_time='03:30',
                       max_json_body_mb='0',
+                      base_url='',
                       enabled='1', auto_update='0', data_dir=None):
             if data_dir is None:
                 data_dir = default_data_dir
@@ -614,6 +615,7 @@ def main():
                 "CFG_backup_schedule=%s\n"
                 "CFG_backup_time=%s\n"
                 "CFG_max_json_body_mb=%s\n"
+                "CFG_base_url=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
                 "CFG_trust_cloudflare=%s\n"
@@ -630,6 +632,7 @@ def main():
                                            healthcheck, shquote(backup_schedule),
                                            shquote(backup_time),
                                            shquote(max_json_body_mb),
+                                           shquote(base_url),
                                            open_lan, trust_proxy,
                                            trust_cloudflare,
                                            shquote(trusted_proxies),
@@ -649,6 +652,7 @@ def main():
                   auto_update_interval_hours='0', host='',
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
                   max_json_body_mb='0',
+                  base_url='',
                   enabled='1', auto_update='0', data_dir=None,
                   retarget_default_dir=False):
             body_text = retarget(body)
@@ -667,6 +671,7 @@ def main():
                                  auto_update_interval_hours, host,
                                  healthcheck, backup_schedule, backup_time,
                                  max_json_body_mb,
+                                 base_url,
                                  enabled, auto_update, data_dir)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + body_text + "\nstart_service\n")
@@ -829,6 +834,37 @@ def main():
                  % (r.procd, r.returncode, r.stderr[-200:]))
         logged = (open(logger_file).read()
                   if os.path.exists(logger_file) else "")
+        # 4d-ter. BASE_URL is the origin the gateway's SSO flows read: with
+        # it unset, the oidc start and the saml acs flows refuse a request
+        # that did not arrive over TLS, so an operator whose dashboard
+        # origin is plain-LAN has no reachable SSO login. The option exports
+        # only a non-empty http(s) origin carrying the host charset — a
+        # pasted value with whitespace, a path or any other byte is refused
+        # and logged instead of being handed to the gateway as a redirect
+        # origin it cannot use.
+        for good in ('http://192.168.1.10:20130', 'https://router.example.com',
+                     'http://127.0.0.1', 'https://9router.lan'):
+            r = start(0, "20131", base_url=good)
+            case("a valid base_url (%s) becomes BASE_URL" % good,
+                 ("env BASE_URL=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        r = start(0, "20131", base_url='')
+        case("an empty base_url exports nothing",
+             "BASE_URL" not in r.procd and r.returncode == 0,
+             "procd params: %r" % (r.procd,))
+        open(logger_file, "w").close()
+        for bad in ('http://192.168.1.1 ', ' http://192.168.1.1',
+                    'http://192.168.1.1/dashboard', 'http://192.168.1.1/',
+                    'http://', 'http://192.168.1.1;reboot', '192.168.1.1:20130',
+                    'ftp://192.168.1.1', 'HTTPS://192.168.1.1'):
+            r = start(0, "20131", base_url=bad)
+            case("an invalid base_url (%r) exports nothing" % (bad,),
+                 "BASE_URL" not in r.procd and r.returncode == 0
+                 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        url_logged = (open(logger_file).read()
+                  if os.path.exists(logger_file) else "")
         case("a refused max_json_body_mb is logged, naming the value",
              "2000" in logged and "abc" in logged
              and "is outside 1-1024" in logged
@@ -838,6 +874,11 @@ def main():
              "max_json_body_mb '0'" not in logged
              and "max_json_body_mb 0 " not in logged,
              "logger: %r" % (logged,))
+        case("a refused base_url is logged, naming the value",
+             "192.168.1.1 " in url_logged
+             and ("carries a byte an origin may not" in url_logged
+                  or "is not an http(s) origin" in url_logged),
+             "logger: %r" % (url_logged,))
         # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
         # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
         # of the two is present, and trusting those headers is what lets a
