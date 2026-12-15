@@ -35,7 +35,10 @@ detect_arch() {
 }
 
 feed_line() {
-	echo "src/gz $FEED_NAME $1"
+	# printf, not echo: busybox's echo reads backslash escapes in the string,
+	# and the URL is the operator's. '%s' plus a literal newline writes the
+	# line byte-exact.
+	printf '%s\n' "src/gz $FEED_NAME $1"
 }
 
 # check_https_support warns before the operator hits it: opkg fetches https
@@ -98,6 +101,22 @@ do_add() {
 		echo "  Expected an http:// or https:// base, with the architecture" >&2
 		echo "  appended, for example:" >&2
 		echo "    9router-go-feed add http://192.168.1.10/9router-go" >&2
+		exit 1
+		;;
+	esac
+	# The base lands verbatim in a `src/gz name url` line and opkg parses that
+	# line by fields, so whitespace is not harmless: a base carrying a space
+	# writes a URL that ends at the space (the rest is read as the line's
+	# comment) and one carrying a newline writes a second, injected src/gz line
+	# that opkg then fetches. A '#' starts opkg's comment on the rest of the
+	# line, and a backslash is one busybox echo escape from a different URL.
+	# All four are refused before anything is written.
+	case "$base" in
+	*[[:space:]#]*|*\\*)
+		echo "9router-go-feed: '$base' is not a feed URL." >&2
+		echo "  Expected an http:// or https:// base with no whitespace," >&2
+		echo "  '#', or backslash, with the architecture appended, for" >&2
+		echo "  example: 9router-go-feed add http://192.168.1.10/9router-go" >&2
 		exit 1
 		;;
 	esac
