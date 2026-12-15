@@ -950,6 +950,7 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	for _, shaped := range []struct{ what, want string }{
 		{"clears both LuCI caches", "rm -f /tmp/luci-indexcache"},
 		{"clears the module cache", "rm -f /tmp/luci-modulecache/"},
+		{"reloads rpcd", "/etc/init.d/rpcd reload"},
 	} {
 		if !strings.Contains(luciPostrm, shaped.want) {
 			t.Errorf("the luci postrm no longer %s (wants %q):\n%s",

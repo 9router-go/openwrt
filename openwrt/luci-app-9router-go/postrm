@@ -13,4 +13,13 @@
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
 rm -f /tmp/luci-modulecache/* 2>/dev/null
 
+# rpcd reads its ACL set at load: deleting the ACL json without a reload
+# leaves the exec grants for the init script and the backup helper
+# answerable until the next reboot or rpcd restart, so the removal side
+# has to reload the way the install side does. On 18.06 there is no rpcd,
+# so the guard makes it a no-op there.
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+fi
+
 exit 0
