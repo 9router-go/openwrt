@@ -241,6 +241,7 @@ start_service() {
 	# is its only consumer, and the export block is the one place that
 	# decides what the gateway sees.
 	local max_json_body_mb
+	local api_key_secret machine_id_salt
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -294,6 +295,8 @@ start_service() {
 	esac
 	config_get auto_update_interval_hours main auto_update_interval_hours '0'
 	config_get jwt_secret main jwt_secret ''
+	config_get api_key_secret main api_key_secret ''
+	config_get machine_id_salt main machine_id_salt ''
 	config_get_bool healthcheck main healthcheck 1
 	# Same arithmetic guard, and here the branch it protects is the watchdog:
 	# an empty or non-boolean read would take the off branch and drop the
@@ -534,6 +537,16 @@ start_service() {
 	fi
 	if [ -n "$jwt_secret" ]; then
 		procd_set_param env JWT_SECRET="$jwt_secret"
+	fi
+	# The two secrets the gateway reads with hardcoded fallbacks. postinst
+	# generates both once per install, and an operator rotates either by
+	# editing the option — the gateway keeps its published default only while
+	# the value is empty, which is what exporting "only when set" preserves.
+	if [ -n "$api_key_secret" ]; then
+		procd_set_param env API_KEY_SECRET="$api_key_secret"
+	fi
+	if [ -n "$machine_id_salt" ]; then
+		procd_set_param env MACHINE_ID_SALT="$machine_id_salt"
 	fi
 	# X-Forwarded-For / X-Real-IP are otherwise ignored, so a proxy in front
 	# of the gateway cannot tell it who the client was. Trusting those

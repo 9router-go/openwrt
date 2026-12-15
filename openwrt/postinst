@@ -57,6 +57,22 @@ if [ -z "$secret" ]; then
 		logger -t 9router-go "could not generate a JWT secret; the gateway will use a per-start one"
 	fi
 fi
+# The other two secrets the gateway reads from the environment, each with a
+# hardcoded fallback. Every install shipping the published default is a box
+# whose API key and machine id are the ones printed in the repository, so both
+# are generated here beside the JWT secret and can be rotated by editing the
+# option: an empty value means the gateway's own default.
+for option in api_key_secret machine_id_salt; do
+	secret=$(uci -q get "9router-go.main.$option")
+	if [ -z "$secret" ]; then
+		secret=$(generate_secret)
+		if [ -n "$secret" ]; then
+			uci -q set "9router-go.main.$option=$secret"
+		else
+			logger -t 9router-go "could not generate $option; the gateway will use its default"
+		fi
+	fi
+done
 uci -q commit 9router-go
 
 mkdir -p "$data_dir/bin" "$data_dir/db" "$STATE_DIR"

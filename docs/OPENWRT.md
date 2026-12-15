@@ -302,6 +302,14 @@ The same goes for every other UCI option: the LuCI page is the shell-free
 surface, and the ipkbuild test suite fails when a config option has no field on
 it.
 
+`api_key_secret` and `machine_id_salt` are the other two secrets the gateway
+reads from the environment, both with a hardcoded fallback. postinst fills each
+one once from `/dev/urandom` exactly like `jwt_secret`, so a fresh install no
+longer runs the published default of either — an API key and a machine id that
+are the ones printed in the repository. The init script exports each only when
+the option is set, and rotating either is a `uci set` on the option: leave it
+empty and the gateway uses its own default again.
+
 ## Updates: two paths, one version
 
 | Path | Command | When to use |

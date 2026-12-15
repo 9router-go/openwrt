@@ -597,4 +597,31 @@ o.write = function(self, section, value)
 	end
 end
 
+-- The two other secrets the gateway reads from the environment, both with a
+-- hardcoded fallback. postinst fills each one once from /dev/urandom, so the
+-- page is how an operator rotates one that might have leaked — and the same
+-- empty-submission guard applies: an untouched Save must keep the value
+-- postinst generated, not blank it and hand the box back the published
+-- default.
+local function secret_field(option, title, description)
+	local o = s:option(Value, option, translate(title))
+	o.datatype = "string"
+	o.password = true
+	o.placeholder = translate("kept from install")
+	o.description = translate(description)
+	o.write = function(self, section, value)
+		local submitted = value
+		if submitted == nil then
+			submitted = self:formvalue(section)
+		end
+		if submitted ~= nil and submitted ~= "" then
+			Value.write(self, section, submitted)
+		end
+	end
+end
+secret_field("api_key_secret", "API key secret",
+	"Signs the gateway's API keys. Replacing it invalidates every key already issued — leave this empty to keep the stored secret.")
+secret_field("machine_id_salt", "Machine id salt",
+	"Salts the machine id the gateway reports. Replacing it changes the id every consumer sees — leave this empty to keep the stored salt.")
+
 return m

@@ -579,6 +579,7 @@ def main():
                       log_file='', log_format='text',
                       trust_proxy='0', trust_cloudflare='0',
                       trusted_proxies='',
+                      api_key_secret='', machine_id_salt='',
                       auto_update_interval_hours='0', host='',
                       healthcheck='1', backup_schedule='off',
                       backup_time='03:30',
@@ -604,6 +605,8 @@ def main():
                 "CFG_trust_proxy=%s\n"
                 "CFG_trust_cloudflare=%s\n"
                 "CFG_trusted_proxies=%s\n"
+                "CFG_api_key_secret=%s\n"
+                "CFG_machine_id_salt=%s\n"
                 "CFG_auto_update_interval_hours=%s\n"
                 "CFG_mem_limit=%s\n"
                 "CFG_nofile_limit=%s\n" % (enabled, port, shquote(host),
@@ -617,6 +620,8 @@ def main():
                                            open_lan, trust_proxy,
                                            trust_cloudflare,
                                            shquote(trusted_proxies),
+                                           shquote(api_key_secret),
+                                           shquote(machine_id_salt),
                                            shquote(auto_update_interval_hours),
                                            mem_limit, nofile_limit)
             )
@@ -627,6 +632,7 @@ def main():
                   log_file='', log_format='text',
                   trust_proxy='0', trust_cloudflare='0',
                   trusted_proxies='',
+                  api_key_secret='', machine_id_salt='',
                   auto_update_interval_hours='0', host='',
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
                   max_json_body_mb='0',
@@ -644,6 +650,7 @@ def main():
                                  log_level, log_file, log_format,
                                  trust_proxy, trust_cloudflare,
                                  trusted_proxies,
+                                 api_key_secret, machine_id_salt,
                                  auto_update_interval_hours, host,
                                  healthcheck, backup_schedule, backup_time,
                                  max_json_body_mb,
@@ -924,6 +931,25 @@ def main():
              "TRUST_CLOUDFLARE" not in r.procd,
              "procd params: %r" % (r.procd,))
         case("trust_cloudflare=0 does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The two environment secrets the gateway reads with hardcoded
+        # fallbacks. postinst fills each once, and the init exports one only
+        # when the option is set — an empty option must export nothing, so the
+        # gateway's own default is what a deliberately blanked value means.
+        r = start(0, "20131", api_key_secret='gen-key-material')
+        case("api_key_secret becomes API_KEY_SECRET",
+             "env API_KEY_SECRET=gen-key-material" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", machine_id_salt='gen-salt-material')
+        case("machine_id_salt becomes MACHINE_ID_SALT",
+             "env MACHINE_ID_SALT=gen-salt-material" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start(0, "20131", api_key_secret='')
+        case("empty api_key_secret exports nothing",
+             "API_KEY_SECRET" not in r.procd and "MACHINE_ID_SALT" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty api_key_secret does not abort start", r.returncode == 0,
+
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 4e. AUTO_UPDATE_INTERVAL_HOURS is the operator-set check cadence,
         # and its default is the gateway's own interval. The gateway parses
@@ -3015,6 +3041,30 @@ def main():
         case("first postinst records the runtime version",
              recorded is not None and recorded.strip() == "@VERSION@",
              "recorded: %r" % (recorded,))
+        # The two environment secrets postinst fills once, the same way it
+        # fills jwt_secret: the gateway reads both with hardcoded fallbacks,
+        # so every install that never generated them runs the published
+        # default — an API key and a machine id that are the ones printed in
+        # the repository. The "once" half is the point: a second install
+        # minting a different pair would rotate both on every upgrade.
+        d = fresh_pkg("pkg-data-secrets")
+        run_pkg(postinst_text, [], d)
+        first = sections(db).get("main", {})
+        case("first postinst generates api_key_secret",
+             len(first.get("api_key_secret", "")) >= 16,
+             "api_key_secret: %r" % (first.get("api_key_secret"),))
+        case("first postinst generates machine_id_salt",
+             len(first.get("machine_id_salt", "")) >= 16,
+             "machine_id_salt: %r" % (first.get("machine_id_salt"),))
+        run_pkg(postinst_text, [], d,
+                extra=["main.api_key_secret=" + first.get("api_key_secret", ""),
+                       "main.machine_id_salt=" + first.get("machine_id_salt", "")])
+        second = sections(db).get("main", {})
+        case("a second postinst keeps the generated secrets",
+             second.get("api_key_secret") == first.get("api_key_secret")
+             and second.get("machine_id_salt") == first.get("machine_id_salt"),
+             "first: %r, second: %r" % (first.get("api_key_secret"),
+                                        second.get("api_key_secret")))
         # A self-update rewrites the runtime copy in place (`9router-go
         # update`), so a postinst that cannot tell an up-to-date copy from a
         # stale one would restore the package binary over it: silent flash wear
