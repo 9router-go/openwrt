@@ -149,7 +149,14 @@ local function parse_host(submitted)
 	-- then dropped by the service, the page showing an address the bind
 	-- never used. That is the disagreement this field's guard prevents.
 	if submitted:match("[^0-9A-Za-z.:-]") then
-		return nil, translate("Listen address is not an address the gateway can bind: ") .. submitted
+		-- A byte outside the set Go's parsers read is refused, and the
+		-- message names the refusal for what it is: an underscore in a
+		-- hostname is a legal DNS label the runtime resolves, so the
+		-- operator has to be able to tell a refused legal hostname - which
+		-- the service drops for a bind on every interface, the opposite of
+		-- the LAN-restricted bind that was configured - from a value no
+		-- parser would read at all.
+		return nil, translate("Listen address is refused by the charset test: ") .. submitted
 	end
 	if submitted:find(":", 1, true) then
 		local expanded = v6_expand_quad(submitted)
