@@ -187,6 +187,7 @@ UCI_WRAPPER = '''#!/bin/sh
 # config shape: UCI_PORT answers the gateway port lookup, so the health
 # probe can be run against a value uci would never store. UCI_BACKOFF answers
 # healthcheck_backoff the same way.
+printf '%s\n' "$*" >> "${{UCI_CALLS:-/dev/null}}"
 case "$*" in
   *9router-go.main.port*)
     if [ -n "$UCI_PORT" ]; then printf '%s\n' "$UCI_PORT"; exit 0; fi ;;
@@ -198,6 +199,10 @@ case "$*" in
     if [ -n "$UCI_THRESHOLD" ]; then printf '%s\n' "$UCI_THRESHOLD"; exit 0; fi ;;
 *9router-go.main.healthcheck_timeout*)
     if [ -n "$UCI_TIMEOUT" ]; then printf '%s\n' "$UCI_TIMEOUT"; exit 0; fi ;;
+  *9router-go.main.healthcheck*)
+    if [ -n "$UCI_HEALTHCHECK" ]; then printf '%s\n' "$UCI_HEALTHCHECK"; exit 0; fi ;;
+  *9router-go.main.enabled*)
+    if [ -n "$UCI_ENABLED" ]; then printf '%s\n' "$UCI_ENABLED"; exit 0; fi ;;
 esac
 exec "{python}" "{stub}" "$@"
 '''
@@ -611,6 +616,7 @@ def main():
         # flag file answers `status`, and `restart` appends to a log.
         running_flag = os.path.join(tmp, "running")
         restart_log = os.path.join(tmp, "restarts.log")
+        initd_calls = os.path.join(tmp, "initd-calls.log")
         initd_stub = os.path.join(tmp, "initd-9router-go")
         # The stub's `status` output is read from INITD_STATUS_OUT so the
         # harness can present each of the verdicts a real rc.common release
@@ -619,6 +625,7 @@ def main():
         # because that action is not registered there.
         write(initd_stub,
               "#!/bin/sh\n"
+              'printf "%s\n" "$1" >> "' + sh_path(initd_calls) + '"\n'
               'case "$1" in\n'
               '  status)\n'
               "    if [ -n \"${INITD_STATUS_OUT+x}\" ]; then printf '%s\\n' \"$INITD_STATUS_OUT\";\n"
@@ -5031,6 +5038,32 @@ def main():
              and "restart failed" in new,
              "rc %d, restarts %r, marker %r, armed %r, new %r"
              % (r.returncode, restarts, os.path.exists(restart_marker), armed, new))
+        # and the watchdog used to read the threshold, timeout and backoff
+        # options (uci forks), evaluate the backoff file and fork the init.d
+        # status call before the healthcheck and enabled switches told it
+        # there was nothing to do. The switches are read first, so a disabled
+        # watchdog forks nothing: the stub's invocation counter stays empty
+        # and the only uci read left is the switch itself.
+        backoff_state()
+        envD = dict(env2)
+        envD["UCI_HEALTHCHECK"] = "0"
+        write(status, "1\n", 0o644)
+        uci_calls = os.path.join(tmp, "uci-calls.log")
+        envD["UCI_CALLS"] = uci_calls
+        if os.path.exists(initd_calls):
+            os.remove(initd_calls)
+        for _ in range(3):
+            r = run([sh, hc_path], envD)
+        calls = open(initd_calls).read() if os.path.exists(initd_calls) else ""
+        reads = open(uci_calls).read() if os.path.exists(uci_calls) else ""
+        case("a disabled watchdog forks neither the option reads nor the init script",
+             r.returncode == 0 and calls.strip() == ""
+             and not os.path.exists(wget_args)
+             and reads.count("healthcheck\n") == 3
+             and "enabled" not in reads and "healthcheck_threshold" not in reads
+             and "healthcheck_backoff" not in reads,
+             "rc %d, init calls %r, uci reads %r"
+             % (r.returncode, calls.strip(), reads))
     # 19. a clock step backwards can leave the probe suppressed for hours or
         # days: the quiet window was honoured whenever now was below the
         # stored expiry, with no upper bound, so an NTP correction after the
