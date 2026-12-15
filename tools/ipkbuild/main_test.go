@@ -1110,12 +1110,23 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if bt < 0 {
 		t.Fatal("backup_time has no LuCI field")
 	}
-	if !strings.Contains(cbi[bt:], "o.write = function") ||
-		!strings.Contains(cbi[bt:], "^(%d%d):(%d%d)$") ||
-		!strings.Contains(cbi[bt:], "self:remove(section)") {
-		t.Error("the backup_time field does not guard HH:MM or the empty " +
-			"submission: a malformed value would be stored and rewritten by " +
-			"the runtime, and an empty one would keep the stored time")
+	// The window is this field's own block: every marker must sit between
+	// this option and the next one. The next field's `o.validate = function`
+	// (host's, trusted_proxies') is further down the same file, and without
+	// the bound it answers a removed backup_time validate — the pin stays
+	// green while the field is silent again.
+	block := cbi[bt:]
+	if end := strings.Index(block, "s:option("); end >= 0 {
+		block = block[:end]
+	}
+	if !strings.Contains(block, "o.write = function") ||
+		!strings.Contains(block, "o.validate = function") ||
+		!strings.Contains(block, "^(%d%d):(%d%d)$") ||
+		!strings.Contains(block, "self:remove(section)") {
+		t.Error("the backup_time field does not guard HH:MM, does not " +
+			"refuse it loudly, or does not let an empty submission clear " +
+			"it: a malformed value would be stored and rewritten by the " +
+			"runtime, and an empty one would keep the stored time")
 	}
 	// The listen address is validated at the surface that accepts it, with
 	// the service's own rule. 9router-go.init exports HOST for an IPv4
