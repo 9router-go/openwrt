@@ -4324,6 +4324,45 @@ def main():
              "start" in calls_upgrade, "calls: %r" % (calls_upgrade,))
         case("an upgrade does not abort", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+# 24. prerm deletes the runtime copy without waiting for the process to
+        # die: it asks the init script to stop and removes bin/9router-go a
+        # few lines later, and opkg may already have removed the init script,
+        # in which case both calls fail silently and the rm runs against a
+        # process still exec-ing that inode - an orphan holding the port. The
+        # case runs prerm against a live process that dies two seconds in and
+        # records its own death, so "waited" is observable in the log rather
+        # than inferred.
+        d = fresh_pkg("pkg-data-prerm-wait")
+        run_pkg(postinst_text, [], d)
+        death = os.path.join(tmp, "prerm-death.log")
+        open(death, "w").close()
+        proc = subprocess.Popen(
+            ["sh", "-c", "sleep 2; printf 'dead\\n' >> " + sh_path(death)])
+        # prerm's retarget maps /var/run at the harness's own run dir.
+        prerm_pidfile = os.path.join(varun_dir, "9router-go.pid")
+        write(prerm_pidfile, "%d\n" % proc.pid, 0o644)
+        open(pkg_calls, "w").close()
+        t0 = time.time()
+        r = run_pkg(prerm_text, [], d)
+        waited = time.time() - t0
+        proc.wait()
+        case("prerm waits for the process to die before removing the runtime copy",
+             not os.path.exists(runtime_of(d))
+             and "dead" in open(death).read() and waited >= 1.0,
+             "runtime exists=%r, death log %r, waited %.1fs"
+             % (os.path.exists(runtime_of(d)), open(death).read(), waited))
+        # No pid file, nothing to wait for: the removal still succeeds at once.
+        d = fresh_pkg("pkg-data-prerm-nowait")
+        run_pkg(postinst_text, [], d)
+        if os.path.exists(prerm_pidfile):
+            os.remove(prerm_pidfile)
+        t0 = time.time()
+        r = run_pkg(prerm_text, [], d)
+        case("a prerm with no pid file removes the copy without waiting",
+             not os.path.exists(runtime_of(d))
+             and time.time() - t0 < 1.0 and r.returncode == 0,
+             "runtime exists=%r, elapsed %.1fs, exit %d"
+             % (os.path.exists(runtime_of(d)), time.time() - t0, r.returncode))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
