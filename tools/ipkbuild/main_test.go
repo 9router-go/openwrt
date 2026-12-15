@@ -830,18 +830,34 @@ func TestSysupgradeKeepsDatabase(t *testing.T) {
 }
 
 // readPaths collects every absolute path the shipped Lua tree reads with
-// fs.readfile("<path>"), which is the shape overview.htm uses. The test is a
+// fs.readfile("<path>") - the shape overview.htm uses - and every
+// fs.readfile/<identifier> argument, the shape the controller uses for its
+// backup output file. An identifier is resolved to the constant it is
+// assigned in the same file, so a path held in a local is on the same footing
+// as a literal one: the controller's BACKUP_OUT was a variable, so the backup
+// tmp file never reached the ACL, the read was denied on an rpcd-mediated
+// LuCI, and Backup answered ok true with an empty message. The test is a
 // ratchet: a template that starts reading a file the ACL does not name fails
 // here, on the day it is written.
 func readPaths(t *testing.T, data map[string][]byte) []string {
 	t.Helper()
 	var paths []string
+	literal := regexp.MustCompile(`readfile\("(/[^"]+)"`)
+	viaName := regexp.MustCompile(`(?:readfile|unlink)\(([A-Za-z_][A-Za-z0-9_]*)\)`)
 	for name, blob := range data {
 		if !strings.HasPrefix(name, "usr/share/luci/") && !strings.HasPrefix(name, "usr/lib/lua/luci/") {
 			continue
 		}
-		for _, m := range regexp.MustCompile(`readfile\("(/[^"]+)"`).FindAllStringSubmatch(string(blob), -1) {
+		text := string(blob)
+		for _, m := range literal.FindAllStringSubmatch(text, -1) {
 			paths = append(paths, m[1])
+		}
+		for _, m := range viaName.FindAllStringSubmatch(text, -1) {
+			assigned := regexp.MustCompile(`(?m)^\s*(?:local\s+)?` +
+				regexp.QuoteMeta(m[1]) + `\s*=\s*"([^"]+)"`)
+			if v := assigned.FindStringSubmatch(text); v != nil {
+				paths = append(paths, v[1])
+			}
 		}
 	}
 	sort.Strings(paths)
