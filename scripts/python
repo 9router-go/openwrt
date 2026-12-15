@@ -40,9 +40,13 @@ for candidate in "${PYTHON:-}" python3 python py; do
 	if resolved=$(command -v -- "$candidate" 2>/dev/null); then
 		is_self "$resolved" && continue
 	fi
-	# Running -V proves the launcher works; the Store stub exits non-zero
-	# before printing anything.
-	if "$candidate" -V >/dev/null 2>&1; then
+	# Running a Python-3 construct proves the interpreter is a Python 3. A
+	# Python 2 answers `-V` and exits 0, so the -V probe that used to sit here
+	# accepted it and exec'd it on both suites, which then died on f-strings
+	# and annotations instead of ever reaching the launcher's own "install
+	# Python 3" contract. The Microsoft Store stub exits non-zero before
+	# printing anything, so this rejects it too.
+	if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)' 2>/dev/null; then
 		exec "$candidate" "$@"
 	fi
 done
