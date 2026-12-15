@@ -125,6 +125,20 @@ do_add() {
 		echo "Set it with: 9router-go-feed add $base/<architecture>" >&2
 		exit 1
 	}
+	# The base is scheme- and field-checked, but the arch used to be
+	# interpolated with no charset test - the untouched half of that guard.
+	# The arch lands in a `src/gz name url` line and opkg parses that line by
+	# fields, so an arch carrying whitespace writes a URL plus a stray field
+	# opkg reads as a truncated path, and one carrying a newline injects a
+	# second stanza the next `opkg update` fetches. Refuse anything outside
+	# the arch names OpenWrt actually uses before a byte is written.
+	case "$arch" in
+	*[!0-9A-Za-z._-]*)
+		echo "9router-go-feed: '$arch' is not an architecture name." >&2
+		echo "  Expected letters, digits, '.', '_' and '-' (for example: x86_64)." >&2
+		exit 1
+		;;
+	esac
 	url="$base/$arch"
 	case "$url" in
 	[Hh][Tt][Tt][Pp][Ss]://*) check_https_support ;;
