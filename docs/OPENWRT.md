@@ -208,6 +208,13 @@ uci set 9router-go.main.host=''           # empty = all interfaces: the listener
 # The LuCI page accepts the same spellings and refuses the same ones with an
 # error beside the field, so a Listen address the service would drop is never
 # stored while the page keeps showing it.
+# An underscore hostname ('my_router') is a legal DNS label the runtime
+# resolves, and it is still refused here: the service logs the refusal
+# distinctly (host 'my_router' is refused by the charset test, using ''
+# (all interfaces)), the probe logs the same line naming its loopback
+# fallback, and the page shows a refusal that names the charset test — so a
+# refused legal hostname is never mistaken for a value no parser would read,
+# and the every-interface fallback is visible rather than silent.
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'

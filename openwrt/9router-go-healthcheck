@@ -341,6 +341,13 @@ case "$host" in
 	# healthcheck_threshold exists to prevent, on a gateway the service binds
 	# fine on every interface.
 	*[!0-9A-Za-z.:-]*)
+		# The service's refusal, with the same distinct line: a byte
+		# outside the set Go's parsers read is refused here — an
+		# underscore in a hostname is a legal DNS label the runtime
+		# resolves — and the probe falls back to loopback. The operator
+		# reading the log has to be able to tell that refusal from a value
+		# the runtime refuses outright.
+		logger -t 9router-go "host '$host' is refused by the charset test, probing 127.0.0.1"
 		host=127.0.0.1 ;;
 	*:*)
 			# The same rule the init script applies, extended the same way: a

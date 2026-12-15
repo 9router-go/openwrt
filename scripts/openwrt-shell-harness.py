@@ -1320,6 +1320,26 @@ def main():
             case("a bindable host (%s) still exports HOST" % good,
                  ("env HOST=%s" % good) in r.procd,
                  "procd params: %r" % (r.procd,))
+        # 4f-4. an underscore hostname is a legal DNS label the runtime
+        # resolves, but the charset test refuses every byte outside the
+        # address/hostname set, so the value was dropped — and the bind fell
+        # back to every interface, the opposite of the LAN-restricted bind
+        # the operator configured, with no log line separating a refused
+        # legal hostname from a value no parser would read. The refusal now
+        # has its own line naming the fallback.
+        open(logger_file, "w").close()
+        for legal in ("my_router", "router_1", "a_b.c-d"):
+            r = start(0, "20130", host=legal)
+            case("an underscore host (%r) exports no HOST" % legal,
+                 "env HOST=" not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+        host_logged = (open(logger_file).read()
+                       if os.path.exists(logger_file) else "")
+        case("a charset-refused host is logged distinctly, naming the fallback",
+             "refused by the charset test" in host_logged
+             and "my_router" in host_logged
+             and "all interfaces" in host_logged,
+             "logger: %r" % (host_logged,))
         # 4f-2. RFC 4291's alternative spelling of an address's low 32 bits:
         # '::ffff:192.168.1.1', '2001:db8::192.168.1.1'. Go's netip parses
         # every one of them (netip.ParseAddr) and Go's listener binds the
@@ -2114,6 +2134,29 @@ def main():
             probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
             case("an un-bindable host (%s) probes loopback" % bad.strip(),
                  "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
+        # 7e-2. an underscore hostname is a legal DNS label the runtime
+        # resolves, and the charset test refuses every byte outside the
+        # address/hostname set — the same refusal the service makes, on the
+        # same value, falling back to loopback. The probe's fallback is the
+        # right behaviour (a probe that names the refused spelling fails
+        # forever and restarts a healthy gateway), but the fallback has to
+        # be visible: the operator reading the log must be able to tell a
+        # refused legal hostname from a value the runtime refuses outright.
+        open(logger_file, "w").close()
+        for legal in ("my_router", "router_1"):
+            env5 = dict(env)
+            env5["UCI_HOST"] = legal
+            run([sh, hc_path], env5)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("an underscore host (%r) probes loopback" % legal,
+                 "http://127.0.0.1:" in probed, "probed: %r" % (probed,))
+        hc_logged = (open(logger_file).read()
+                     if os.path.exists(logger_file) else "")
+        case("a charset-refused host is logged distinctly, naming the fallback",
+             "refused by the charset test" in hc_logged
+             and "my_router" in hc_logged
+             and "127.0.0.1" in hc_logged,
+             "logger: %r" % (hc_logged,))
         # 7f. an IPv6 literal survives the host guard (a colon among hex digits
         # is an address, not a host:port), and busybox wget cannot parse it
         # unbracketed: "http://2001:db8::1:20130" is one bad address, so every
@@ -4126,6 +4169,22 @@ def main():
                  and f.get("UCI") == "192.168.1.10",
                  "stored=%r error=%r uci=%r" % (f.get("STORED"),
                                                 f.get("ERROR"), f.get("UCI")))
+            # An underscore hostname is a legal DNS label the runtime
+            # resolves, but the charset test refuses every byte outside the
+            # address/hostname set — the same refusal the service makes, on
+            # the same value. The page's inline error has to name that
+            # refusal for what it is, so the operator can tell a refused
+            # legal hostname (which the service drops for a bind on every
+            # interface, the opposite of the LAN-restricted bind that was
+            # configured) from a value no parser would read at all.
+            f = cbi_round("host", "my_router", uci="192.168.1.10")
+            case("luci host names a charset refusal distinctly",
+                 f.get("STORED") == "-"
+                 and "charset" in (f.get("ERROR") or "")
+                 and f.get("UCI") == "192.168.1.10" and not f.get("PARSE"),
+                 "stored=%r error=%r uci=%r parse=%r" % (
+                     f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                     f.get("PARSE")))
             # Clearing the field and saving deletes the option: the service
             # reads an absent host as its own default (every interface), so
             # the page has to be able to reach that state.

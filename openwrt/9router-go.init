@@ -541,7 +541,13 @@ start_service() {
 	# what keeps the fallback from overriding a deliberate dual-stack bind.
 	case "$host" in
 		*[!0-9A-Za-z.:-]*)
-			logger -t "$NAME" "host '$host' is not a bind address, using '' (all interfaces)"
+			# A byte outside the set Go's parsers read is refused here, and
+			# the refusal gets its own line: an underscore in a hostname is
+			# a legal DNS label the runtime resolves, so the operator has
+			# to be able to tell a refused legal hostname - which binds
+			# every interface, the opposite of the LAN-restricted bind that
+			# was configured - from a value no parser would read at all.
+			logger -t "$NAME" "host '$host' is refused by the charset test, using '' (all interfaces)"
 			host='' ;;
 		*:*)
 			# A trailing dotted quad is RFC 4291's alternative spelling of an
