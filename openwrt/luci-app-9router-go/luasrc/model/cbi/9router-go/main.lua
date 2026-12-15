@@ -643,6 +643,12 @@ o = s:option(Value, "max_json_body_mb", translate("JSON body limit (MiB)"),
 	translate("Largest JSON request body the gateway buffers. The gateway reads 1-1024 and fails to start on anything else, so a value outside that range exports nothing and is logged. 0 keeps the gateway's own 10 MiB."))
 o.datatype = "uinteger"
 o.placeholder = "0"
+-- 9router-go.init exports MAX_JSON_BODY_SIZE_MB only for a whole number
+-- 1..1024, bounding the magnitude before the range test reads it. The page's
+-- uinteger datatype stops nowhere, so 2000 and a value too long for the export's
+-- own parse both reached UCI and were then dropped with only a logd line; 0
+-- stays valid because it is the packaged default, the gateway's own ceiling.
+o.validate = numeric_cap(1024)
 
 -- The origin the dashboard is reached at. The gateway reads BASE_URL
 -- directly and its ssoBaseURLRequired logic makes the oidc start and saml
@@ -651,10 +657,43 @@ o.placeholder = "0"
 -- no reachable SSO login until the origin is named. The service applies the
 -- same charset here at export time, so a pasted value carrying whitespace or
 -- a path is refused and logged rather than handed to the gateway.
+-- The export's rule is the init script's own: http:// or https:// followed by
+-- a host carrying letters, digits, '.', '-' and ':' and nothing else. That
+-- charset is what rules a path out — a '/' is not in it — so pasting
+-- 'http://192.168.1.1:20130/dashboard' stored a value the export then dropped
+-- with one logd line while the page showed a saved origin. What the page
+-- accepts is what the service exports, so the same rule runs here.
+local function parse_origin(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no origin" rather than as a value to refuse
+		return submitted
+	end
+	local host = submitted:match("^https?://(.*)$")
+	if not host then
+		return nil,
+			translate("External origin must be an http:// or https:// origin: ")
+			.. submitted
+	end
+	if host == "" or host:match("[^0-9A-Za-z.:-]") then
+		return nil,
+			translate("External origin carries a byte an origin may not: ")
+			.. submitted
+	end
+	return submitted
+end
+
 o = s:option(Value, "base_url", translate("External origin (BASE_URL)"),
 	translate("Origin the dashboard is reached at, for example http://192.168.1.1:20130. The SSO login flows need it when the dashboard is not served over TLS. An origin only: no path and no trailing slash. Leave empty to leave it unset."))
 o.datatype = "string"
 o.placeholder = "http://192.168.1.1:20130"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_origin(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
 
 -- The session secret. postinst fills it once from /dev/urandom at install
 -- time and the gateway uses it to sign dashboard sessions; rotating it
