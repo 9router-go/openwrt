@@ -2664,6 +2664,83 @@ func TestGatewayReleaseKeepsTheDispatchPayloadOutOfTheShell(t *testing.T) {
 	}
 }
 
+// releaseScriptPath is the one-command release the ratchets below drive.
+var releaseScriptPath = filepath.Join("..", "..", "scripts", "release.sh")
+
+// linkPath returns a directory holding symlinks to every named command and
+// nothing else, from which a PATH is built that cannot resolve a command that
+// is absent. A test that wants to prove a script refuses without a tool needs
+// a PATH the tool is genuinely missing from: dropping it from PATH while
+// /usr/bin still carries it changes nothing, because the shell falls back to a
+// compiled-in default.
+func linkPath(t *testing.T, cmds ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range cmds {
+		src, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatalf("lookpath %s: %v", name, err)
+		}
+		if err := os.Symlink(src, filepath.Join(dir, name)); err != nil {
+			t.Fatalf("link %s: %v", name, err)
+		}
+	}
+	return dir
+}
+
+// TestReleaseScriptRefusesWhenCurlIsMissing pins the upstream preflight as
+// unconditional. The check lived inside `if command -v curl`, so a host with
+// no curl skipped it in silence: --dry-run printed the whole release plan and
+// exited 0, and AGENTS.md and docs/RELEASE-ASSETS.md both promise the refusal
+// without conditions. A tag nobody ever published then reached `git tag` and
+// `git push`, and the first thing that named the problem was `make ipk-bins`
+// failing to fetch the release's binary.
+//
+// The script runs in a throwaway git repository because its earlier guards
+// (not a git repo, an existing tag, uncommitted tracked changes) must answer
+// first: a dirty checkout would exit 1 for the wrong reason and the assertion
+// below would pass on a GitHub runner that has curl installed.
+func TestReleaseScriptRefusesWhenCurlIsMissing(t *testing.T) {
+	root := t.TempDir()
+	script := filepath.Join(root, "scripts", "release.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatalf("mkdir scripts: %v", err)
+	}
+	body, err := os.ReadFile(releaseScriptPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", releaseScriptPath, err)
+	}
+	if err := os.WriteFile(script, body, 0o755); err != nil {
+		t.Fatalf("write %s: %v", script, err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.email=test@example.com", "-c", "user.name=test", "add", "-A"},
+		{"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "-m", "fixture"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// Every command the script needs to reach the preflight, minus curl.
+	without := linkPath(t, "bash", "sh", "git", "dirname", "pwd", "basename", "cat")
+	cmd := exec.Command(script, "--dry-run", "1.9.18-exp.3")
+	cmd.Env = append(os.Environ(), "PATH="+without)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a curl-free run must refuse, but exit 0:\n%s", out)
+	}
+	if !strings.Contains(string(out), "curl") {
+		t.Errorf("the refusal must name curl, the tool the preflight runs on:\n%s", out)
+	}
+	if strings.Contains(string(out), "Release plan:") {
+		t.Errorf("a release plan was printed for a run whose preflight could not execute:\n%s", out)
+	}
+}
+
 // TestBuildArtifactNamesMatchTheDocs pins the artifact name the operator is
 // told to download against the name the build workflow actually uploads. The
 // docs named a single `ipk-packages` artifact; the workflow uploads one
