@@ -1,0 +1,1 @@
+- fix(release): refuse when curl is missing instead of skipping the upstream preflight — the check was wrapped in `if command -v curl`, so a host without curl printed the full release plan and exited 0 with the tag unchecked; the refusal now always runs and its outcome is echoed into the plan.
