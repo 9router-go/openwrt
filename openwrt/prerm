@@ -44,9 +44,18 @@ if command -v uci >/dev/null 2>&1 && [ -f /etc/config/firewall ]; then
 		for id in $ids; do
 			uci -q delete "firewall.$id"
 		done
-		uci -q commit firewall
-		/etc/init.d/firewall reload >/dev/null 2>&1 || true
-		logger -t 9router-go "removed the LAN firewall rule"
+		# The deletes above live in uci's staging area only: a commit that
+		# cannot be saved — a read-only /etc, a full overlay — leaves every
+		# rule this package owns in the committed config, and the rule is
+		# back after the reboot that follows the removal. The status decides
+		# what this script says about it, so a removal that did not happen is
+		# never reported as one that did.
+		if uci -q commit firewall; then
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			logger -t 9router-go "removed the LAN firewall rule"
+		else
+			logger -t 9router-go "cannot commit the firewall config: the LAN firewall rule is not removed"
+		fi
 	fi
 fi
 
