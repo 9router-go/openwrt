@@ -3090,3 +3090,53 @@ func TestDocumentedFirewallRuleMatchesTheScript(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceControlHealthExampleNamesTheBoundHost pins the operator
+// reference's service-control block to the listener the install actually has.
+// The doc printed `wget -qO- http://127.0.0.1:20130/health` as a command that
+// works as written, but the init script exports HOST only when the host option
+// is non-empty (`procd_set_param env HOST="$host"` sits inside `if [ -n "$host" ]`),
+// so any install that set host — the ones that set it precisely to keep the
+// dashboard off the LAN, or bound to a single address for a reverse proxy — has
+// no loopback listener and that exact command is refused.
+//
+// The service-control section is read on its own, so a string satisfied by
+// prose elsewhere cannot stand in for the example. The pinned strings are the
+// caveat ("only with the default host") and the bracketed IPv6 form
+// (`http://[<host>]:<port>/health`, what busybox wget needs for an IPv6
+// literal) the issue asks for.
+func TestServiceControlHealthExampleNamesTheBoundHost(t *testing.T) {
+	docs, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	block := sectionAfter(t, string(docs), "## Service control")
+
+	if !strings.Contains(block, "wget -qO- http://127.0.0.1:20130/health") {
+		t.Fatalf("%s lost the service-control health one-liner", operatorDocPath)
+	}
+	// The caveat: the loopback URL is the default host's, not every install's.
+	if !strings.Contains(block, "only with the default host") {
+		t.Errorf("%s presents the loopback health URL without its caveat: with host set to anything else the listener is not on loopback and the command is refused", operatorDocPath)
+	}
+	// The bracketed IPv6 form, for the install that bound one.
+	if !strings.Contains(block, "http://[<host>]:<port>/health") {
+		t.Errorf("%s does not carry the bracketed IPv6 health URL; busybox wget cannot parse an unbracketed IPv6 literal", operatorDocPath)
+	}
+}
+
+// sectionAfter returns the slice of body from the named heading up to the next
+// heading of the same level, so a string pinned to one section cannot be
+// satisfied by prose elsewhere in the file.
+func sectionAfter(t *testing.T, body, heading string) string {
+	t.Helper()
+	at := strings.Index(body, heading)
+	if at < 0 {
+		t.Fatalf("no %q heading in the document", heading)
+	}
+	rest := body[at+len(heading):]
+	if next := strings.Index(rest, "\n## "); next >= 0 {
+		rest = rest[:next]
+	}
+	return rest
+}

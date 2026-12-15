@@ -373,8 +373,20 @@ more chances to pull a build you have not reviewed; the check only runs when
 /etc/init.d/9router-go sync_cron 0|1   # remove / install the probe cron entry
 /etc/init.d/9router-go sync_backup_cron 0|1   # remove / install the scheduled-backup entry
 logread -e 9router-go          # service log
-wget -qO- http://127.0.0.1:20130/health
+wget -qO- http://127.0.0.1:20130/health   # only with the default host
+wget -qO- http://[<host>]:<port>/health    # with host set to an IPv6 literal
 ```
+
+`wget -qO- http://127.0.0.1:20130/health` works as written only with the default
+host: the init script exports `HOST` only when the `host` option is non-empty, so
+a box that left it unset (or set `0.0.0.0` / `::`) listens on every interface and
+loopback reaches it. Any install that named a `host` has no loopback listener, and
+that command is refused — use the address you bound instead,
+`http://<host>:<port>/health`, with the brackets
+(`http://[<host>]:<port>/health`) for an IPv6 literal, which busybox `wget` cannot
+parse unbracketed. Setting `host` to a single address is how the dashboard is kept
+off the LAN and how a reverse proxy in front of the gateway is named, so it is the
+install most likely to be on that side of the line.
 
 `status` answers `running` / `not running` from the process table, through the
 `status_service` hook rc.common checks for. That hook name is the point: without
