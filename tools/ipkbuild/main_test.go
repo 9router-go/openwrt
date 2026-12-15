@@ -2699,3 +2699,63 @@ func TestWildcardHostsAreDocumentedAsProbedOnLoopback(t *testing.T) {
 		t.Errorf("%s no longer documents the bracketed URL a real IPv6 literal is probed with", operatorDocPath)
 	}
 }
+
+// TestOpenLanZeroIsNotAClosedDoor pins the security wording in both files an
+// operator reads. Three places claimed `open_lan=0` keeps LAN access closed,
+// while the init script's rule only ever ADDS an ACCEPT rule: with the default
+// host=” the listener binds every interface, so the dashboard is reachable
+// wherever the lan zone accepts input — OpenWrt's default. An operator who
+// reads "closed" leaves a default-password dashboard exposed on the LAN, which
+// makes this a wording correction with a security consequence, not a nit.
+//
+// Both directions are asserted: the corrected sentence is present in each file,
+// and the old claim is gone from each.
+func TestOpenLanZeroIsNotAClosedDoor(t *testing.T) {
+	for _, c := range []struct {
+		path    string
+		rel     string
+		wantSub string
+		oldSub  string
+	}{
+		{
+			operatorDocPath,
+			"../../docs/OPENWRT.md",
+			"open_lan=0` writes no rule of its own — it does not close anything",
+			"default 0: LAN access stays closed",
+		},
+		{
+			filepath.Join("..", "..", "openwrt", "9router-go.config"),
+			"../../openwrt/9router-go.config",
+			"writes no rule of its own and does not close anything",
+			"0 leaves LAN\n\t# access closed",
+		},
+	} {
+		body, err := os.ReadFile(c.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", c.rel, err)
+		}
+		text := string(body)
+		if !strings.Contains(text, c.wantSub) {
+			t.Errorf("%s does not say open_lan=0 closes nothing, so a reader still believes the default keeps the dashboard off the LAN", c.rel)
+		}
+		if strings.Contains(text, c.oldSub) {
+			t.Errorf("%s still carries the old claim %q: the rule only adds an ACCEPT rule, so open_lan=0 opens nothing and closes nothing", c.rel, c.oldSub)
+		}
+	}
+	// The switch that does keep the listener off the LAN has to be named in
+	// both files, or the corrected sentence tells the reader what is wrong and
+	// not what to set.
+	for _, c := range []struct{ path, rel, want string }{
+		{operatorDocPath, "../../docs/OPENWRT.md", "host=127.0.0.1"},
+		{filepath.Join("..", "..", "openwrt", "9router-go.config"),
+			"../../openwrt/9router-go.config", "host=127.0.0.1"},
+	} {
+		body, err := os.ReadFile(c.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", c.rel, err)
+		}
+		if !strings.Contains(string(body), c.want) {
+			t.Errorf("%s does not name %s as the switch that keeps the listener off the LAN", c.rel, c.want)
+		}
+	}
+}
