@@ -53,10 +53,18 @@ jobs:
 
       - name: Resolve the payload
         id: resolve
+        env:
+          # The dispatch payload is the only value in this workflow an outside
+          # party chooses. The expression engine expands `${{ ... }}` into the
+          # script text before the shell reads it, so interpolating the payload
+          # into run: would hand this job — contents:write and actions:write —
+          # arbitrary shell, executed before the regex guards below ever see a
+          # value. env: passes it as a file the shell reads instead, the same
+          # route build-ipk.yml takes with IPK_BASE_URL.
+          TAG: ${{ github.event.client_payload.tag }}
+          SENT_CHANNEL: ${{ github.event.client_payload.channel }}
         run: |
           set -euo pipefail
-          TAG="${{ github.event.client_payload.tag }}"
-          SENT_CHANNEL="${{ github.event.client_payload.channel }}"
 
           # An empty tag would bump to whatever VERSION already says and publish
           # a release the gateway never announced.
