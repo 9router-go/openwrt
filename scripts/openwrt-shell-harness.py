@@ -3865,6 +3865,29 @@ def main():
         case("a disabled start does not abort",
              r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+    # 12. the same early return skips sync_cron and sync_backup_cron, so a
+        # gateway disabled via `option enabled 0` keeps both crontab
+        # entries: the probe runs once a minute against a service that is
+        # deliberately down, and the scheduled backup keeps rewriting
+        # /etc/9router-go/backup forever. The entries are owned by this
+        # script, not by the process, so the disabled branch removes them.
+        start(1, "20130", healthcheck='1', backup_schedule='daily',
+              backup_time='04:15')
+        case("the cron entries the disabled case removes are installed",
+             len(owned("healthcheck")) == 1 and len(owned("backup")) == 1,
+             "lines: %r" % (cron_lines(),))
+        r = start(1, "20130", healthcheck='1', backup_schedule='daily',
+                  backup_time='04:15', enabled='0')
+        case("a disabled service removes the healthcheck cron line",
+             not owned("healthcheck"), "lines: %r" % (cron_lines(),))
+        case("a disabled service removes the backup cron line",
+             not owned("backup"), "lines: %r" % (cron_lines(),))
+        case("a disabled service leaves the operator's own cron jobs",
+             "operator-job" in open(crontab).read(),
+             "operator job lost:\n%s" % open(crontab).read())
+        case("a disabled cron removal does not abort start",
+             r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     # 18. a gateway that cannot start is restarted every threshold minutes
         # forever with no throttle: the shipped healthcheck_backoff=0 armed no
         # window and carried no throttle either, so an unstartable binary was
