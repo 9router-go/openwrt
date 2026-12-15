@@ -708,10 +708,12 @@ start_service() {
 	if [ "$open_lan" -eq 1 ]; then
 		# A commit the firewall functions cannot save makes the start a
 		# failure, not a success with a rule that is gone on the next boot:
-		# the function logs what happened and this propagates it.
+		# the function logs what happened and this propagates it. The removal
+		# path answers the same way — a removal the commit cannot save is
+		# still in the config, so the start must not claim the LAN is closed.
 		firewall_allow_lan "$port" || return 1
 	else
-		firewall_disallow_lan
+		firewall_disallow_lan || return 1
 	fi
 
 	logger -t "$NAME" "started on port $port, data in $data_dir"
@@ -1025,7 +1027,17 @@ firewall_disallow_lan() {
 	for id in $ids; do
 		uci -q delete "firewall.$id" >/dev/null 2>&1
 	done
-	uci -q commit firewall >/dev/null 2>&1
+	# The deletes above live in uci's staging area only, so a commit that
+	# cannot be saved — a read-only /etc, a full overlay — leaves every rule
+	# this package owns in the committed config, and the rule is back after
+	# the next reboot. The reload below would then load the old config and
+	# this function would report a removal that did not happen, which is the
+	# defect the allow path's guard already answers: the status decides
+	# whether the reload runs at all and what the start answers.
+	if ! uci -q commit firewall >/dev/null 2>&1; then
+		logger -t "$NAME" "cannot commit the firewall config: the LAN rule is not removed"
+		return 1
+	fi
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
 	logger -t "$NAME" "LAN firewall rule removed (open_lan is off)"
 }

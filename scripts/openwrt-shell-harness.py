@@ -4239,6 +4239,32 @@ def main():
              "reload log: %r, exit %d" % (open(reload_log).read(), r.returncode))
         del env["FW_RELOAD_LOG"]
 
+        # The removal direction carried the same defect before its guard, and
+        # it is the worse of the two: firewall_disallow_lan discarded the
+        # commit status and logged the removal anyway, so a commit that cannot
+        # be saved left every rule this package owns in the committed config
+        # — reachable from the LAN again after the next boot — while
+        # start_service answered 0 and logread said the LAN was closed.
+        env["UCI_COMMIT_FAIL"] = "1"
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        r = start(0, "20198")
+        del env["UCI_COMMIT_FAIL"]
+        new = (open(logger_file).read()
+               if os.path.exists(logger_file) else "")[before:]
+        case("a failed uci commit makes the removal answer non-zero",
+             r.returncode != 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        case("a failed uci commit on the removal path is logged",
+             "cannot commit" in new, "new logger lines: %r" % (new,))
+        # The swallowed status logged a success that did not happen: nothing
+        # may claim a removal the commit could not save.
+        case("a failed uci commit reports no successful removal",
+             "LAN firewall rule removed" not in new,
+             "new logger lines: %r" % (new,))
+        # Leave the config as the allow path's cases left it, so the cases
+        # below run against the same rule this section started with.
+        start(1, "20198")
+
 # 21. a single failed grep in conf_write destroys the operator's
         # entire keep list: grep exits 2 on a read error or a bad pattern, and
         # the `|| : > tmp` branch then hands an empty file to the cat that
