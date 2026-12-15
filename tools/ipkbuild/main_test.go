@@ -3559,6 +3559,7 @@ func sectionAfter(t *testing.T, body, heading string) string {
 	}
 	return rest
 }
+
 // TestRuntimeCopyIsReplacedOnAnyRecordedDifference pins the doc sentence that
 // describes when the package binary is copied over the runtime copy. The
 // operator reference says the copy is replaced "when the package is newer",
