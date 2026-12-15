@@ -107,7 +107,8 @@ provider has to be installable before the feed can be used. An `http` feed
 (the form the test suites use, and the usual form for a LAN mirror) needs
 neither.
 
-The postinst starts the service and prints the dashboard URL. Open
+The postinst restarts the service — an `opkg upgrade` leaves the old process
+running and procd's `start` skips it — and prints the dashboard URL. Open
 `http://<router-lan-ip>:20130`.
 
 ## Layout on the router

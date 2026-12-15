@@ -197,10 +197,13 @@ want=1
 # nothing when the schedule is off) and removal passes 0.
 /etc/init.d/9router-go sync_backup_cron 1 >/dev/null 2>&1 || true
 
-# Start the service through the init script rather than invoking the binary
+# Bring the service up through the init script rather than invoking the binary
 # directly: start_service reads open_lan and other UCI settings, and applies
-# the LAN firewall rule when the option is set.
-/etc/init.d/9router-go start >/dev/null 2>&1 || true
+# the LAN firewall rule when the option is set. It is a restart, not a start:
+# on the upgrade path prerm leaves the old process running, and procd's start
+# skips an instance that is already up, so a start here would keep the
+# pre-upgrade binary serving until the next reboot.
+/etc/init.d/9router-go restart >/dev/null 2>&1 || true
 
 port=$(uci -q get 9router-go.main.port)
 # The package cannot declare a hard dependency on the trust store: 18.06 ships

@@ -3039,6 +3039,20 @@ def main():
              and "operator-job" in (text_of(crontab) or ""),
              "runtime=%r, cron=%r" % (os.path.isfile(runtime_of(d)), text_of(crontab)))
 
+        # 5b. postinst must restart the service, not start it. On the upgrade
+        # path prerm exits 0 without stopping the old process, and procd's
+        # `start` skips an instance that is already running — so a `start`
+        # here leaves the pre-upgrade binary serving until the next reboot,
+        # which is the opposite of what 9router-go.init's own service_triggers
+        # comment promises. `restart` runs stop before start, so the binary
+        # the upgrade installed takes effect on that upgrade.
+        d = fresh_pkg("pkg-data-restart")
+        run_pkg(postinst_text, [], d)
+        pkg_init_calls = (text_of(pkg_calls) or "").splitlines()
+        case("postinst restarts the service instead of starting it",
+             "restart" in pkg_init_calls and "start" not in pkg_init_calls,
+             "init calls: %r" % (pkg_init_calls,))
+
         # 5c. the luci-app package's own control script. It ships three
         # behaviours no suite drove: clearing both LuCI caches so the menu
         # entry appears without a reboot, the rpcd reload, and the JS-only
