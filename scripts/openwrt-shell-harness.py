@@ -2982,6 +2982,28 @@ def main():
                  "ca-bundle" not in r.stderr and "libustream" not in r.stderr
                  and "src/gz 9router-go https://feed.invalid/x86_64" in open(feeds_conf).read(),
                  "stderr: %r, conf: %r" % (r.stderr[-200:], open(feeds_conf).read()[:120]))
+        # grep exits 2 on a read error and on a bad pattern, not only on no
+        # match, and `|| true` made both an empty tmp: an unreadable CONF
+        # then replaced itself with an empty file, destroying every other
+        # registered feed while the command answered 0 — the failure #310
+        # fixed in postinst's conf_write, never carried to the second conf
+        # file this package owns. Both sites must refuse the read error and
+        # leave the file byte-identical.
+        conf_bytes = "src/gz other http://other.example/x86_64\n"
+        write(feeds_conf, conf_bytes, 0o644)
+        os.chmod(feeds_conf, 0)
+        for verb, cmd in (("add", ["add", "http://feed.invalid"]),
+                          ("remove", ["remove"])):
+            r = run([sh, feed_path] + cmd, env, cwd=tmp)
+            os.chmod(feeds_conf, 0o644)
+            case("feed %s refuses an unreadable conf and leaves it unchanged" % verb,
+                 r.returncode != 0 and "cannot read" in r.stderr
+                 and open(feeds_conf).read() == conf_bytes
+                 and not os.path.exists(feeds_conf + ".tmp"),
+                 "rc: %s, stderr: %r, conf: %r, tmp: %r" % (
+                     r.returncode, r.stderr[-200:], open(feeds_conf).read(),
+                     os.path.exists(feeds_conf + ".tmp")))
+            os.chmod(feeds_conf, 0)
         # 10. postinst and prerm — the two scripts only the VM suite reached.
         #
         # The install-time runtime copy, the version gate that decides when to
