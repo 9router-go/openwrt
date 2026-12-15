@@ -94,15 +94,26 @@ sysup_record="$STATE_DIR/sysupgrade-data-dir"
 
 # conf_write replaces the file in place (cat into it, not mv over
 # it) so the mode and the inode - and therefore any editor's watch on it - stay
-# what they were. grep -v on a missing file prints nothing and exits 2, so the
-# `|| :` is the success path there. The patterns are literal paths matched
+# what they were. The patterns are literal paths matched
 # fixed and whole-line: a data_dir is operator input, and as a regex a dot in
 # '/mnt/a.b' matches any byte, so the removal used to delete a sibling
 # directory's keep line ('/mnt/axb/db') that the literal write path had just
 # refused to touch. Read and write now agree about what a path is.
+# grep exits 2 on a read error or a bad pattern as well as on a missing file,
+# and the `|| :` that made "no match" an empty tmp made "could not read" one
+# too: a single failed grep then wiped the operator's keep set, the function
+# returned 0 and the install printed success. Every caller guards the call
+# with a file-exists test, so status 1 (no line matched, the success path) and
+# status 2 (could not read) are the only two answers here.
 conf_write() {
 	conf_tmp=/etc/sysupgrade.conf.9router-go.tmp
-	grep -vxF -e "$1" -e "$2" /etc/sysupgrade.conf > "$conf_tmp" 2>/dev/null || : > "$conf_tmp"
+	grep -vxF -e "$1" -e "$2" /etc/sysupgrade.conf > "$conf_tmp" 2>/dev/null
+	grep_status=$?
+	if [ "$grep_status" -gt 1 ]; then
+		rm -f "$conf_tmp"
+		logger -t 9router-go "cannot read /etc/sysupgrade.conf: the keep entries are left unchanged"
+		return 1
+	fi
 	cat "$conf_tmp" > /etc/sysupgrade.conf 2>/dev/null || { rm -f "$conf_tmp"; return 0; }
 	rm -f "$conf_tmp"
 }
