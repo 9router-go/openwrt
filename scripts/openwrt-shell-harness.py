@@ -4231,6 +4231,7 @@ def main():
                 ("nofile_limit", 1048576),
                 ("healthcheck_threshold", 9999),
                 ("healthcheck_timeout", 99999),
+                ("max_json_body_mb", 1024),
             ]:
                 f = cbi_round(field, "99999999")
                 case("luci %s refuses a value its reader clamps away" % field,
@@ -4269,6 +4270,80 @@ def main():
                      and not f.get("PARSE"),
                      "stored=%r error=%r parse=%r" % (
                          f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+            # max_json_body_mb is the same shape but its own bound: the gateway
+            # reads 1..1024, and 0 is the packaged default the export passes
+            # through to the gateway's own 10 MiB ceiling. The two values the
+            # issue names are the ones the export refuses — 2000 and a number
+            # too long for the export's own magnitude test — so the page has to
+            # refuse both instead of storing a setting the service drops.
+            for spelling in ("2000", "99999999999999999999", "10 MiB", "1025"):
+                f = cbi_round("max_json_body_mb", spelling)
+                case("luci max_json_body_mb refuses %r, which the export "
+                     "drops" % spelling,
+                     f.get("STORED") == "-" and f.get("ERROR") != "-"
+                     and not f.get("PARSE"),
+                     "stored=%r error=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+            for spelling in ("1024", "1", "0"):
+                f = cbi_round("max_json_body_mb", spelling)
+                case("luci max_json_body_mb stores %r" % spelling,
+                     f.get("STORED") == spelling and f.get("ERROR") == "-"
+                     and f.get("UCI") == spelling and not f.get("PARSE"),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
+
+            # base_url carries no datatype bound at all, and its comment
+            # claims the origin rule is enforced on the page while the init
+            # script is the only place that applies it. The rule is the
+            # service's own: http:// or https:// followed by a host of
+            # letters, digits, '.', '-' and ':' and nothing else — a path, a
+            # trailing slash, whitespace or any other scheme is refused at
+            # the export with one logd line, so the page must refuse it here
+            # rather than show a saved origin the gateway never reads.
+            for spelling, expected in [
+                ("http://192.168.1.1:20130", "http://192.168.1.1:20130"),
+                ("https://gateway.lan", "https://gateway.lan"),
+                ("http://10.0.0.1", "http://10.0.0.1"),
+                ("https://gateway.lan:8443", "https://gateway.lan:8443"),
+                ("http://2001:db8::1", "http://2001:db8::1"),
+                # the spellings the init script refuses and the export drops
+                ("http://192.168.1.1:20130/dashboard", None),
+                ("http://192.168.1.1/", None),
+                ("ftp://192.168.1.1", None),
+                ("192.168.1.1:20130", None),
+                ("http://", None),
+                ("http://192.168.1.1 x", None),
+                ("http://user@192.168.1.1", None),
+                ("http://192.168.1.1:20130/", None),
+            ]:
+                f = cbi_round("base_url", spelling)
+                label = "luci base_url %r" % (spelling,)
+                if f.get("PARSE"):
+                    case(label, False, "the CBI tree does not parse: %s"
+                         % f["PARSE"])
+                elif expected is None:
+                    case(label, f.get("STORED") == "-" and
+                         f.get("ERROR") != "-",
+                         "stored=%r error=%r" % (f.get("STORED"),
+                                                 f.get("ERROR")))
+                else:
+                    case(label, f.get("STORED") == expected and
+                         f.get("ERROR") == "-" and f.get("UCI") == expected,
+                         "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                        f.get("ERROR"),
+                                                        f.get("UCI")))
+            # A refused submission must not disturb what is stored: a pasted
+            # path beside a working origin cannot drop it silently.
+            f = cbi_round("base_url", "http://192.168.1.1:20130/dashboard",
+                          uci="http://192.168.1.1:20130")
+            case("luci base_url keeps the stored origin when the submission "
+                 "is refused",
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "http://192.168.1.1:20130",
+                 "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                f.get("ERROR"),
+                                                f.get("UCI")))
 
             # 5g. the LuCI controller's backup action must read the helper's
             # output through a pipe, not a shell redirect onto a predictable
