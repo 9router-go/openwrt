@@ -180,6 +180,16 @@ var archELFIdentity = map[string]elfExpect{
 	"arm_cortex-a15_neon-vfpv4": {elfClass32, emARM, "32-bit ARM (armv7)"},
 }
 
+// archNameShape is the shape every OpenWrt architecture name carries: a
+// letter or digit, then letters, digits, '.', '_', '+' or '-'. The name is
+// a path component (the output directory), part of the .ipk filename and
+// the feed index's Architecture field, so a value carrying any other byte
+// is not one this tool can package: a name with a '/' or '..' writes
+// outside -out, and a space breaks the feed stanza. Case-insensitive
+// because the opkg names are lowercase but a Makefile parameter is not
+// guaranteed to be.
+var archNameShape = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9._+-]*$`)
+
 // validateBinaryForArch rejects a payload the declared architecture cannot
 // execute. The ELF header is what is read, not the file name: the Makefile
 // maps OpenWrt names to upstream asset names, and that mapping is exactly
@@ -357,6 +367,15 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 	// Validate every target before writing anything: a half-written dist tree
 	// is harder to reason about than a build that refused to start.
 	for _, t := range sorted {
+		// The arch name is a path component (the output directory), part of
+		// the .ipk filename and the feed index's Architecture field, so a
+		// name carrying a '/' or a space writes outside -out or breaks the
+		// feed stanza. Refused whole, before any target is: the payload
+		// check below can only refuse the bytes, never the name they are
+		// filed under.
+		if !archNameShape.MatchString(t.arch) {
+			return fmt.Errorf("arch %q is not an OpenWrt architecture name (letters, digits, '.', '_', '+' or '-', starting with a letter or digit)", t.arch)
+		}
 		if err := validateBinaryForArch(t.arch, t.bin, binCache[t.bin]); err != nil {
 			return err
 		}
