@@ -556,6 +556,7 @@ def main():
                       auto_update_interval_hours='0', host='',
                       healthcheck='1', backup_schedule='off',
                       backup_time='03:30',
+                      max_json_body_mb='0',
                       enabled='1', auto_update='0', data_dir=None):
             if data_dir is None:
                 data_dir = default_data_dir
@@ -572,6 +573,7 @@ def main():
                 "CFG_healthcheck=%s\n"
                 "CFG_backup_schedule=%s\n"
                 "CFG_backup_time=%s\n"
+                "CFG_max_json_body_mb=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
                 "CFG_trust_cloudflare=%s\n"
@@ -584,6 +586,7 @@ def main():
                                            shquote(log_file), shquote(log_format),
                                            healthcheck, shquote(backup_schedule),
                                            shquote(backup_time),
+                                           shquote(max_json_body_mb),
                                            open_lan, trust_proxy,
                                            trust_cloudflare,
                                            shquote(trusted_proxies),
@@ -599,6 +602,7 @@ def main():
                   trusted_proxies='',
                   auto_update_interval_hours='0', host='',
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
+                  max_json_body_mb='0',
                   enabled='1', auto_update='0', data_dir=None,
                   retarget_default_dir=False):
             body_text = retarget(body)
@@ -615,6 +619,7 @@ def main():
                                  trusted_proxies,
                                  auto_update_interval_hours, host,
                                  healthcheck, backup_schedule, backup_time,
+                                 max_json_body_mb,
                                  enabled, auto_update, data_dir)
             path = os.path.join(tmp, "start.sh")
             write(path, prelude + injected + body_text + "\nstart_service\n")
@@ -742,6 +747,50 @@ def main():
         r = start(0, "20131", log_format='')
         case("an empty log_format exports nothing", "LOG_FORMAT" not in r.procd,
              "procd params: %r" % (r.procd,))
+        # 4d-bis. MAX_JSON_BODY_SIZE_MB is a first-class key the gateway
+        # reads, and an out-of-range value is a boot failure: an operator
+        # whose largest request bodies exceed the 10 MiB default had no
+        # supported ceiling override on OpenWrt, because no env or .env
+        # exists there. The bound is mirrored (1..1024, the gateway's own),
+        # so a typo can never fail the boot: a usable value is exported, and
+        # anything else exports nothing with a log line naming the value.
+        r = start(0, "20131", max_json_body_mb='64')
+        case("max_json_body_mb becomes MAX_JSON_BODY_SIZE_MB",
+             "env MAX_JSON_BODY_SIZE_MB=64" in r.procd,
+             "procd params: %r" % (r.procd,))
+        for edge in ('1', '1024'):
+            r = start(0, "20131", max_json_body_mb=edge)
+            case("the bound's edge (%s) is exported" % edge,
+                 ("env MAX_JSON_BODY_SIZE_MB=%s" % edge) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        # 0 is the packaged default and means "the gateway's own ceiling",
+        # so it is as silent as an absent option.
+        r = start(0, "20131", max_json_body_mb='0')
+        case("the default max_json_body_mb exports nothing",
+             "MAX_JSON_BODY_SIZE_MB" not in r.procd
+             and r.returncode == 0,
+             "procd params: %r" % (r.procd,))
+        # The three spellings that would fail the gateway's boot if they
+        # reached it: a non-number, a zero, and a value above the ceiling.
+        open(logger_file, "w").close()
+        for bad in ('0', 'abc', '2000', '99999999999999999999', '1.5', ''):
+            r = start(0, "20131", max_json_body_mb=bad)
+            case("max_json_body_mb %r exports nothing" % (bad,),
+                 "MAX_JSON_BODY_SIZE_MB" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        logged = (open(logger_file).read()
+                  if os.path.exists(logger_file) else "")
+        case("a refused max_json_body_mb is logged, naming the value",
+             "2000" in logged and "abc" in logged
+             and "is outside 1-1024" in logged
+             and "is not a whole number of MiB" in logged,
+             "logger: %r" % (logged,))
+        case("the default max_json_body_mb is not logged",
+             "max_json_body_mb '0'" not in logged
+             and "max_json_body_mb 0 " not in logged,
+             "logger: %r" % (logged,))
         # 4e. TRUST_PROXY and TRUSTED_PROXIES are opt-in, and the default is
         # off. The gateway honours X-Forwarded-For / X-Real-IP only when one
         # of the two is present, and trusting those headers is what lets a
