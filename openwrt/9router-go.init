@@ -689,6 +689,19 @@ status() {
 # `initscript=$1; action=$2; shift 2; …; $action "$@"`, so the command name is
 # shifted away before the call and the requested state lands in $1.
 sync_cron() {
+# rc.common shifts the command name away, so a bare `sync_cron` delivers
+# $1='' and `sync_cron on` delivers 'on'. cron_set installs on exactly '1'
+# and removes on everything else, so both spellings used to delete the
+# health-check cron line, exit 0, and print nothing — a silent watchdog
+# uninstall. The verbs are documented as 0|1 and the harness has always
+# passed 0 or 1; anything else is usage, not a state.
+case "$1" in
+	0|1) ;;
+	*)
+		echo "usage: $0 sync_cron <0|1>" >&2
+		return 1
+		;;
+esac
 cron_set healthcheck "$1" "* * * * * $HEALTHCHECK"
 }
 
@@ -842,6 +855,19 @@ sync_backup_cron() {
 	# it: two crontab rewrites and two cron restarts each time. The reads have
 	# to see the config wherever the verb is dispatched from.
 	config_load "$NAME"
+	# The same guard as sync_cron, for the same rc.common reason: rc.common
+	# shifts the command name away, so a bare `sync_backup_cron` delivers $1=''
+	# and `sync_backup_cron on` delivers 'on'. The case below installs only on
+	# exactly '1' and removes on everything else, so both spellings deleted the
+	# scheduled-backup entry, exited 0 and printed nothing — a silent backup
+	# uninstall. The verbs are documented as 0|1; anything else is usage.
+	case "$want" in
+		0|1) ;;
+		*)
+			echo "usage: $0 sync_backup_cron <0|1>" >&2
+			return 1
+			;;
+	esac
 	case "$want" in
 	1)
 		config_get schedule main backup_schedule 'off'

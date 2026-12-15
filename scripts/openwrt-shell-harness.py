@@ -1672,6 +1672,71 @@ def main():
         case("sync_backup_cron 0 leaves the operator's helper line standing",
              "9router-go-backup --verify" in open(crontab).read(),
              "crontab: %r" % (open(crontab).read(),))
+        # 7a''. rc.common shifts the command name away before it dispatches an
+        # EXTRA_COMMANDS verb, so a bare `9router-go sync_cron` delivers $1=''
+        # and `sync_cron on` delivers 'on'. cron_set installs only on exactly
+        # '1' and removes on everything else, so both spellings used to delete
+        # the entry, exit 0, and print nothing — a silent uninstall of the
+        # watchdog (or the scheduled backups). Each verb is dispatched the
+        # way rc.common does it: name shifted away, so the requested state
+        # lands in $1 and an absent one shows up as one empty argument.
+        write(crontab,
+              "*/5 * * * * /usr/bin/operator-job\n"
+              "0 4 * * * /usr/bin/9router-go-backup --verify\n"
+              "*/2 * * * * /usr/bin/9router-go-healthcheck | logger -t probe\n",
+              0o644)
+        init_command("sync_cron", "1")
+        backup_cron_command("sync_backup_cron", "1")
+        for label, args in [("an empty state", [""]),
+                            ("a spelled state", ["on"]),
+                            ("no argument at all", []),
+                            ("a junk state", ["yes"])]:
+            r = init_command("sync_cron", *args)
+            out = (r.stdout or "") + (r.stderr or "")
+            case("sync_cron with %s leaves the probe line standing" % label,
+                 len(owned("healthcheck")) == 1
+                 and "9router-go-healthcheck | logger" in open(crontab).read(),
+                 "lines: %r, crontab: %r" % (owned("healthcheck"),
+                                             open(crontab).read()))
+            case("sync_cron with %s returns non-zero" % label,
+                 r.returncode != 0,
+                 "exit %d, out %r" % (r.returncode, out[-200:]))
+            case("sync_cron with %s names the usage" % label,
+                 "usage" in out and "sync_cron" in out,
+                 "out: %r" % (out[-200:],))
+        for label, args in [("an empty state", [""]),
+                            ("a spelled state", ["on"]),
+                            ("no argument at all", []),
+                            ("a junk state", ["yes"])]:
+            r = backup_cron_command("sync_backup_cron", *args)
+            out = (r.stdout or "") + (r.stderr or "")
+            case("sync_backup_cron with %s leaves the backup line standing" % label,
+                 len(owned("backup")) == 1
+                 and "9router-go-backup --verify" in open(crontab).read(),
+                 "lines: %r, crontab: %r" % (owned("backup"),
+                                             open(crontab).read()))
+            case("sync_backup_cron with %s returns non-zero" % label,
+                 r.returncode != 0,
+                 "exit %d, out %r" % (r.returncode, out[-200:]))
+            case("sync_backup_cron with %s names the usage" % label,
+                 "usage" in out and "sync_backup_cron" in out,
+                 "out: %r" % (out[-200:],))
+        # 0 and 1 still work on both verbs, which is the whole documented
+        # surface: the guard refuses what is not a state, not the state.
+        init_command("sync_cron", "1")
+        case("sync_cron 1 still installs the line after the refusals",
+             len(owned("healthcheck")) == 1, "lines: %r" % (owned("healthcheck"),))
+        backup_cron_command("sync_backup_cron", "1")
+        case("sync_backup_cron 1 still installs the line after the refusals",
+             len(owned("backup")) == 1, "lines: %r" % (owned("backup"),))
+        init_command("sync_cron", "0")
+        backup_cron_command("sync_backup_cron", "0")
+        case("sync_cron 0 and sync_backup_cron 0 still remove the lines",
+             not owned("healthcheck") and not owned("backup"),
+             "lines: %r" % (cron_lines(),))
+        case("the refused spellings left the operator's own job alone",
+             "operator-job" in open(crontab).read(),
+             "crontab: %r" % (open(crontab).read(),))
         # The default schedule installs nothing on a config that predates the
         # options: an upgrade must not start writing backups nobody asked for.
         write(crontab, "*/5 * * * * /usr/bin/operator-job\n", 0o644)
