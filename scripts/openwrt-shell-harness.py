@@ -2294,11 +2294,21 @@ def main():
         state_dir = os.path.join(tmp, "state")
         os.makedirs(state_dir, exist_ok=True)
 
+        # The specific rewrites go FIRST. retarget() has already rewritten
+        # /var/run and /etc/init.d/9router-go by the time it returns, so a
+        # specific replace placed after it matches nothing — or, worse, matches
+        # the tail of the rewritten string and splices an absolute path into
+        # the middle of it (verified: PIDFILE=<tmp>/<tmp>/run/pid, a path that
+        # never exists). The stop/start rewrite is recorded rather than
+        # replaced with `true`: the restart-after-copy line it stands for has
+        # no other observable, and the redirections are part of the match
+        # because the replacement appends to its own log.
         def retarget_helper(text):
-            text = retarget(text)
             text = text.replace("/var/run/9router-go.pid", sh_path(pidfile))
             text = text.replace("/etc/9router-go", sh_path(state_dir))
-            text = re.sub(r"/etc/init\.d/9router-go\s+(stop|start)", "true", text)
+            text = re.sub(r"/etc/init\.d/9router-go\s+(stop|start)\s*>/dev/null\s*2>&1\s*\|\|\s*true",
+                          "printf '%s\\\\n' '\\1' >> \"${BK_INITD_LOG:-/dev/null}\"", text)
+            text = retarget(text)
             return text
 
         def peek(path):
@@ -2312,6 +2322,26 @@ def main():
         write(db_file, "checkpointed\n", 0o644)
         write(db_file + "-wal", "frames-from-a-killed-process\n", 0o644)
         run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        # 8a0. the retarget order, proven by the path it has to produce.
+        # retarget_helper used to apply its specific rewrites AFTER retarget(),
+        # which had already rewritten /var/run: the absolute replacement matched
+        # the tail of the rewritten string and produced a doubled
+        # PIDFILE=<tmp>/<tmp>/run/pid, a path that never exists. service_running
+        # then answered 1 forever, was_running was always 0, and the
+        # restart-after-copy line never executed in any case. A live pid in the
+        # retargeted PIDFILE is the only way to prove the path is the one the
+        # script reads.
+        bk_log = os.path.join(tmp, "bk-initd.log")
+        write(pidfile, "%d\n" % os.getpid(), 0o644)
+        env_bk = dict(helper_env)
+        env_bk["BK_INITD_LOG"] = bk_log
+        run([sh, bk_path, "save", out], env_bk, cwd=tmp)
+        calls = open(bk_log).read() if os.path.exists(bk_log) else ""
+        case("a live pid restarts the gateway after the copy",
+             "start" in calls,
+             "init.d calls: %r" % (calls.strip(),))
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
         # 8a. one copy at a time. Three entry points reach copy_state — the cron
         # scheduled job, an operator's save, and the LuCI Backup now button —
         # and two interleaved copies on one target write the same file while
