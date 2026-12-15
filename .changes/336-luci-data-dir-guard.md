@@ -1,0 +1,1 @@
+- fix(luci): refuse a `data_dir` the runtime cannot use — the field accepted any string, so a relative path stored, postinst's `mkdir -p` ran it relative to `/`, and the keep-set pair named a path `sysupgrade` cannot reach; the page now refuses anything that does not begin with `/` or that carries whitespace, naming the expected form.
