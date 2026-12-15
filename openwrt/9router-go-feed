@@ -134,8 +134,19 @@ do_add() {
 	touch "$CONF"
 	# Rewrite rather than append: re-running `add` must not stack duplicates,
 	# and every other line in the file is preserved.
+	# grep exits 2 on a read error or a bad pattern, not only on no match,
+	# and `|| true` made both an empty tmp: an unreadable CONF then replaced
+	# itself with an empty file, destroying every other registered feed —
+	# the failure #310 fixed in postinst, never carried here. Status 1 is
+	# the success path, so only a status above 1 is refused.
 	tmp="$CONF.tmp"
-	grep -v "^src/gz $FEED_NAME " "$CONF" > "$tmp" 2>/dev/null || true
+	grep_status=0
+	grep -v "^src/gz $FEED_NAME " "$CONF" > "$tmp" 2>/dev/null || grep_status=$?
+	if [ "$grep_status" -gt 1 ]; then
+		rm -f "$tmp"
+		echo "9router-go-feed: cannot read $CONF: the feed list is left unchanged" >&2
+		return 1
+	fi
 	feed_line "$url" >> "$tmp"
 	mv -f "$tmp" "$CONF"
 
@@ -146,7 +157,15 @@ do_add() {
 do_remove() {
 	[ -f "$CONF" ] || { echo "9router-go-feed: no $CONF"; return 0; }
 	tmp="$CONF.tmp"
-	grep -v "^src/gz $FEED_NAME " "$CONF" > "$tmp" 2>/dev/null || true
+	# The same grep-status guard `add` carries: a read error must leave the
+	# operator's other feed lines alone, not blank them.
+	grep_status=0
+	grep -v "^src/gz $FEED_NAME " "$CONF" > "$tmp" 2>/dev/null || grep_status=$?
+	if [ "$grep_status" -gt 1 ]; then
+		rm -f "$tmp"
+		echo "9router-go-feed: cannot read $CONF: the feed list is left unchanged" >&2
+		return 1
+	fi
 	mv -f "$tmp" "$CONF"
 	echo "9router-go-feed: removed from $CONF"
 }
