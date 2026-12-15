@@ -571,7 +571,10 @@ backup that reported success. The lock is an atomic `mkdir` in
 `/etc/9router-go/backup.lock` that records its holder's pid, so a copy killed
 mid-run (a `kill -9`, a reboot during the copy) leaves a stale lock that the
 next run steals rather than obeys, and an operator never has to remove a
-directory by hand. `restore` obeys the same lock before it stages or deletes
+directory by hand. A lock with no pid recorded yet — the window between the
+mkdir and the pid write — is backed off from rather than stolen: it is a
+holder that is still starting, not one that died. `restore` obeys the same
+lock before it stages or deletes
 anything: it is a fourth writer of the live database, and a restore over a copy
 in flight takes that copy's `-wal` with it.
 
