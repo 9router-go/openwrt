@@ -369,10 +369,12 @@ LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped cont
 --   lua5.1 stub.lua controller.lua <action> <rc> [helper-output] [pid]
 --
 -- os.execute answers <rc>, which is Lua 5.1's raw system() status: a command
--- that exited 1 answers 256. The backup helper's captured output file answers
--- [helper-output], and the pid file answers [pid] when one is given. Those
--- are the whole input the page's badge reads, so they are what the stub
--- varies.
+-- that exited 1 answers 256. run_backup does not use it: it io.popen's the
+-- helper with an appended `printf` carrying the status line, so the popen
+-- override answers [helper-output] followed by that line with <rc> as the
+-- status - the exact bytes a real run produces. The pid file answers [pid]
+-- when one is given. Those are the whole input the page's badge reads, so
+-- they are what the stub varies.
 --
 -- module() is the chunk's own call. The stub has already built the module
 -- table and set it as the chunk's environment, so the call is a no-op; on a
@@ -388,6 +390,16 @@ local written = ""
 os.execute = function(cmd)
 	commands[#commands + 1] = cmd
 	return rc
+end
+
+local RC_TAG = "9router-go-backup rc "
+io.popen = function(cmd)
+	commands[#commands + 1] = cmd
+	local body = helper_out ~= "" and (helper_out .. "\n") or ""
+	return {
+		read = function(self, fmt) return body .. RC_TAG .. rc .. "\n" end,
+		close = function(self) end,
+	}
 end
 
 local fs = {}
@@ -482,6 +494,8 @@ function translate(s) return s end
 
 dofile(arg[1])
 '''
+
+
 
 
 def write(path, text, mode=0o755):
@@ -4915,6 +4929,53 @@ def main():
                  "fails and a pid file is left",
                  '"ok":false' in (f.get("BODY") or "")
                  and '"pid":"4242"' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+
+        # The backup button's answer. run_backup maps the helper's exit
+        # status to ok:, and the helper's lock refusal is a deliberate exit
+        # 0: it backs off quietly so cron says nothing, and reports the
+        # refusal in its output instead of a code. The page colours any
+        # non-empty message green beside the status badge, so a backup that
+        # did NOT run was reported as a successful one. The same stub above
+        # loads the shipped controller text and answers with the two values a
+        # real run produces — the helper's exit status and its captured
+        # output.
+
+            busy = ("9router-go-backup: another backup is running "
+                    "(pid 4242), not starting")
+            f = ctrl_round("backup", 0, busy)
+            resp = f.get("BODY")
+            case("luci backup answers ok:false when the lock refuses",
+                 resp is not None and '"ok":false' in resp
+                 and '"action":"backup"' in resp
+                 and '"error":"9router-go-backup: another backup is running '
+                 '(pid 4242), not starting"' in resp
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (resp, f.get("PARSE")))
+            # The other documented refusal: a lock whose holder has not
+            # written its pid yet. Same exit-0 shape, same demotion.
+            starting = ("9router-go-backup: another backup is starting "
+                        "(no pid recorded), not starting")
+            f = ctrl_round("backup", 0, starting)
+            case("luci backup answers ok:false when the lock has no pid yet",
+                 '"ok":false' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # The control half: a backup that ran still answers ok:true, so
+            # the demotion did not turn every backup red.
+            saved = "/opt/9router-backups/9router-1.9.18.tar.gz"
+            f = ctrl_round("backup", 0, saved)
+            case("luci backup answers ok:true with the saved path",
+                 '"ok":true' in (f.get("BODY") or "")
+                 and ('"message":"%s"' % saved) in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # And a helper that failed still answers ok:false, whatever its
+            # output says.
+            f = ctrl_round("backup", 256, "9router-go-backup: cannot copy the db")
+            case("luci backup answers ok:false when the helper fails",
+                 '"ok":false' in (f.get("BODY") or "")
                  and not f.get("PARSE"),
                  "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
 

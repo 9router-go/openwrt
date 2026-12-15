@@ -80,7 +80,16 @@ local function run_backup()
 		rc = tonumber(raw:sub(cut + #RC_TAG):match("^%s*%d+")) or 0
 		raw = raw:sub(1, cut - 1)
 	end
-	return (rc == 0), trim(raw)
+	local ok = (rc == 0)
+	-- The lock refusal is the helper's one deliberate exit 0: it backs off
+	-- quietly so cron says nothing, and says so in its output instead of an
+	-- exit code. A backup that did not run is not a success, and the page
+	-- colours any non-empty message green beside the status badge — so the
+	-- answer has to carry what the operator reads, not the exit status alone.
+	if ok and trim(raw):find("another backup is", 1, true) then
+		ok = false
+	end
+	return ok, trim(raw)
 end
 
 local function read_state()
