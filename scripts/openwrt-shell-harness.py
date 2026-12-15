@@ -4304,6 +4304,26 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
 
+# 23. every opkg upgrade re-enables a deliberately disabled service:
+        # postinst calls enable unconditionally and prerm exits early on the
+        # upgrade argument, so an operator who ran disable had the rc.d links
+        # recreated by every upgrade and the service returned at the next boot.
+        # opkg passes the previous version as the second argument, which is the
+        # only handle the package has on the two cases.
+        d = fresh_pkg("pkg-data-upgrade-enable")
+        run_pkg(postinst_text, [], d)
+        calls_install = text_of(pkg_calls) or ""
+        open(pkg_calls, "w").close()
+        r = run_pkg(postinst_text, ["configure", "1.9.13"], d)
+        calls_upgrade = text_of(pkg_calls) or ""
+        case("a fresh install still enables the service",
+             "enable" in calls_install, "calls: %r" % (calls_install,))
+        case("an upgrade does not re-enable a disabled service",
+             "enable" not in calls_upgrade, "calls: %r" % (calls_upgrade,))
+        case("an upgrade still starts the service",
+             "start" in calls_upgrade, "calls: %r" % (calls_upgrade,))
+        case("an upgrade does not abort", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

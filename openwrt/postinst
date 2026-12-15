@@ -214,7 +214,13 @@ if [ ! -x "$runtime" ] || [ "$recorded" != "$PKG_VERSION" ] ||
 	fi
 fi
 
-/etc/init.d/9router-go enable
+# opkg passes the previous version as the second argument on an upgrade and
+# nothing on a fresh install. prerm exits early for that same upgrade, so the
+# package has no other way to tell the two apart: calling enable
+# unconditionally recreated the rc.d links of a service the operator had
+# disabled, and the service came back at the next boot. A disabled service
+# stays disabled across an upgrade, and a fresh install is still registered.
+[ -n "$2" ] || /etc/init.d/9router-go enable
 
 # Healthcheck: let the init script own the cron entry. It installs the
 # once-a-minute probe when enabled, removes it otherwise, and compares the
