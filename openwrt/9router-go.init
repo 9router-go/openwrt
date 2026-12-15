@@ -236,6 +236,7 @@ start_service() {
 	local mem_limit nofile_limit
 	local backup_schedule backup_time
 	local trust_proxy trusted_proxies
+	local auth_cookie_secure
 	local auto_update_interval_hours expanded
 	# Read beside the other opt-in exports, not with the options above: this
 	# is its only consumer, and the export block is the one place that
@@ -307,6 +308,21 @@ start_service() {
 	esac
 	config_get_bool open_lan main open_lan 0
 	config_get_bool trust_proxy main trust_proxy 0
+	# The Secure attribute on the dashboard's session cookie, exported as
+	# AUTH_COOKIE_SECURE=true when the option reads 1. The gateway sets
+	# httpOnly and SameSite=Lax on every start and marks the cookie Secure
+	# only when it is asked to, because a browser that receives a Secure
+	# cookie over plain HTTP never sends it back: an operator reaching the
+	# dashboard over plain HTTP would see every login fail. The one who
+	# wants it terminates TLS in front of the package's TRUST_PROXY pair,
+	# so the option is here and the export is gated on this option alone.
+	# Same arithmetic guard as the four booleans above: an empty or
+	# non-boolean read must be this option's default (off), not a shell
+	# error that happens to land on it.
+	config_get_bool auth_cookie_secure main auth_cookie_secure 0
+	case "$auth_cookie_secure" in
+		''|*[!01]*) auth_cookie_secure=0 ;;
+	esac
 	config_get_bool trust_cloudflare main trust_cloudflare 0
 	# The same arithmetic guard the three options above carry, for the two
 	# booleans that only gate an export and a firewall rule: an empty or
@@ -616,6 +632,16 @@ start_service() {
 		else
 			logger -t "$NAME" "trusted_proxies entry '$TP_BAD_ENTRY' is not an address or CIDR the gateway parses, exporting nothing"
 		fi
+	fi
+	# The Secure attribute on the dashboard's session cookie, the one half
+	# of the cookie the runtime does not set unprompted: httpOnly and
+	# SameSite=Lax are always there, and a browser that receives a Secure
+	# cookie over plain HTTP never sends it back, so a dashboard reached
+	# over plain HTTP would see every login fail. The export exists for
+	# the operator who terminates TLS in front of the package's proxy
+	# pair; the default exports nothing and leaves the cookie as it was.
+	if [ "$auth_cookie_secure" -eq 1 ]; then
+		procd_set_param env AUTH_COOKIE_SECURE="true"
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
