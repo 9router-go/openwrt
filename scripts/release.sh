@@ -72,26 +72,37 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
 fi
 
 # The tag must name a release that actually exists upstream, or `make ipk-bins`
-# fails to fetch the binary a package would ship.
-if command -v curl >/dev/null 2>&1; then
-  URL="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
-  # Unauthenticated API calls share the caller IP's 60/hour budget and answer
-  # 403 on a busy CI runner, which is indistinguishable here from a missing
-  # tag. Use the token when one is exported; a local run without one still
-  # works as long as the budget is not exhausted.
-  AUTH=()
-  TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-  if [ -n "$TOKEN" ]; then
-    AUTH=(-H "Authorization: Bearer $TOKEN")
-  fi
-  if ! curl -fsSL "${AUTH[@]}" "$URL" >/dev/null; then
-    echo "ERROR: no luqman-v1/9router-go release tagged $TAG." >&2
-    echo "       make ipk-bins downloads its 9router-go-<goos>-<goarch> assets," >&2
-    echo "       so a package cannot be built against a tag that does not exist." >&2
-    exit 1
-  fi
-  echo "  upstream release $TAG exists"
+# fails to fetch the binary a package would ship. AGENTS.md and
+# docs/RELEASE-ASSETS.md both promise this refusal unconditionally, so the guard
+# cannot be conditional on a tool being installed: wrapped in
+# `if command -v curl`, a host without curl skipped the whole check, --dry-run
+# printed the full release plan, and a tag nobody ever published reached
+# `git tag` and `git push`. Refuse and name what the check protects.
+if ! command -v curl >/dev/null 2>&1; then
+  echo "ERROR: curl is missing, so this script cannot check that the tag exists upstream." >&2
+  echo "       The preflight verifies $TAG is a published luqman-v1/9router-go release," >&2
+  echo "       because make ipk-bins downloads its 9router-go-<goos>-<goarch> assets from it." >&2
+  echo "       Install curl, or check the release by hand:" >&2
+  echo "         curl -fsSL https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG" >&2
+  exit 1
 fi
+URL="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
+# Unauthenticated API calls share the caller IP's 60/hour budget and answer
+# 403 on a busy CI runner, which is indistinguishable here from a missing
+# tag. Use the token when one is exported; a local run without one still
+# works as long as the budget is not exhausted.
+AUTH=()
+TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+if [ -n "$TOKEN" ]; then
+  AUTH=(-H "Authorization: Bearer $TOKEN")
+fi
+if ! curl -fsSL "${AUTH[@]}" "$URL" >/dev/null; then
+  echo "ERROR: no luqman-v1/9router-go release tagged $TAG." >&2
+  echo "       make ipk-bins downloads its 9router-go-<goos>-<goarch> assets," >&2
+  echo "       so a package cannot be built against a tag that does not exist." >&2
+  exit 1
+fi
+UPSTREAM_CHECK="release $TAG exists upstream"
 
 BRANCH="$(git branch --show-current)"
 IS_PRERELEASE=false
@@ -114,6 +125,7 @@ echo "Release plan:"
 echo "  version:  $VER ($CHANNEL channel)"
 echo "  tag:      $TAG"
 echo "  branch:   $BRANCH"
+echo "  upstream: $UPSTREAM_CHECK"
 if [ "$IS_PRERELEASE" = true ]; then
   echo "  files:    VERSION"
   echo "            (version.json untouched — keeps advertising the newest stable)"
