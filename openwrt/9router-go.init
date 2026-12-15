@@ -663,7 +663,10 @@ start_service() {
 	# behind after open_lan=0 would keep the dashboard reachable from the LAN,
 	# which is the opposite of what the operator asked for.
 	if [ "$open_lan" -eq 1 ]; then
-		firewall_allow_lan "$port"
+		# A commit the firewall functions cannot save makes the start a
+		# failure, not a success with a rule that is gone on the next boot:
+		# the function logs what happened and this propagates it.
+		firewall_allow_lan "$port" || return 1
 	else
 		firewall_disallow_lan
 	fi
@@ -938,7 +941,16 @@ firewall_allow_lan() {
 	done
 
 	if [ "$FW_CHANGED" -eq 1 ]; then
-		uci -q commit firewall >/dev/null 2>&1
+		# A commit that fails (read-only /etc, full overlay) leaves the reload
+		# below loading the previous committed config while FW_CHANGED reports
+		# a change and start_service exits 0 claiming the rule allows the
+		# port. The rule vanishes on the next boot with no trace, so the
+		# status decides whether the reload runs at all and what the start
+		# answers.
+		if ! uci -q commit firewall >/dev/null 2>&1; then
+			logger -t "$NAME" "cannot commit the firewall config: the LAN rule for port $port is not saved"
+			return 1
+		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
 		logger -t "$NAME" "LAN firewall rule allows port $port"
 	fi
