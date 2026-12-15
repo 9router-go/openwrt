@@ -1988,6 +1988,71 @@ done
 if [ -z "$out" ]; then echo "stub curl: no -o" >&2; exit 1; fi
 printf '\177ELF\002\001' > "$out"
 ` // sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
+// The VM workflow's header claims a ~25-minute job, and its boot step is
+// bounded at 40 - but the JOB had no timeout-minutes, so a hung harness or
+// QEMU step ran to GitHub's 360-minute default and burned six runner hours
+// while the concurrency group only cancels a run a newer push supersedes.
+// Every job in this workflow states its own bound at the job level, so the
+// budget is a property of the job rather than of whichever step remembered to
+// set one.
+func TestVMWorkflowJobsStateATimeout(t *testing.T) {
+	wf := filepath.Join("..", "..", ".github", "workflows", "openwrt-vm-test.yml")
+	body, err := os.ReadFile(wf)
+	if err != nil {
+		t.Fatalf("read %s: %v", wf, err)
+	}
+
+	lines := strings.Split(string(body), "\n")
+	// isJobHeader reports a two-space-indented `name:` line: a job in `jobs:`,
+	// where a job's own keys sit at four spaces.
+	isJobHeader := func(line string) bool {
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			return false
+		}
+		trimmed := strings.TrimSpace(line)
+		return strings.HasSuffix(trimmed, ":") && !strings.Contains(trimmed, " ")
+	}
+
+	// The scan starts at `jobs:` so a same-shape key in `on:` or `permissions:`
+	// is not mistaken for a job.
+	inJobs := false
+	jobs := 0
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "jobs:" {
+			inJobs = true
+			continue
+		}
+		if !inJobs || !isJobHeader(line) {
+			continue
+		}
+		jobs++
+		jobLevel := false
+		for _, jobLine := range lines[i+1:] {
+			if isJobHeader(jobLine) {
+				break
+			}
+			// A job's own keys sit at four spaces; a step's timeout-minutes
+			// sits deeper and bounds only that step, so a scan that accepted
+			// any "timeout-minutes:" would pass on a job whose other steps
+			// can still hang for six runner hours.
+			if jobLine == "    timeout-minutes:" ||
+				strings.HasPrefix(jobLine, "    timeout-minutes: ") {
+				jobLevel = true
+				break
+			}
+		}
+		if !jobLevel {
+			t.Errorf("%s job %s has no job-level timeout-minutes: a hung step "+
+				"then runs to the 360-minute default instead of the ~25-minute "+
+				"budget the workflow declares", wf, strings.TrimSpace(line))
+		}
+	}
+	if jobs == 0 {
+		t.Fatalf("no jobs parsed in %s; the assertion above covered nothing", wf)
+	}
+}
+
+// sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
 // writes a sums file the same shape upstream publishes.
 // The release publish step walks the merged build artifact. Its layout is two
 // levels deep — ipkbuild writes <out>/<arch>/ and the workflow passes -out
