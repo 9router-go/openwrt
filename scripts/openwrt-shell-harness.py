@@ -3999,6 +3999,37 @@ def main():
              "new logger lines: %r" % (logged[before:],))
         case("a relative log_file does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+    # 15. with no /etc/config/firewall both firewall functions return 0
+        # silently: an image with no firewall package, or a config deleted
+        # by hand, has open_lan=1 report a successful start with LAN access
+        # still closed and open_lan=0 report success with nothing removed.
+        # The only evidence either way is the rule the operator cannot
+        # see, so each early return has to say what it skipped.
+        before = len(open(logger_file).read()) if os.path.exists(logger_file) else 0
+        write(firewall_cfg, "config defaults\n\toption input 'REJECT'\n", 0o644)
+        os.remove(firewall_cfg)
+        r = start(1, "20130")
+        logged = open(logger_file).read() if os.path.exists(logger_file) else ""
+        new = logged[before:]
+        case("open_lan=1 without a firewall config logs one line",
+             len([l for l in new.splitlines() if "/firewall" in l]) == 1,
+             "new logger lines: %r" % (new,))
+        case("open_lan=1 without a firewall config names the port",
+             "20130" in new, "new logger lines: %r" % (new,))
+        case("open_lan=1 without a firewall config does not abort start",
+             r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        before = len(logged)
+        r = start(0, "20130")
+        logged = open(logger_file).read() if os.path.exists(logger_file) else ""
+        new = logged[before:]
+        case("open_lan=0 without a firewall config logs one line",
+             len([l for l in new.splitlines() if "/firewall" in l]) == 1,
+             "new logger lines: %r" % (new,))
+        case("open_lan=0 without a firewall config does not abort start",
+             r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        write(firewall_cfg, "config defaults\n\toption input 'REJECT'\n", 0o644)
     # 18. a gateway that cannot start is restarted every threshold minutes
         # forever with no throttle: the shipped healthcheck_backoff=0 armed no
         # window and carried no throttle either, so an unstartable binary was
