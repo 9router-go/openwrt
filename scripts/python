@@ -49,6 +49,13 @@ for candidate in "${PYTHON:-}" python3 python py; do
 	if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)' 2>/dev/null; then
 		exec "$candidate" "$@"
 	fi
+	# $PYTHON exists for the operator who pins a venv interpreter. When that
+	# probe fails the loop used to continue silently, so the operator got a
+	# different interpreter with no word about it and every later failure was
+	# reported against the suite instead of the pin.
+	if [ -n "${PYTHON:-}" ] && [ "$candidate" = "$PYTHON" ]; then
+		echo "python: \$PYTHON=$candidate did not run; trying python3, python and py." >&2
+	fi
 done
 echo "python: no working interpreter on PATH (tried \$PYTHON, python3, python, py)." >&2
 echo "python: install Python 3, or set PYTHON=/path/to/python3." >&2
