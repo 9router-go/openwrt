@@ -1,0 +1,1 @@
+- test(ci): gate `gateway-release.yml`'s preflight asset list against `IPK_ARCHES` — the release preflight verified its own hardcoded pair of binaries, so adding or renaming an asset left it verifying the old pair: the preflight passed for a release whose new asset was missing and the download 404'd after the tag was cut.
