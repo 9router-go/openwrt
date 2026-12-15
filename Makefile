@@ -139,6 +139,14 @@ help:
 # (`9router-go-linux/amd64` is a 404) and the default list carried it until a CI
 # run exposed it. A path is also accepted for a local binary, but only one of
 # `/*`, `dist/*` or `./*` — something the caller actually built.
+#
+# The RHS is cut at the FIRST '=' (`${pair#*=}`), the same split
+# IPK_ARCH_ARGS's `$(word …,$(subst =, ,…))` makes and the same one
+# tools/ipkbuild's `strings.Cut(v, "=")` makes. Cutting at the last '=' instead
+# (`##`) split a legal local path in half: `x86_64=dist/bin=a` answered the
+# guard with `a`, so a path the operator built was refused as an asset name
+# upstream does not publish, while `make -n ipk` was handing ipkbuild the whole
+# RHS. Both parsers have to read the same value out of the same entry.
 ipk-bins:
 	@set -e; \
 	case "$(VERSION)" in \
@@ -152,7 +160,7 @@ ipk-bins:
 		exit 1; \
 	fi; \
 	for pair in $(IPK_ARCHES); do \
-		go=$${pair##*=}; \
+		go=$${pair#*=}; \
 		case "$$go" in \
 			/*|dist/*|./*) continue ;; \
 			linux-amd64|linux-arm64|linux-amd64-noavx) ;; \
@@ -173,7 +181,7 @@ ipk-bins:
 		"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/SHA256SUMS.txt" \
 		|| { echo "failed to download SHA256SUMS.txt for v$(VERSION) from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
 	for pair in $(IPK_ARCHES); do \
-		target=$${pair%%=*}; go=$${pair##*=}; \
+		target=$${pair%%=*}; go=$${pair#*=}; \
 		case "$$go" in \
 			/*|dist/*|./*) out="$$go"; fetched=no ;; \
 			*) out=$(IPK_BIN_DIR)/$$go; fetched=yes ;; \
