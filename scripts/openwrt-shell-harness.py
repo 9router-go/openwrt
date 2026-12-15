@@ -3313,6 +3313,34 @@ def main():
                      r.returncode, r.stderr[-200:], open(feeds_conf).read(),
                      os.path.exists(feeds_conf + ".tmp")))
             os.chmod(feeds_conf, 0)
+        # The conf is the operator's file, and an operator can carry it as a
+        # symlink onto a shared feed list. add/remove built a $CONF.tmp and
+        # mv'd it over the path: the link was replaced by a regular file, so
+        # the target kept only its old lines, the new path lost every line
+        # the target carried, and the mount the link pointed at stopped
+        # receiving writes. The write is now a cat in place — the same
+        # in-place pattern postinst's conf_write uses — so the link, the
+        # mode and the inode survive.
+        feed_target = os.path.join(tmp, "real-feeds.conf")
+        write(feed_target, "src/gz other http://other.example/x86_64\n", 0o644)
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        os.symlink(feed_target, feeds_conf)
+        run([sh, feed_path, "add", "http://feed.invalid"], env, cwd=tmp)
+        case("feed add writes through a symlinked conf",
+             os.path.islink(feeds_conf)
+             and "src/gz other http://other.example/x86_64" in open(feed_target).read()
+             and "src/gz 9router-go http://feed.invalid/x86_64" in open(feed_target).read(),
+             "link: %r, target: %r" % (os.path.islink(feeds_conf),
+                                       open(feed_target).read()[:120]))
+        run([sh, feed_path, "remove"], env, cwd=tmp)
+        case("feed remove writes through a symlinked conf",
+             os.path.islink(feeds_conf)
+             and "src/gz other http://other.example/x86_64" in open(feed_target).read()
+             and "9router-go" not in open(feed_target).read(),
+             "link: %r, target: %r" % (os.path.islink(feeds_conf),
+                                       open(feed_target).read()[:120]))
+        os.remove(feed_target)
         # 10. postinst and prerm — the two scripts only the VM suite reached.
         #
         # The install-time runtime copy, the version gate that decides when to

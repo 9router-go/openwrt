@@ -148,7 +148,15 @@ do_add() {
 		return 1
 	fi
 	feed_line "$url" >> "$tmp"
-	mv -f "$tmp" "$CONF"
+	# Write in place — cat into $CONF, never mv over it. The conf is the
+	# operator's file and can be a symlink onto a shared feed list: mv -f
+	# replaced the link with a regular file, so the target kept only its
+	# old lines, the new path lost every line the target carried, and the
+	# mount the link pointed at stopped receiving writes. This is the
+	# cat-in-place postinst's conf_write uses on /etc/sysupgrade.conf, for
+	# the same reason: the mode and the inode survive.
+	cat "$tmp" > "$CONF"
+	rm -f "$tmp"
 
 	echo "9router-go-feed: $url"
 	echo "Run 'opkg update' to refresh, then 'opkg upgrade 9router-go'."
@@ -166,7 +174,10 @@ do_remove() {
 		echo "9router-go-feed: cannot read $CONF: the feed list is left unchanged" >&2
 		return 1
 	fi
-	mv -f "$tmp" "$CONF"
+	# The same cat-in-place write do_add uses: mv -f replaced a symlinked
+	# conf with a regular file and dropped the target's other feed lines.
+	cat "$tmp" > "$CONF"
+	rm -f "$tmp"
 	echo "9router-go-feed: removed from $CONF"
 }
 
