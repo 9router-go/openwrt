@@ -779,6 +779,61 @@ def main():
              "env TRUST_PROXY=true" in r.procd
              and "env TRUSTED_PROXIES=10.0.0.0/8" in r.procd,
              "procd params: %r" % (r.procd,))
+        # 4e-bis. the export is now guarded per entry. The gateway's
+        # ParseCIDRList skips an entry it cannot parse instead of failing, so
+        # a hand-edited trusted_proxies was exported verbatim and the gateway
+        # trusted only the parseable ranges: with trust_proxy on, the range
+        # the operator added the option for was silently untrusted and
+        # nothing anywhere said so. Every other export in the file is
+        # guarded; this one now is too.
+        open(logger_file, "w").close()
+        r = start(0, "20131", trusted_proxies='192.168.1.0/33')
+        case("an entry the gateway cannot parse is not exported",
+             "TRUSTED_PROXIES" not in r.procd and r.returncode == 0,
+             "procd params: %r" % (r.procd,))
+        case("the refused entry is named in the log",
+             "192.168.1.0/33" in (open(logger_file).read()
+                                  if os.path.exists(logger_file) else ""),
+             "logger: %r" % (open(logger_file).read()
+                             if os.path.exists(logger_file) else None,))
+        case("the refusal does not abort start", r.returncode == 0,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # One bad entry refuses the whole list: exporting the good half is
+        # what made a half-trusted list read as a fully trusted one.
+        r = start(0, "20131", trusted_proxies='10.0.0.0/8,192.168.1.0/33')
+        case("one bad entry refuses the whole list",
+             "TRUSTED_PROXIES" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("the export of a refused list does not shadow trust_proxy",
+             "env TRUST_PROXY" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        # The spellings the docs promise still export: an IPv4 CIDR, a bare
+        # address (read as /32 or /128), an IPv6 CIDR, the RFC 4291 trailing
+        # dotted quad, and the space after the comma the LuCI page writes
+        # (ParseCIDRList trims each entry, so the guard has to agree).
+        for good in ('192.168.1.0/24', '10.0.0.1', '2001:db8::/32', '::1',
+                     '2001:db8::192.168.1.1/64', 'fd00::/8', '::',
+                     '0.0.0.0/0', '10.0.0.0/8, fd00::/8',
+                     ' 10.0.0.0/8 , fd00::/8 '):
+            r = start(0, "20131", trusted_proxies=good)
+            case("a valid trusted_proxies list (%s) still exports" % good,
+                 ("env TRUSTED_PROXIES=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        # The spellings netip refuses, and therefore the gateway skips: an
+        # out-of-range mask, an octet with a leading zero, a MAC, a
+        # truncated IPv6 literal, a zone id, an empty or leading-zero mask,
+        # a scheme, and a list that is only commas.
+        for bad in ('192.168.1.0/33', '192.168.001.1/24', '192.168.1.999',
+                    '2001:db8:::1', '2001:db8::/129', 'aa:bb:cc:dd:ee:ff',
+                    'fe80:12:34', 'fe80::1%eth0', '192.168.1.0/',
+                    '192.168.1.0/024', '10.0.0.0/8, 192.168.1.0/33',
+                    'http://10.0.0.1', ' , ', '192.168.1.0 /24'):
+            r = start(0, "20131", trusted_proxies=bad)
+            case("an invalid trusted_proxies list (%r) exports nothing" % (bad,),
+                 "TRUSTED_PROXIES" not in r.procd and r.returncode == 0
+                 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
         # TRUST_CLOUDFLARE is a third switch the gateway reads on its own: an
         # operator terminating at Cloudflare has no other way to set it, and a
         # package that never exported it made the gateway's own support

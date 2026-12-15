@@ -499,6 +499,18 @@ a space after the comma is fine — and it wins when both
 are set. Each option is exported only when set, so an empty one exports
 nothing and the gateway keeps its own default.
 
+Every entry is checked before the export, the way every other guarded export
+in the init script is. The gateway's own `ParseCIDRList` skips an entry it
+cannot parse instead of failing, so an unguarded export trusted only the
+parseable half of a hand-edited list while the option looked enabled: with
+`trust_proxy` on, a range with a bad mask was silently untrusted and nothing
+anywhere said so. A list carrying one entry that is not an address or CIDR is
+refused whole — never half-exported — and the refusal names the entry in
+`logread -e 9router-go`, so a mistyped mask is visible instead of a range
+that quietly stops being trusted. The LuCI page refuses the same spellings
+at write time, which is the same rule the service applies to a value a shell
+or a hand edit put there.
+
 The LuCI page accepts the same spellings: an IPv4/IPv6 CIDR, a bare address,
 an IPv6 written with the low 32 bits as a dotted quad
 (`2001:db8::192.168.1.1/64`, `::ffff:10.0.0.1`), and a list with spaces after
