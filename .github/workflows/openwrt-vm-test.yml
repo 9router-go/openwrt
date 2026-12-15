@@ -49,6 +49,12 @@ jobs:
   vm-test:
     name: OpenWrt VM
     runs-on: ubuntu-latest
+    # The header below claims ~25 minutes and the boot step is bounded at 40,
+    # but without a job-level bound a hung harness, QEMU or cache step runs to
+    # GitHub's 360-minute default: six runner hours on a job whose budget is
+    # half an hour, and the concurrency group only cancels a run a newer push
+    # supersedes. 45 covers the build, the image download and a 40-minute boot.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
