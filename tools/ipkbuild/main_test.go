@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1915,6 +1916,80 @@ func TestUpstreamTrackerLookupIsNotWindowed(t *testing.T) {
 }
 
 func writeTestFile(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// free_port() reads an ephemeral port and closes its socket, so nothing
+// reserves the port between the read and serve_dir's bind. On a busy host
+// another process takes that window and the bind raises OSError - after the
+// suite has printed its "serving ... on 127.0.0.1:<port>" line and before the
+// first check, with nothing torn down. This binds the port serve_dir is handed,
+// the way that other process would, and asserts the serve comes back on a fresh
+// one and serves.
+func TestServeDirRetriesAPortAnotherProcessHolds(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 on PATH; the suite is the only QEMU driver")
+	}
+
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("hold a port: %v", err)
+	}
+	defer held.Close()
+	stolen := held.Addr().(*net.TCPAddr).Port
+
+	root := t.TempDir()
+	writeMode(t, filepath.Join(root, "gw.ipk"), "ipk-bytes\n", 0o644)
+
+	// The module is imported, not run: main() is guarded by __main__, so the
+	// suite's helpers drive without QEMU or an image.
+	script := filepath.Join("..", "..", "scripts", "openwrt-vm-test.py")
+	prog := strings.Join([]string{
+		"import importlib.util, sys, urllib.request",
+		`spec = importlib.util.spec_from_file_location("vmtest", sys.argv[1])`,
+		"m = importlib.util.module_from_spec(spec)",
+		"spec.loader.exec_module(m)",
+		"httpd = m.serve_dir(sys.argv[2], int(sys.argv[3]))",
+		`print("PORT=%d" % httpd.server_address[1])`,
+		`sys.stdout.write(urllib.request.urlopen(`,
+		`    "http://127.0.0.1:%d/gw.ipk" % httpd.server_address[1]).read().decode())`,
+	}, "\n")
+	cmd := exec.Command(python, "-c", prog, script, root, strconv.Itoa(stolen))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("serve_dir(%d) failed instead of retrying on a fresh port: %v\n%s",
+			stolen, err, out)
+	}
+
+	// The request log lands on stderr and CombinedOutput interleaves it, so the
+	// line carrying the port is found rather than assumed to be the first.
+	text := string(out)
+	portLine := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "PORT=") {
+			portLine = line
+			break
+		}
+	}
+	if portLine == "" {
+		t.Fatalf("the tooling case printed no bound port:\n%s", text)
+	}
+	bound, convErr := strconv.Atoi(strings.TrimPrefix(portLine, "PORT="))
+	if convErr != nil {
+		t.Fatalf("parse the bound port from %q: %v", portLine, convErr)
+	}
+	if bound == stolen {
+		t.Errorf("serve_dir bound the stolen port %d; another process holds it", stolen)
+	}
+	if !strings.HasSuffix(text, "ipk-bytes\n") {
+		t.Errorf("the retried server did not serve the directory:\n%s", text)
+	}
+}
+func writeMode(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatalf("write %s: %v", path, err)

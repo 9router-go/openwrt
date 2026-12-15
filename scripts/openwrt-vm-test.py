@@ -231,12 +231,31 @@ class Serial:
 
 def serve_dir(directory, port):
     """Serve `directory` over HTTP on the host loopback. slirp maps the guest's
-    10.0.2.2:<port> here, so the guest can wget the packages."""
+    10.0.2.2:<port> here, so the guest can wget the packages.
+
+    Returns the bound server, and the port actually bound is its
+    `server_address[1]`: a retry binds a different one.
+
+    free_port() reads an ephemeral port and closes its socket, so nothing
+    reserves the port between the read and the bind below. On a busy host
+    another process takes that window and the bind raises OSError - after the
+    suite has already printed its "serving ... on 127.0.0.1:<port>" line and
+    before the first check, with nothing torn down. SO_REUSEADDR does not help
+    against a port another process holds, so the bind is retried on a fresh
+    port (0 = the kernel chooses) instead of aborting the run.
+    """
     handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(
         *a, directory=directory, **k)
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return httpd
+    while True:
+        try:
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+        except OSError:
+            if port == 0:
+                raise
+            port = 0
+            continue
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        return httpd
 
 
 def free_port():
@@ -267,8 +286,10 @@ def main():
         if not os.path.exists(f):
             sys.exit(f"missing package: {f}")
 
-    http_port = free_port()
-    serve_dir(args.ipk_dir, http_port)
+    httpd = serve_dir(args.ipk_dir, free_port())
+    # The port actually bound: a retry inside serve_dir binds a different one,
+    # and the guest is told this one.
+    http_port = httpd.server_address[1]
     print(f"serving {args.ipk_dir} on 127.0.0.1:{http_port}", flush=True)
 
     accel = "kvm" if have_kvm() else "tcg"
@@ -564,8 +585,9 @@ def main():
             # the architecture directory under the served root, and /tmp/gw.ipk came
             # from the arch dir directly, so serve the parent on its own port.
             feed_root = os.path.dirname(os.path.abspath(args.ipk_dir))
-            feed_port = free_port()
-            serve_dir(feed_root, feed_port)
+            feed_httpd = serve_dir(feed_root, free_port())
+            # The port actually bound: a retry inside serve_dir binds another.
+            feed_port = feed_httpd.server_address[1]
             ok, out = ser.command(
                 f"9router-go-feed add http://10.0.2.2:{feed_port}; echo rc=$?", "#")
             check("9router-go-feed add", ok and "rc=0" in out, out)
