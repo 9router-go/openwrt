@@ -85,6 +85,16 @@ fi
 if [ "${#TIMEOUT}" -gt 5 ] || [ "$TIMEOUT" -lt 1 ]; then
 	TIMEOUT=5
 fi
+# A ceiling over the cron interval. The magnitude bound above only rejects
+# six-or-more digits, so healthcheck_timeout=99999 passed straight into
+# `wget -T`: the probe runs once a minute, busybox crond runs its jobs one at a
+# time, and one stuck probe then blocked the scheduled backup behind it for
+# hours - the same starvation the zero-timeout floor exists to prevent. Sixty
+# seconds is the interval, and a probe that has not answered by then has failed
+# for every purpose the watchdog has.
+if [ "$TIMEOUT" -gt 60 ]; then
+	TIMEOUT=60
+fi
 if [ "${#BACKOFF}" -gt 6 ]; then
 	BACKOFF=0
 fi
