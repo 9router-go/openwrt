@@ -2767,6 +2767,62 @@ def main():
              "procd params: %r" % (r.procd,))
         case("empty initial_password does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 9a. the session cookie's Secure attribute reaches procd as
+        # AUTH_COOKIE_SECURE, and only when the option asks for it. The
+        # gateway sets httpOnly and SameSite=Lax on every start and marks
+        # the cookie Secure only when it is asked to, so before this option
+        # existed an operator terminating TLS in front of the package's
+        # proxy pair had no way to ask. The export is opt-in because a
+        # browser that receives a Secure cookie over plain HTTP never
+        # sends it back: a dashboard reached over plain HTTP would see
+        # every login fail. Self-contained recorder, the same shape as the
+        # password block above.
+        def start_cookie(flag):
+            captured = os.path.join(tmp, "procd_cookie.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_auth_cookie_secure=" + shquote(flag) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_cookie.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_cookie("1")
+        case("auth_cookie_secure 1 becomes AUTH_COOKIE_SECURE",
+             "env AUTH_COOKIE_SECURE=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("auth_cookie_secure 1 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default and every other spelling export nothing, the way the
+        # other export-gating options behave. The read is an arithmetic
+        # compare, so this is the same guard every boolean option in the
+        # file carries: a present-but-empty option is a value, not an
+        # absent one, and an empty operand is an error in ash ("bad
+        # number") that takes the branch on the error status instead of
+        # on a value.
+        for flag in ("0", "", "true", "yes", "on", "1 "):
+            r = start_cookie(flag)
+            case("auth_cookie_secure %r exports nothing" % flag,
+                 "AUTH_COOKIE_SECURE" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("auth_cookie_secure %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

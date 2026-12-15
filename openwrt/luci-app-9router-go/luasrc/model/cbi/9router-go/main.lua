@@ -367,6 +367,15 @@ o.default = "0"
 o = s:option(Flag, "trust_cloudflare", translate("Trust Cloudflare headers"),
 	translate("Let the gateway trust the connecting-IP header Cloudflare sets. Off unless the dashboard is served through Cloudflare — a trusted header is a spoofable one."))
 o.default = "0"
+-- The Secure attribute on the dashboard session cookie, exported as
+-- AUTH_COOKIE_SECURE. httpOnly and SameSite=Lax are set either way, so
+-- this is the one half of the cookie an operator can ask for: a browser
+-- that receives a Secure cookie over plain HTTP never sends it back, so a
+-- dashboard reached over plain HTTP would see every login fail. On only
+-- when TLS is terminated in front of the package's proxy settings above.
+o = s:option(Flag, "auth_cookie_secure", translate("Secure session cookie"),
+	translate("Mark the dashboard session cookie Secure. Enable only when the dashboard is reached over HTTPS — a browser that receives a Secure cookie over plain HTTP never sends it back and every login fails."))
+o.default = "0"
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"
