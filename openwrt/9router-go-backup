@@ -40,6 +40,7 @@ PIDFILE=/var/run/9router-go.pid
 # pruned" promise only ever covered the default manual target (data.sqlite,
 # which lives outside $BACKUP_DIR); a save inside $BACKUP_DIR is the same
 # promise, and this glob is what keeps it.
+SCHEDULED_STAMP='data-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].sqlite'
 # stop_service asks procd for a SIGTERM and the gateway drains: it can still
 # hold SQLite open for writes after the stop call returns, so the copy waits
 # this many seconds for the recorded pid to exit. Bounded, because a gateway
@@ -48,6 +49,7 @@ STOP_WAIT_MAX=10
 # The init's start answers as soon as procd has been told, not when the
 # gateway is back: the came-back-up confirmation waits this many seconds for
 # the pidfile to name a live process again.
+START_WAIT_MAX=5
 
 # The default is on the read, not after it. `set -e` is active here, so a
 # failing `uci -q get` — which is what the real command answers when the
