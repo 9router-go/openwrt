@@ -3005,7 +3005,11 @@ def main():
 
         postinst_text = retarget_pkg(open(os.path.join(src, "postinst")).read())
         prerm_text = retarget_pkg(open(os.path.join(src, "prerm")).read())
-        write(pkg_bin, "package binary payload\n", 0o755)
+        # A runnable stub, not a text payload: postinst's replace gate probes
+        # the installed copy with `version`, so the copy this file becomes has
+        # to answer 0 for the up-to-date case to be provable at all.
+        pkg_bin_stub = "#!/bin/sh\n# stands in for the gateway binary in the shell harness\nexit 0\n"
+        write(pkg_bin, pkg_bin_stub, 0o755)
 
         def fresh_pkg(name):
             """A clean data dir, state dir and sysupgrade.conf for one case."""
@@ -3046,7 +3050,7 @@ def main():
         r = run_pkg(postinst_text, [], d)
         case("first postinst installs the runtime copy",
              os.path.isfile(runtime_of(d)) and os.access(runtime_of(d), os.X_OK)
-             and text_of(runtime_of(d)) == "package binary payload\n",
+             and text_of(runtime_of(d)) == pkg_bin_stub,
              "exit %d, runtime exists=%r payload=%r" % (
                  r.returncode, os.path.isfile(runtime_of(d)),
                  text_of(runtime_of(d))))
@@ -3093,7 +3097,7 @@ def main():
         write(version_file, "1.0.0-recorded\n", 0o644)
         r = run_pkg(postinst_text, [], d)
         case("a differing recorded version replaces the runtime copy",
-             text_of(runtime_of(d)) == "package binary payload\n"
+             text_of(runtime_of(d)) == pkg_bin_stub
              and (text_of(version_file) or "").strip() == "@VERSION@",
              "exit %d, runtime: %r" % (r.returncode, text_of(runtime_of(d))))
 
@@ -4186,6 +4190,39 @@ def main():
             case("a conf_write read failure answers non-zero",
                  r.returncode != 0,
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+# 22. a runtime copy that cannot exec is left in place whenever the version
+        # record already matches: the replace gate is `[ ! -x $runtime ]` or a
+        # version difference, and `-x` checks a permission bit, so a truncated
+        # or wrong-architecture copy survived an upgrade while the launcher
+        # preferred it unconditionally - postinst reported installed and procd
+        # respawned a broken binary forever. A copy carrying the x bit that
+        # cannot answer `version` stands in for both shapes (a truncated binary
+        # and a wrong-architecture one both fail the exec).
+        d = fresh_pkg("pkg-data-unrunnable")
+        os.makedirs(os.path.join(d, "bin"), exist_ok=True)
+        write(runtime_of(d),
+              "#!/bin/sh\n# stands in for a copy the platform cannot run\nexit 1\n",
+              0o755)
+        # The version record already names the package: that is the gate the
+        # defect hides behind, and the case has to prove the copy is replaced
+        # despite a matching record rather than because of a missing one.
+        write(version_file, "@VERSION@\n", 0o644)
+        before = (len(open(logger_file).read())
+                  if os.path.exists(logger_file) else 0)
+        r = run_pkg(postinst_text, [], d)
+        logged = (open(logger_file).read()
+                  if os.path.exists(logger_file) else "")
+        new = logged[before:]
+        case("an unrunnable runtime copy is replaced",
+             r.returncode == 0 and text_of(runtime_of(d)) == pkg_bin_stub,
+             "exit %d, runtime: %r" % (r.returncode, text_of(runtime_of(d))))
+        case("an unrunnable runtime copy is replaced with a log line",
+             "cannot run" in new, "new logger lines: %r" % (new,))
+        # The record still names the package afterwards, so the next upgrade
+        # compares like any other install.
+        case("the replaced copy records the package version",
+             (text_of(version_file) or "").strip() == "@VERSION@",
+             "recorded: %r" % (text_of(version_file),))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
