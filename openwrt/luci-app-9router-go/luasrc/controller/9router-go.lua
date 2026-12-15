@@ -109,7 +109,15 @@ function service_action()
 		return
 	end
 
-	os.execute("/etc/init.d/9router-go " .. action .. " >/dev/null 2>&1")
+	-- Lua 5.1's os.execute returns the raw system() status (0 on success);
+	-- 5.2+ returns true. The same test run_backup and the pid probe use.
+	-- The init script's verdict is what the page paints: a stop that failed,
+	-- a start procd refused or a verb rc.common rejects on this release all
+	-- answer non-zero here, and answering ok:true for any of them told the
+	-- operator the action worked. run_backup checked rc from the start; the
+	-- lifecycle branch threw it away.
+	local rc = os.execute("/etc/init.d/9router-go " .. action .. " >/dev/null 2>&1")
+	local ok = (rc == 0 or rc == true)
 
 	-- The init script returns before procd has finished spawning, so the pid
 	-- file may still be from the previous process. Reporting the state read a
@@ -118,11 +126,11 @@ function service_action()
 
 	local body
 	if pid then
-		body = string.format('{"ok":true,"action":"%s","running":%s,"pid":"%s"}',
-			action, tostring(running), pid)
+		body = string.format('{"ok":%s,"action":"%s","running":%s,"pid":"%s"}',
+			tostring(ok), action, tostring(running), pid)
 	else
-		body = string.format('{"ok":true,"action":"%s","running":%s,"pid":null}',
-			action, tostring(running))
+		body = string.format('{"ok":%s,"action":"%s","running":%s,"pid":null}',
+			tostring(ok), action, tostring(running))
 	end
 
 	luci.http.prepare_content("application/json")

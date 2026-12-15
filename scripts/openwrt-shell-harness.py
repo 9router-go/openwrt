@@ -305,6 +305,89 @@ io.write("ERROR|", error_msg or "-", "\n")
 '''
 
 
+LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped controller and drives
+-- service_action with a canned os.execute status and helper output, printing
+-- the JSON the endpoint writes. The shipped controller text runs as-is.
+--
+--   lua5.1 stub.lua controller.lua <action> <rc> [helper-output] [pid]
+--
+-- os.execute answers <rc>, which is Lua 5.1's raw system() status: a command
+-- that exited 1 answers 256. The backup helper's captured output file answers
+-- [helper-output], and the pid file answers [pid] when one is given. Those
+-- are the whole input the page's badge reads, so they are what the stub
+-- varies.
+--
+-- module() is the chunk's own call. The stub has already built the module
+-- table and set it as the chunk's environment, so the call is a no-op; on a
+-- 5.2+ interpreter there is no module() to call at all.
+local action = arg[2]
+local rc = tonumber(arg[3]) or 0
+local helper_out = arg[4] or ""
+local pidfile_out = arg[5] or ""
+
+local commands = {}
+local written = ""
+
+os.execute = function(cmd)
+	commands[#commands + 1] = cmd
+	return rc
+end
+
+local fs = {}
+fs.access = function(path) return true end
+fs.readfile = function(path)
+	if path == "/tmp/9router-go-backup.out" then
+		return helper_out ~= "" and helper_out or nil
+	end
+	if path == "/var/run/9router-go.pid" then
+		return pidfile_out ~= "" and (pidfile_out .. "\n") or nil
+	end
+	return nil
+end
+fs.unlink = function(path) end
+package.preload["nixio.fs"] = function() return fs end
+
+luci = {http = {}}
+luci.http.formvalue = function() return action end
+luci.http.status = function() end
+luci.http.prepare_content = function() end
+luci.http.write = function(s) written = written .. s end
+
+module = function() end
+
+local name = "luci.controller.9router-go"
+local m = setmetatable({}, {__index = _G})
+package.loaded[name] = m
+
+local path = arg[1]
+local fh = io.open(path, "r")
+if not fh then
+	io.write("PARSE|cannot read ", path, "\n")
+	os.exit(0)
+end
+local text = fh:read("*a")
+fh:close()
+
+local f
+if _VERSION == "Lua 5.1" then
+	f = assert(loadstring(text, path))
+	setfenv(f, m)
+else
+	f = assert(load(text, path, "t", m))
+end
+f()
+
+local ctrl = package.loaded[name]
+if type(ctrl) ~= "table" or type(ctrl.service_action) ~= "function" then
+	io.write("PARSE|the controller defines no service_action\n")
+	os.exit(0)
+end
+ctrl.service_action()
+io.write("BODY|", written, "\n")
+io.write("CMDS|", table.concat(commands, "@"), "\n")
+'''
+
+
 def write(path, text, mode=0o755):
     with open(path, "w", newline="\n") as fh:
         fh.write(text)
@@ -3774,6 +3857,75 @@ def main():
                      and not f.get("PARSE"),
                      "stored=%r error=%r parse=%r" % (
                          f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+
+        # 5e. the LuCI controller's service endpoint. Lifecycle actions go
+        # through /etc/init.d/9router-go, and the branch ran the script and
+        # threw its status away, then wrote ok:true unconditionally: a stop
+        # that failed, a start procd refused or a verb rc.common rejects on
+        # this release all reported success to the page, which paints the
+        # badge green. run_backup checked rc for the one action that needed
+        # it. The stub below drives service_action with os.execute answering
+        # what the init script answers, so the page's ok: is decided by the
+        # same value a failed init script produces.
+        ctrl_lua = os.path.join(
+            src, "luci-app-9router-go/luasrc/controller/9router-go.lua")
+        if os.path.exists(ctrl_lua):
+            ctrl_stub = os.path.join(tmp, "luci-ctrl-stub.lua")
+            write(ctrl_stub, LUCI_CTRL_STUB, 0o644)
+
+            def ctrl_round(action, rc, helper_out=None, pid=None):
+                # The stub reads its canned values positionally, so both
+                # optional ones are passed in order: an absent helper output
+                # is the empty string, which the stub answers as "no file".
+                argv = [action, str(rc), helper_out or ""]
+                if pid is not None:
+                    argv.append(str(pid))
+                r = run([lua, ctrl_stub, ctrl_lua] + argv, dict(env), cwd=tmp)
+                if r.returncode != 0:
+                    return {"PARSE": "exit %d: %r" % (
+                        r.returncode, (r.stderr or "")[-200:])}
+                fields = {}
+                for line in (r.stdout or "").splitlines():
+                    if "|" in line:
+                        k, _, v = line.partition("|")
+                        fields[k] = v
+                return fields
+
+            # The acceptance case: an init script that exited 1. Lua 5.1's
+            # os.execute answers the raw system() status, so that is 256.
+            for action in ("start", "stop", "restart"):
+                f = ctrl_round(action, 256)
+                resp = f.get("BODY")
+                case("luci service %s answers ok:false when the init "
+                     "script fails" % action,
+                     resp is not None and '"ok":false' in resp
+                     and '"action":"%s"' % action in resp
+                     and not f.get("PARSE"),
+                     "body=%r parse=%r" % (resp, f.get("PARSE")))
+                case("luci service %s still runs the init script" % action,
+                     ("/etc/init.d/9router-go %s" % action)
+                     in (f.get("CMDS") or ""),
+                     "cmds=%r" % (f.get("CMDS"),))
+            # The success half: rc 0 keeps ok:true, so the verdict did not
+            # turn every lifecycle answer red to hide the failures.
+            for action in ("start", "stop", "restart"):
+                f = ctrl_round(action, 0)
+                resp = f.get("BODY")
+                case("luci service %s answers ok:true when the init "
+                     "script succeeds" % action,
+                     resp is not None and '"ok":true' in resp
+                     and not f.get("PARSE"),
+                     "body=%r parse=%r" % (resp, f.get("PARSE")))
+            # The other body branch: a pid file the stopped gateway left
+            # behind. The same verdict has to reach it, because it is the
+            # branch a failed stop lands in.
+            f = ctrl_round("stop", 256, pid=4242)
+            case("luci service stop answers ok:false when the init script "
+                 "fails and a pid file is left",
+                 '"ok":false' in (f.get("BODY") or "")
+                 and '"pid":"4242"' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
 
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
