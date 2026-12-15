@@ -384,6 +384,15 @@ func run(version, outDir, srcDir, baseURL string, targets []archTarget) error {
 			}
 			built = append(built, b)
 		}
+		// A rebuild into an existing -out leaves the previous version's .ipk
+		// beside the new index, so the directory holds two versions of the
+		// package while the index describes one. `make ipk` never cleans
+		// dist/, and collect-ipk-assets copies every *.ipk in the arch dir
+		// into the release, so a tag pushed from a dirty tree ships two
+		// versions of both packages and an index naming one.
+		if err := pruneStaleIpk(dir, built); err != nil {
+			return err
+		}
 		if err := writeIndex(dir, built, baseURL); err != nil {
 			return err
 		}
@@ -745,6 +754,37 @@ func (p pkg) write(dir string) (builtPkg, error) {
 	}
 	sum := sha256.Sum256(blob)
 	return builtPkg{meta: p.meta, file: file, size: int64(len(blob)), sum: hex.EncodeToString(sum[:])}, nil
+}
+
+// pruneStaleIpk removes the .ipk files this build's own packages superseded:
+// the same package name under an older version. Nothing else in the directory
+// is touched — a directory holding another project's packages keeps them.
+func pruneStaleIpk(dir string, built []builtPkg) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", dir, err)
+	}
+	fresh := make(map[string]bool, len(built))
+	owned := make([]string, 0, len(built))
+	for _, b := range built {
+		fresh[b.file] = true
+		owned = append(owned, b.meta.Name+"_")
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".ipk") || fresh[name] {
+			continue
+		}
+		for _, prefix := range owned {
+			if strings.HasPrefix(name, prefix) {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil {
+					return fmt.Errorf("remove superseded %s: %w", name, err)
+				}
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func writeIndex(dir string, pkgs []builtPkg, baseURL string) error {
