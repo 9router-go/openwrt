@@ -1895,6 +1895,31 @@ def main():
         case("a 'stopped' verdict skips the probe",
              not os.path.exists(counter),
              "counter: %r" % (open(counter).read() if os.path.exists(counter) else None,))
+        # 7b''. the stop-gate must clear the state it keeps, or a deliberate
+        # stop becomes a trap for the next failing run. A gateway stopped
+        # for an hour - a backup copy in progress, an operator's `stop` -
+        # exits the probe here, but the failure counter and the backoff
+        # expiry survive it: the next failing run then restarts the gateway
+        # after ONE failure instead of THRESHOLD (a counter that already
+        # reads 5 of 3), and the backoff suppresses probes for a window the
+        # stop should have cleared. Only the success path cleared the two
+        # files; the gate exits for the same reason and has to leave the
+        # same clean slate, for both spellings procd reports.
+        for verdict in ("not running", "stopped"):
+            backoff_marker = os.path.join(run_dir,
+                                          "9router-go-healthcheck.backoff")
+            write(counter, "5\n", 0o644)
+            write(backoff_marker, str(int(time.time()) + 86400), 0o644)
+            env4["INITD_STATUS_OUT"] = verdict
+            r = run([sh, hc_path], env4)
+            case("a '%s' verdict clears the failure counter and the "
+                 "backoff window" % verdict,
+                 r.returncode == 0 and not os.path.exists(counter)
+                 and not os.path.exists(backoff_marker),
+                 "rc %d, counter %r, marker %r" % (
+                     r.returncode,
+                     open(counter).read() if os.path.exists(counter) else None,
+                     open(backoff_marker).read() if os.path.exists(backoff_marker) else None))
         # Restore the flag file the remaining cases assume.
         write(running_flag, "1\n", 0o644)
         # 7c. a non-numeric port must not turn every probe into a failure.

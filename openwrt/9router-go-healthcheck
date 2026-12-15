@@ -302,8 +302,16 @@ fi
 status=$(/etc/init.d/9router-go status 2>/dev/null | head -n 1)
 case "$status" in
 running*) : ;;
-"not running"*) exit 0 ;;
-"stopped"*) exit 0 ;;
+"not running"*|"stopped"*)
+	# A stop is not a failure, and the state this script keeps says the
+	# opposite unless it is cleared: a gateway deliberately stopped for an
+	# hour keeps its failure counter and its backoff expiry, so the next
+	# failing run restarts it after ONE failure instead of THRESHOLD, and
+	# the backoff suppresses probes for a window the stop should have
+	# cleared. The success path already clears both files; the stop-gate
+	# exits for the same reason and has to leave the same clean slate.
+	rm -f "$FAIL_FILE" "$BACKOFF_FILE"
+	exit 0 ;;
 *) : ;;
 esac
 host=$(uci -q get 9router-go.main.host 2>/dev/null || true)
