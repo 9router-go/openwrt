@@ -248,6 +248,20 @@ want=1
 /etc/init.d/9router-go restart >/dev/null 2>&1 || true
 
 port=$(uci -q get 9router-go.main.port)
+port=${port:-20130}
+# The banner is the operator's first click, so it has to name the port the
+# service will actually bind: start_service clamps this option to 20130
+# outside 1-65535 (openwrt/9router-go.init applies the same length-plus-range
+# guard), and the raw read here printed the rejected value. The clamp is the
+# init script's, exactly: the guard settles the spelling, the length test
+# short-circuits before `[` sees a number it cannot parse, and the range
+# test settles 1-65535.
+case "$port" in
+	''|*[!0-9]*) port=20130 ;;
+esac
+if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+	port=20130
+fi
 # The package cannot declare a hard dependency on the trust store: 18.06 ships
 # it as `ca-certificates`, 19.07 and later as `ca-bundle`, and 18.06's opkg predates
 # the `a | b` alternative syntax, so either name alone makes the install

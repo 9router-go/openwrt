@@ -3177,6 +3177,42 @@ def main():
         version_file = os.path.join(pkg_state, "runtime-version")
         crontab = os.path.join(crontab_dir, "root")
 
+        # 8b. postinst's install banner prints the port the service will
+        # actually bind. The banner read the option raw while start_service
+        # clamps the same option to 20130 outside 1-65535, so
+        # `option port 99999` printed http://<router-lan-ip>:99999 while the
+        # gateway bound 20130: the operator's first click failed on a value
+        # the package itself had rejected. The clamp is the init script's
+        # (the case guard settles the spelling, the length test short-
+        # circuits before `[` sees a number it cannot parse, the range test
+        # settles 1-65535). The port row is written as the config's only
+        # port, so the stub cannot answer the default for the rejected
+        # spellings and pass for the wrong reason.
+        def banner_port(value, name):
+            d = fresh_pkg(name)
+            write(db, "main.data_dir=%s\nmain.port=%s\nmain.healthcheck=1\n"
+                  % (sh_path(d), value), 0o644)
+            path = os.path.join(tmp, name + ".sh")
+            write(path, postinst_text)
+            return run([sh, path], env, cwd=tmp)
+
+        for value, want in (("99999", "20130"),
+                            ("0", "20130"),
+                            ("not-a-port", "20130"),
+                            ("99999999999999999999", "20130"),
+                            ("20131", "20131")):
+            r = banner_port(value, "pkg-banner")
+            out = r.stdout or ""
+            banner = [l for l in out.splitlines() if "Dashboard" in l]
+            case("the install banner prints port %s as %s" % (value, want),
+                 r.returncode == 0
+                 and banner == ["  Dashboard : http://<router-lan-ip>:%s" % want],
+                 "exit %d, banner: %r, stderr %r" % (
+                     r.returncode, banner, r.stderr[-200:]))
+        r = banner_port("99999999999999999999", "pkg-banner-oversized")
+        case("an oversized port in the banner leaves stderr clean",
+             r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+
         # 1-3. the runtime copy and its version gate.
         d = fresh_pkg("pkg-data-copy")
         r = run_pkg(postinst_text, [], d)
