@@ -2846,3 +2846,51 @@ func TestRebuildIntoAnExistingOutLeavesOnlyTheNewest(t *testing.T) {
 		}
 	}
 }
+
+// TestDocumentedFirewallRuleMatchesTheScript pins the doc's rule against the
+// options the init script actually writes. The doc listed `src`, `proto`,
+// `dest_port` and `target` and omitted `enabled`, which the script sets on every
+// rule: an operator inspecting /etc/config/firewall sees `option enabled '1'`,
+// and someone hand-writing the rule from the doc omits it — a value that
+// defaults to 0 on some releases, a rule that is silently disabled.
+//
+// The option names are read out of openwrt/9router-go.init rather than carried
+// by the test, so an option added to firewall_allow_lan fails here until the doc
+// names it. The duplicate-healing path is pinned too: `uci add` writes an
+// anonymous section, the name option is the only stable handle, and every
+// section carrying the name is repaired rather than duplicated.
+func TestDocumentedFirewallRuleMatchesTheScript(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "openwrt", "9router-go.init"))
+	if err != nil {
+		t.Fatalf("read the init script: %v", err)
+	}
+	docs, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	docBody := string(docs)
+	options := regexp.MustCompile(`(?m)firewall_set\s+"\$id"\s+([A-Za-z_]+)`).
+		FindAllStringSubmatch(string(script), -1)
+	if len(options) == 0 {
+		t.Fatalf("no firewall_set calls in openwrt/9router-go.init: the LAN rule writes its options some other way now and this ratchet has to read that way")
+	}
+	seen := make(map[string]bool, len(options))
+	for _, m := range options {
+		if seen[m[1]] {
+			continue
+		}
+		seen[m[1]] = true
+		if !strings.Contains(docBody, m[1]+"=") {
+			t.Errorf("%s documents the 9router-go-allow-lan rule without %s=, which the init script sets on every rule it owns: a hand-written rule that omits it is silently disabled", operatorDocPath, m[1])
+		}
+	}
+	for _, want := range []string{
+		"9router-go-allow-lan",
+		"anonymous",
+		"repaired in place rather than duplicated",
+	} {
+		if !strings.Contains(docBody, want) {
+			t.Errorf("%s does not carry %q in the LAN firewall section: the rule's section is anonymous, matched by name, and every section carrying the name is repaired rather than duplicated", operatorDocPath, want)
+		}
+	}
+}
