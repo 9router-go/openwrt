@@ -35,7 +35,8 @@ end
 -- shell, so nothing from the request is interpolated into a command.
 local ACTIONS = { start = true, stop = true, restart = true, backup = true }
 
-local BACKUP_OUT = "/tmp/9router-go-backup.out"
+-- The status line the popen'd shell appends, explained at run_backup.
+local RC_TAG = "9router-go-backup rc "
 
 local function json_escape(s)
 	-- Hand-rolled because the Lua LuCI tree is 5.1, which has no JSON library
@@ -57,13 +58,29 @@ end
 -- Runs /usr/bin/9router-go-backup save and answers with what it printed: the
 -- saved path on success, the failure message otherwise. The output is fixed
 -- text from a fixed command, captured verbatim, never request data.
+--
+-- The capture is a pipe, never a shell redirect onto a predictable /tmp
+-- path: rpcd runs this action as root, and a redirect onto
+-- /tmp/9router-go-backup.out lets a local user who pre-creates a symlink
+-- there have root truncate and write the link's target. The captured
+-- output never needed a file.
+--
+-- The command's exit status rides back on the pipe as a final tagged line,
+-- because Lua 5.1's popen close answers only whether the pipe closed and
+-- never how the command exited (5.2+ does): without it a failed backup
+-- would be reported to the operator as a saved one.
 local function run_backup()
-	-- Lua 5.1's os.execute returns the raw system() status (0 on success);
-	-- 5.2+ returns true. The same test the pid probe below uses.
-	local rc = os.execute("/usr/bin/9router-go-backup save >" .. BACKUP_OUT .. " 2>&1")
-	local out = trim(fs.readfile(BACKUP_OUT) or "")
-	fs.unlink(BACKUP_OUT)
-	return (rc == 0 or rc == true), out
+	local p = io.popen("/usr/bin/9router-go-backup save 2>&1\n"
+		.. "printf '%s%s\\n' '" .. RC_TAG .. "' \"$?\"")
+	local raw = p:read("*a") or ""
+	p:close()
+	local rc = 0
+	local cut = raw:find(RC_TAG, 1, true)
+	if cut then
+		rc = tonumber(raw:sub(cut + #RC_TAG):match("^%s*%d+")) or 0
+		raw = raw:sub(1, cut - 1)
+	end
+	return (rc == 0), trim(raw)
 end
 
 local function read_state()

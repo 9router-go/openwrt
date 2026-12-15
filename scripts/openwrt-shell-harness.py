@@ -299,6 +299,58 @@ io.write("UCI|", uci[field] or "-", "\n")
 io.write("ERROR|", error_msg or "-", "\n")
 '''
 
+# Stub LuCI environment for the shipped controller: the controller text is
+# dofile'd against these globals, so nothing under test is reimplemented
+# here. The action endpoint's answer is captured exactly as luci.http.write
+# hands it over, and the asserted file argument stays whatever the
+# controller spells: this stub never rewrites the paths the controller
+# names, because the predictable /tmp path one action redirects through is
+# the defect a case proves, and retargeting it would hide the evidence.
+LUCI_CONTROLLER_STUB = r'''local captured = {}
+
+-- module() re-environments the chunk in the platform's Lua; a no-op here
+-- keeps the controller's definitions on _G, where the probe below reaches
+-- them.
+function module(name, ...) return end
+function entry(...) return end
+function cbi(...) return end
+function call(...) return end
+function translate(s) return s end
+translate_ = translate
+
+local fs_stub = {}
+function fs_stub.access(path) return false end
+function fs_stub.readfile(path) return nil end
+function fs_stub.unlink(path) return true end
+package.preload["nixio.fs"] = function() return fs_stub end
+
+luci = {
+	http = {
+		formvalue = function(name)
+			if name == "action" then
+				return os.getenv("LUCI_ACTION")
+			end
+			return nil
+		end,
+		status = function(code, message)
+			table.insert(captured, tostring(code) .. " " .. tostring(message))
+		end,
+		prepare_content = function(ctype) end,
+		write = function(body)
+			table.insert(captured, tostring(body))
+		end,
+	},
+}
+
+dofile(arg[1])
+
+local action = service_action
+if action then
+	action()
+end
+io.write(table.concat(captured, "\n"), "\n")
+'''
+
 
 def write(path, text, mode=0o755):
     with open(path, "w", newline="\n") as fh:
@@ -3684,6 +3736,49 @@ def main():
                      and not f.get("PARSE"),
                      "stored=%r error=%r parse=%r" % (
                          f.get("STORED"), f.get("ERROR"), f.get("PARSE")))
+
+            # 5g. the LuCI controller's backup action must read the helper's
+            # output through a pipe, not a shell redirect onto a predictable
+            # /tmp path: rpcd runs this action as root, so a local user who
+            # pre-creates a symlink at /tmp/9router-go-backup.out has root
+            # truncate and write the link's target. The captured output never
+            # needed a file. The shipped controller text runs unretargeted
+            # here — rewriting the predictable path would hide exactly what
+            # the case proves — so the symlink is planted at the real path
+            # and the sentinel behind it must survive the action untouched.
+            # The action endpoint's answer is captured too, which is what
+            # separates "the sentinel survived" from "the action never ran".
+            backup_out = "/tmp/9router-go-backup.out"
+            backup_sentinel = os.path.join(tmp, "backup-sentinel")
+            write(backup_sentinel, "sentinel contents\n", 0o644)
+            backup_aside = os.path.join(tmp, "backup-out-aside")
+            had_backup_out = os.path.lexists(backup_out)
+            if had_backup_out:
+                os.rename(backup_out, backup_aside)
+            os.symlink(backup_sentinel, backup_out)
+            controller_stub = os.path.join(tmp, "luci-controller-stub.lua")
+            write(controller_stub, LUCI_CONTROLLER_STUB, 0o644)
+            controller_pkg = os.path.join(
+                src, "luci-app-9router-go/luasrc/controller/9router-go.lua")
+            controller_env = dict(env)
+            controller_env["LUCI_ACTION"] = "backup"
+            r = run([lua, controller_stub, controller_pkg], controller_env,
+                    cwd=tmp)
+            try:
+                sentinel_after = text_of(backup_sentinel)
+                case("a symlinked backup output file leaves the sentinel "
+                     "unchanged",
+                     sentinel_after == "sentinel contents\n",
+                     "sentinel now %r, answer %r, stderr %r" % (
+                         sentinel_after, (r.stdout or "")[-200:],
+                         (r.stderr or "")[-200:]))
+                case("the backup action answered the request it was given",
+                     '"action":"backup"' in (r.stdout or ""),
+                     "answer: %r" % ((r.stdout or "")[-300:],))
+            finally:
+                os.remove(backup_out)
+                if had_backup_out:
+                    os.rename(backup_aside, backup_out)
 
         # 6. a real removal: stop, disable, cron and firewall rule out through
         # the init script's path, the program artifacts out of data_dir, and
