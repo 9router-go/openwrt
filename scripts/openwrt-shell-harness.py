@@ -3319,6 +3319,21 @@ def main():
              r.returncode == 0 and "http://feed.invalid/mvebu" in conf
              and "x86_64" not in conf,
              "rc %s, conf %r" % (r.returncode, conf[:120]))
+        # The base is scheme- and field-checked; the arch was the untouched
+        # half of that guard. It lands in a `src/gz name url` line and opkg
+        # parses that line by fields, so an arch carrying whitespace writes
+        # a URL plus a stray field opkg reads as a truncated path, and one
+        # carrying a newline injects a second stanza the next opkg update
+        # fetches. The refuse names the arch, and nothing is written.
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        write(openwrt_release, "DISTRIB_ARCH='mvebu extra'\n", 0o644)
+        r = run([sh, feed_path, "add", "http://feed.invalid"], env, cwd=tmp)
+        case("feed add refuses an architecture outside the arch charset",
+             r.returncode != 0 and "mvebu extra" in r.stderr
+             and not os.path.exists(feeds_conf),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               os.path.exists(feeds_conf)))
         os.remove(openwrt_release)
         if os.path.exists(feeds_conf):
             os.remove(feeds_conf)
