@@ -69,8 +69,12 @@ func Assemble(root string) Result {
 			Fragments: names,
 		}
 	case len(bodies) > 0:
+		// The same bytes Merge reads as "no changelog yet" - a missing, 0-byte
+		// or whitespace-only file. The title is written here too, so a render
+		// of the pending state and the release that folds it never disagree
+		// about what those bytes meant.
 		return Result{
-			Markdown:  splice("", bodies),
+			Markdown:  "# Changelog\n\n" + splice("", bodies),
 			Fragments: names,
 		}
 	default:

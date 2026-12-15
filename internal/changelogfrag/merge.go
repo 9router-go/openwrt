@@ -92,7 +92,12 @@ func Merge(root, tag string, now time.Time) (string, error) {
 	}
 	release := fmt.Sprintf("## [%s] - %s\n\n%s", tag, now.Format("2006-01-02"), strings.Join(bodies, "\n\n"))
 
-	if readErr != nil {
+	// A blank file is absent, not present: os.ReadFile answers a 0-byte or
+	// whitespace-only file with no error, so deciding on readErr alone ran
+	// insertRelease on blank content and wrote `## [tag] - date` with no
+	// `# Changelog` heading, while Assemble called the same bytes absent and
+	// the two entry points disagreed about what was there.
+	if readErr != nil || strings.TrimSpace(string(current)) == "" {
 		// A first release has no CHANGELOG.md yet; the fragments become it.
 		return "# Changelog\n\n" + release + "\n", nil
 	}
@@ -269,7 +274,7 @@ func isTagBytes(tag string) bool {
 // back to prepending rather than failing the release over a cosmetic defect.
 func titleEnd(changelog string) (int, bool) {
 	rest := strings.TrimLeft(changelog, "\n")
-	line, offset := rest, 0
+	line, offset := rest, len(changelog)
 	if at := strings.Index(rest, "\n"); at >= 0 {
 		line, offset = rest[:at], len(changelog)-len(rest)+at+1
 	}

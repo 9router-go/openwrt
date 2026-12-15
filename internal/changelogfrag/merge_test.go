@@ -274,6 +274,84 @@ func TestMergeFoldsIntoAnAlreadyReleasedTag(t *testing.T) {
 	})
 }
 
+// A changelog that is a bare `# Changelog` title with no trailing newline puts
+// the H1 and nothing else on one line. titleEnd found no newline in the trimmed
+// content and answered offset 0 with ok=true, so both callers sliced
+// `changelog[:0]` + block + `changelog[0:]` and placed the release ABOVE the
+// title. The comments on both callers name exactly that as the failure the
+// branch exists to prevent; only the trailing-newline case was covered.
+// A blank file is the same class from the other side: Merge decided "no
+// changelog" on the read error alone, so a 0-byte or whitespace-only file ran
+// insertRelease on blank content and ApplyMerge wrote an untitled file, while
+// Assemble treated the same bytes as absent. The two entry points have to
+// agree on what those bytes mean before either writes a release.
+func TestMergeKeepsTheTitleAboveTheRelease(t *testing.T) {
+	frag := map[string]string{".changes/219-chat.md": "### chat fix"}
+	tests := []struct {
+		name      string
+		changelog string
+	}{
+		{name: "a title with no trailing newline", changelog: "# Changelog"},
+		{name: "a title with a trailing newline", changelog: "# Changelog\n"},
+		{name: "an empty file", changelog: ""},
+		{name: "a whitespace-only file", changelog: "  \n\t\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{"CHANGELOG.md": tt.changelog}
+			for k, v := range frag {
+				files[k] = v
+			}
+			root := newRepo(t, files)
+
+			got, err := Merge(root, "v1.9.11", mergeTime)
+			if err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			if !strings.HasPrefix(got, "# Changelog\n") {
+				t.Errorf("the release was written above the file title, or with no title at all:\n%s", got)
+			}
+			assertOrder(t, got, []string{"# Changelog", "## [v1.9.11] - 2026-12-02", "### chat fix"})
+		})
+	}
+}
+
+// The same three byte shapes through the other entry point. Assemble treats a
+// blank or whitespace-only CHANGELOG.md as absent, so a release merged over one
+// has to land somewhere the reader sees it: under the title when there is one,
+// and a titled file when there is not.
+func TestAssembleKeepsTheTitleAboveTheFragments(t *testing.T) {
+	tests := []struct {
+		name      string
+		changelog string
+		want      bool
+	}{
+		{name: "a title with no trailing newline", changelog: "# Changelog", want: true},
+		{name: "a title with a trailing newline", changelog: "# Changelog\n", want: true},
+		{name: "an empty file", changelog: "", want: false},
+		{name: "a whitespace-only file", changelog: "  \n\t\n", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{".changes/219-chat.md": "### chat fix"}
+			if tt.changelog != "" {
+				files["CHANGELOG.md"] = tt.changelog
+			}
+			got := Assemble(newRepo(t, files))
+
+			if tt.want && !strings.HasPrefix(got.Markdown, "# Changelog\n") {
+				t.Errorf("the fragments were written above the file title:\n%s", got.Markdown)
+			}
+			if !tt.want && strings.HasPrefix(got.Markdown, "## [Unreleased]") {
+				t.Errorf("the fragments were written above the file title:\n%s", got.Markdown)
+			}
+			assertOrder(t, got.Markdown, []string{"## [Unreleased]", "### chat fix"})
+		})
+	}
+}
+
 func TestApplyMerge(t *testing.T) {
 	t.Run("consumes the fragments it inlined", func(t *testing.T) {
 		root := newRepo(t, map[string]string{
