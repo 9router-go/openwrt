@@ -2469,3 +2469,112 @@ func TestIndexWriteFailureLeavesThePairByteIdentical(t *testing.T) {
 		}
 	}
 }
+
+// untarGzWithHeaders reads a gzipped tar and returns every regular file's
+// header, keyed by its package-relative name. untarGz drops the headers, so
+// the mode bits — the difference between a script the router can exec and one
+// it cannot — were unreadable from a test until this helper existed.
+func untarGzWithHeaders(t *testing.T, blob []byte) map[string]tar.Header {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(blob))
+	if err != nil {
+		t.Fatalf("open gzip member: %v", err)
+	}
+	tr := tar.NewReader(zr)
+	out := make(map[string]tar.Header)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read tar: %v", err)
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		out[strings.TrimPrefix(h.Name, "./")] = *h
+	}
+	return out
+}
+
+// TestIpkMemberModes is the mode table AGENTS.md §6 promises: the init script
+// and the helpers ship 0755, the config, the keep.d drop-in, the Lua tree and
+// the ACL ship 0644. TestIpkArchiveLayout checks member presence only, so
+// flipping the init script to 0644 shipped unexecuted with every test green —
+// the package installs, the service never starts, and nothing says why. The
+// message names the member and both modes, because the fix is one line in the
+// mode table in loadAssets.
+func TestIpkMemberModes(t *testing.T) {
+	dist := buildOnce(t)
+	for _, c := range []struct {
+		ipk      string
+		archive  string
+		member   string
+		wantMode int64
+	}{
+		{"9router-go_1.9.14_x86_64.ipk", "control.tar.gz", "control", 0o644},
+		{"9router-go_1.9.14_x86_64.ipk", "control.tar.gz", "postinst", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "control.tar.gz", "prerm", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "control.tar.gz", "conffiles", 0o644},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "usr/libexec/9router-go/9router-go", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "etc/init.d/9router-go", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "etc/config/9router-go", 0o644},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "lib/upgrade/keep.d/9router-go", 0o644},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "usr/bin/9router-go", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "usr/bin/9router-go-feed", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "usr/bin/9router-go-backup", 0o755},
+		{"9router-go_1.9.14_x86_64.ipk", "data.tar.gz", "usr/bin/9router-go-healthcheck", 0o755},
+		{"luci-app-9router-go_1.9.14_all.ipk", "control.tar.gz", "control", 0o644},
+		{"luci-app-9router-go_1.9.14_all.ipk", "control.tar.gz", "postinst", 0o755},
+		{"luci-app-9router-go_1.9.14_all.ipk", "data.tar.gz", "usr/lib/lua/luci/controller/9router-go.lua", 0o644},
+		{"luci-app-9router-go_1.9.14_all.ipk", "data.tar.gz", "usr/lib/lua/luci/model/cbi/9router-go/main.lua", 0o644},
+		{"luci-app-9router-go_1.9.14_all.ipk", "data.tar.gz", "usr/lib/lua/luci/view/9router-go/overview.htm", 0o644},
+		{"luci-app-9router-go_1.9.14_all.ipk", "data.tar.gz", "usr/share/rpcd/acl.d/luci-app-9router-go.json", 0o644},
+	} {
+		name := c.ipk + " " + c.archive + " " + c.member
+		t.Run(name, func(t *testing.T) {
+			blob, err := os.ReadFile(filepath.Join(dist, "x86_64", c.ipk))
+			if err != nil {
+				t.Fatalf("read %s: %v", c.ipk, err)
+			}
+			members, err := parseIpk(blob)
+			if err != nil {
+				t.Fatalf("parse %s: %v", c.ipk, err)
+			}
+			var archive []byte
+			for _, m := range members {
+				if b, ok := m[c.archive]; ok {
+					archive = b
+					break
+				}
+			}
+			if archive == nil {
+				t.Fatalf("%s has no member %s", c.ipk, c.archive)
+			}
+			headers := untarGzWithHeaders(t, archive)
+			h, ok := headers[c.member]
+			if !ok {
+				names := make([]string, 0, len(headers))
+				for name := range headers {
+					names = append(names, name)
+				}
+				t.Fatalf("%s has no member %s; has %v", c.archive, c.member, names)
+			}
+			if h.Mode != c.wantMode {
+				t.Errorf("%s in %s ships mode %#o, want %#o: %s",
+					c.member, c.archive, h.Mode, c.wantMode,
+					modeConsequence(c.wantMode))
+			}
+		})
+	}
+}
+
+// modeConsequence says what a wrong mode costs, so a failure line tells the
+// reader why the bit matters rather than only what the number is.
+func modeConsequence(want int64) string {
+	if want == 0o755 {
+		return "a script that is not executable never runs on the router"
+	}
+	return "a data file must not be executable or writable by others"
+}
