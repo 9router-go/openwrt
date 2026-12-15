@@ -354,7 +354,26 @@ o.placeholder = "03:30"
 -- The value is read from the argument a shipped LuCI passes and from formvalue
 -- when a generation calls without it, the same dual arity the session secret
 -- uses, because it differs across the 18.06 .. 23.05 range this package
--- advertises.
+-- advertises. A refusal is voiced by validate — the message the page shows
+-- beside the field — so the write guard below only has to answer the
+-- generation that skips parse() and calls write directly.
+local function backup_time_refusal(submitted)
+	if submitted == nil then
+		return nil
+	end
+	local hh, mm = submitted:match("^(%d%d):(%d%d)$")
+	if not hh or tonumber(hh) > 23 or tonumber(mm) > 59 then
+		return translate("Backup time is not a time of day in HH:MM between 00:00 and 23:59")
+	end
+end
+o.validate = function(self, value, section)
+	local refused = backup_time_refusal(value)
+	if refused then
+		return nil, refused
+	end
+	return value
+end
+
 o.write = function(self, section, value)
 	local submitted = value
 	if submitted == nil then
@@ -374,8 +393,8 @@ o.write = function(self, section, value)
 		self:remove(section)
 		return
 	end
-	local hh, mm = submitted:match("^(%d%d):(%d%d)$")
-	if not hh or tonumber(hh) > 23 or tonumber(mm) > 59 then
+	local refused = backup_time_refusal(submitted)
+	if refused then
 		return
 	end
 	Value.write(self, section, submitted)

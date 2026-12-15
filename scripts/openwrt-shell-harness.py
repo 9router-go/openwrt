@@ -3989,11 +3989,11 @@ def main():
                                                 f.get("PARSE")))
             f = cbi_round("backup_time", "24:00", uci="04:15")
             case("luci backup_time refuses a value outside HH:MM",
-                 f.get("STORED") == "-" and f.get("UCI") == "04:15"
-                 and not f.get("PARSE"),
-                 "stored=%r uci=%r parse=%r" % (f.get("STORED"),
-                                                f.get("UCI"),
-                                                f.get("PARSE")))
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "04:15" and not f.get("PARSE"),
+                 "stored=%r error=%r uci=%r parse=%r" % (
+                     f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                     f.get("PARSE")))
             for label, kw in [
                 ("an empty submission", {}),
                 ("write with no value", {"dual": True}),
