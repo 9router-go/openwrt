@@ -362,6 +362,74 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 			}
 		})
 	}
+	// The arch name is a path component (the output directory), part of the
+	// .ipk filename and the feed index's Architecture field, and nothing
+	// checked its shape: a name carrying '/' or '..' wrote a directory
+	// outside -out before the write failed, a space broke the feed stanza,
+	// and every name still reached the package and the index. Each spelling
+	// below is refused whole - naming the arch, with an output dir nothing
+	// was written into, and no package beside it.
+	for _, arch := range []string{
+		"../../escaped",
+		"..",
+		"a b",
+		"x86_64/",
+		"/x86_64",
+		"x86_64//evil",
+		"arm .",
+		"-arm",
+		"_arm",
+		"arch;reboot",
+	} {
+		t.Run("arch name %q is refused", func(t *testing.T) {
+			out := t.TempDir()
+			// A slash-spelled name's escape is the directory itself, and it
+			// exists before the write fails: the unguarded build created it
+			// outside -out, which is the whole defect. Measured against the
+			// state before the run, so a directory an earlier case (or an
+			// earlier RED run) left behind is not flagged as this one's.
+			escaped := filepath.Join(out, arch)
+			escapedExisted := false
+			if _, statErr := os.Stat(escaped); statErr == nil {
+				escapedExisted = true
+			}
+			err := run("1.9.14", out, assetsDir(t), "", []archTarget{{arch: arch, bin: arm64}})
+			if err == nil || !strings.Contains(err.Error(), arch) {
+				t.Fatalf("run(arch=%q) = %v, want an error naming the arch", arch, err)
+			}
+			if entries, _ := os.ReadDir(out); len(entries) != 0 {
+				t.Errorf("arch %q wrote %d entries; the output dir must stay empty", arch, len(entries))
+			}
+			sibling := filepath.Join(filepath.Dir(out), "9router-go_1.9.14_"+arch+".ipk")
+			if _, statErr := os.Stat(sibling); statErr == nil {
+				t.Errorf("arch %q wrote a package outside -out: %s", arch, sibling)
+			}
+			if strings.Contains(arch, "/") {
+				if _, statErr := os.Stat(escaped); statErr == nil && !escapedExisted {
+					t.Errorf("arch %q created a directory outside -out: %s", arch, escaped)
+				}
+			}
+		})
+	}
+	// The other edge: the names the Makefile actually passes all carry the
+	// shape, so the guard cannot be one that refuses a real build. Uses
+	// only symbols that predate the guard, so this loop is RED-proof
+	// material: it compiles and passes either way.
+	for _, arch := range []string{"x86_64", "aarch64_generic", "arm_cortex-a15_neon-vfpv4"} {
+		t.Run("arch %q still builds", func(t *testing.T) {
+			out := t.TempDir()
+			bin := arm64
+			switch arch {
+			case "x86_64":
+				bin = write("linux-amd64-arch-check", fakeBinary)
+			case "arm_cortex-a15_neon-vfpv4":
+				bin = arm32
+			}
+			if err := run("1.9.14", out, assetsDir(t), "", []archTarget{{arch: arch, bin: bin}}); err != nil {
+				t.Errorf("run(arch=%q) = %v, want a build", arch, err)
+			}
+		})
+	}
 }
 
 // TestVersionShapeIsEnforced pins the shape -version must have. The value is
