@@ -1496,6 +1496,36 @@ var releaseAssetDocPath = filepath.Join("..", "..", "docs", "RELEASE-ASSETS.md")
 // below replaced.
 var makefilePath = filepath.Join("..", "..", "Makefile")
 
+// gatewayReleaseWorkflowPath is the workflow whose release preflight verifies
+// the binaries a package set actually needs. It carries a third hand-maintained
+// copy of the names, and it is the copy that decides which binaries a release
+// tag is allowed to be cut with.
+var gatewayReleaseWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "gateway-release.yml")
+
+// gatewayPreflightAssets returns the asset names gateway-release.yml's
+// "Verify the gateway release and its binaries" step checks, read out of its
+// `for asset in …` list. The list is asserted, not defaulted: a missing step
+// means the release path verifies nothing.
+func gatewayPreflightAssets(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile(gatewayReleaseWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", gatewayReleaseWorkflowPath, err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*for asset in ([^;]+); do\s*$`).FindStringSubmatch(string(body))
+	if m == nil {
+		t.Fatalf("%s has no `for asset in …` preflight list; the release job then verifies no binaries before cutting a tag", gatewayReleaseWorkflowPath)
+	}
+	return strings.Fields(m[1])
+}
+
+// isLocalBuildPath is the caller's own binary, which the release-asset checks
+// deliberately do not judge — the same carve-out the ipk-bins recipe makes.
+func isLocalBuildPath(suffix string) bool {
+	return strings.HasPrefix(suffix, "/") || strings.HasPrefix(suffix, "dist/") ||
+		strings.HasPrefix(suffix, "./")
+}
+
 // ipkArchSuffixes returns the right-hand side of every IPK_ARCHES entry in the
 // Makefile — the release asset suffix `make ipk-bins` turns into a download
 // URL. Continuation lines are joined first, because the default list spans
@@ -1559,13 +1589,54 @@ func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
 	// download that names neither the asset nor the tag. A local path is the
 	// caller's own build and stays exempt.
 	for _, suffix := range suffixes {
-		if strings.HasPrefix(suffix, "/") || strings.HasPrefix(suffix, "dist/") ||
-			strings.HasPrefix(suffix, "./") {
+		if isLocalBuildPath(suffix) {
 			continue
 		}
 		if !strings.Contains(string(body), "9router-go-"+suffix) {
 			t.Errorf("IPK_ARCHES names asset %q, which docs/RELEASE-ASSETS.md "+
 				"does not list as published: the download 404s", suffix)
+		}
+	}
+
+	// Third copy, and the one with no gate: gateway-release.yml's release
+	// preflight verifies its own hardcoded pair of binaries before it cuts a
+	// release tag. Adding an asset to IPK_ARCHES — or renaming one — leaves
+	// that list naming the previous pair: the preflight then reports both
+	// present for a release whose new asset is missing, the tag is cut, and
+	// the release download fails at the last step with no assets. The list
+	// must equal the deduplicated suffixes the Makefile maps, so the two drift
+	// directions both fail and both name the drift.
+	preflight := gatewayPreflightAssets(t)
+	want := map[string]bool{}
+	for _, suffix := range suffixes {
+		if isLocalBuildPath(suffix) {
+			continue
+		}
+		want["9router-go-"+suffix] = true
+	}
+	if len(want) == 0 {
+		t.Fatalf("no release asset suffix in the Makefile for the preflight list to verify")
+	}
+	got := map[string]bool{}
+	for _, asset := range preflight {
+		got[asset] = true
+	}
+	for _, suffix := range suffixes {
+		if isLocalBuildPath(suffix) {
+			continue
+		}
+		asset := "9router-go-" + suffix
+		if !got[asset] {
+			t.Errorf("%s's release preflight does not verify %s, which IPK_ARCHES "+
+				"packages: a release missing that binary passes the preflight and "+
+				"the download 404s", gatewayReleaseWorkflowPath, asset)
+		}
+	}
+	for _, asset := range preflight {
+		if !want[asset] {
+			t.Errorf("%s's release preflight verifies %s, which IPK_ARCHES does not "+
+				"package: the check certifies a binary no package needs while the "+
+				"packaged ones go unverified", gatewayReleaseWorkflowPath, asset)
 		}
 	}
 }
