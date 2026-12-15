@@ -1,13 +1,12 @@
-### A blank fragment no longer survives the fold
+### A fragment whose entry is already inlined folds only once
 
-`ApplyMerge` removed the fragments `readFragments()` returned, and
-`readFragments` skips an empty body, so a blank fragment was left behind by
-every fold. One surviving blank file was also enough to fail the release:
-`release.sh` decides by `*.md` presence, so a blank-only folder ran the merge —
-which answered "no fragments to merge" and aborted the release after the
-version was bumped.
+`ApplyMerge` writes the changelog before it removes the fragments, by
+design, so a crash between the two leaves an entry inlined while the
+fragment file survives. The next fold rendered it again, and the release
+notes printed the same line back to back.
 
-The removal now walks the directory and deletes every entry `isFragment()`
-accepts, blank ones included, and a folder of nothing but blank files is a
-no-op fold rather than an error: the changelog keeps exactly what it had and
-the blank file is cleared.
+A fragment whose body is already in `CHANGELOG.md` is now skipped and
+named on stderr, so the duplicate is reported rather than dropped
+silently. A second fold of the same tag with nothing new to add leaves
+the changelog exactly as it is instead of stamping a heading with
+nothing under it.
