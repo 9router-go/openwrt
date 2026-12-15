@@ -211,6 +211,56 @@ o.datatype = "string"
 o.placeholder = "/opt/9router"
 o.rmempty = false
 
+-- Every consumer resolves this option verbatim, and only the empty string is
+-- mapped to /opt/9router — the service's case below, postinst, prerm, the
+-- backup helper and the launcher. The field accepted anything, so a relative
+-- path ('opt/9router', 'data') stored, postinst's `mkdir -p` ran it relative
+-- to '/', the keep-set pair named a path sysupgrade cannot use, and the page
+-- showed a directory that means nothing. The host field beside it proves the
+-- contract: the page refuses what the runtime cannot use.
+local function parse_data_dir(value)
+	if value == "" then
+		-- The runtime's own spelling for the default directory, not a path.
+		return ""
+	end
+	if not value:match("^/") or value:match("%s") then
+		return nil, translate("Data directory must be an absolute path: ") .. value
+	end
+	return value
+end
+
+o.validate = function(self, value, section)
+	local normalized, refused = parse_data_dir(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted == nil then
+		-- nothing was submitted at all, so the stored value stands
+		return
+	end
+	if submitted == "" then
+		-- An empty submission clears it: every reader maps an empty or
+		-- absent value to /opt/9router, so the field has to be able to
+		-- reach that state instead of storing a path the operator
+		-- did not ask for.
+		self:remove(section)
+		return
+	end
+	local normalized, refused = parse_data_dir(submitted)
+	if refused or normalized == nil then
+		return
+	end
+	Value.write(self, section, normalized)
+end
+
 -- One shared cap for the numeric fields whose readers clamp. The page's
 -- uinteger datatype starts at 0 and stops nowhere, so every field below
 -- stored a value the service then changed under it: the interval drops

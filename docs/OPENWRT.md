@@ -317,6 +317,14 @@ are the ones printed in the repository. The init script exports each only when
 the option is set, and rotating either is a `uci set` on the option: leave it
 empty and the gateway uses its own default again.
 
+`data_dir` is the field with a shape to refuse rather than a range: every
+consumer resolves it verbatim and only the empty string — the runtime's own
+spelling for `/opt/9router` — is mapped to the default, so the page refuses a
+submission that does not begin with `/` or that carries whitespace, with an
+error naming the expected form. A relative path stored nothing the runtime could
+use: postinst's `mkdir -p` ran it relative to `/`, and the keep-set pair named a
+path `sysupgrade` cannot reach.
+
 ## Updates: two paths, one version
 
 | Path | Command | When to use |
