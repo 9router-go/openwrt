@@ -425,7 +425,12 @@ esac
 fails=$((fails + 1))
 printf '%s\n' "$fails" > "$FAIL_FILE"
 
-logger -t 9router-go "health check failed ($fails/$THRESHOLD) on port $port"
+# The probed URL, not the port alone: after the host guard rewrote an
+# unbindable host to 127.0.0.1 the port reads the same either way, and on a
+# non-default bind the old line could not say which address failed — the
+# only visible symptom of the fallback firing, and the difference between
+# the gateway being wedged and the probe aiming at the wrong address.
+logger -t 9router-go "health check failed ($fails/$THRESHOLD) probing $url"
 
 # One failed probe is a busy box, a slow SQLite write, a provider stall. Only a
 # run of failures means the listener is actually dead, and restarting on the
