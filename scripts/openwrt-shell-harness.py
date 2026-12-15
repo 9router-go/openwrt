@@ -1437,6 +1437,31 @@ def main():
         run([sh, hc_path], env2)
         case("a healthy probe clears the counter", not os.path.exists(counter),
              "counter file still present")
+        # 6a. the failure line names what was probed. It used to name only
+        # the port, which reads the same either way after the host guard
+        # rewrote an unbindable host to 127.0.0.1 — the one case where the
+        # operator needs to see the fallback firing — and on a non-default
+        # bind it could not say which address failed at all: the difference
+        # between the gateway being wedged and the probe aiming at the
+        # wrong address. The logger stub records the line, so the case
+        # asserts the URL it carries for both spellings.
+        def logged(host):
+            open(logger_file, "w").close()
+            e = dict(env2)
+            e["UCI_HOST"] = host
+            write(status, "1\n", 0o644)
+            run([sh, hc_path], e)
+            return open(logger_file).read()
+
+        out = logged("fe80::1%eth0")
+        case("the failure line names the URL the fallback probe hit",
+             "health check failed" in out
+             and "http://127.0.0.1:20130/health" in out,
+             "log: %r" % (out,))
+        out = logged("fe80::1")
+        case("the failure line carries the bracketed IPv6 URL",
+             "http://[fe80::1]:20130/health" in out,
+             "log: %r" % (out,))
         # 7g. a present-but-empty `enabled` read is the option's default (on),
         # not a stop. The init script maps anything that is not 0 or 1 to the
         # default (openwrt/9router-go.init guards this read the same way), so a
