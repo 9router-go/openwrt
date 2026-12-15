@@ -26,6 +26,30 @@ BACKOFF_FILE="$RUN_DIR/9router-go-healthcheck.backoff"
 # shipped default and the one that restarts an unstartable binary every
 # threshold minutes forever.
 RESTART_FILE="$RUN_DIR/9router-go-healthcheck.restarted"
+
+# The two switches, read before anything else forks. Cron runs this script
+# every minute whatever the config says, and on a box with option healthcheck
+# 0 or enabled 0 - the documented way to turn the watchdog off - it used to
+# fork uci three times for the option reads and read the backoff file before
+# discovering it had nothing to do. The switches decide whether any of that
+# work matters, so they answer first.
+healthcheck=$(uci -q get 9router-go.main.healthcheck 2>/dev/null || echo 1)
+# Present-but-empty is the same value an absent option answers with, and the
+# reads here are exact-string compares rather than arithmetic — but the shape
+# has to stay the same one the init script guards this option with (it maps
+# anything that is not 0 or 1 to the default and starts the service), or the
+# probe and the service disagree about a config nobody can see into. This read
+# is the one that can go the other way: the service runs, the watchdog does
+# not.
+case "$healthcheck" in
+	''|*[!01]*) healthcheck=1 ;;
+esac
+[ "$healthcheck" = "0" ] && exit 0
+enabled=$(uci -q get 9router-go.main.enabled 2>/dev/null || echo 1)
+case "$enabled" in
+	''|*[!01]*) enabled=1 ;;
+esac
+[ "$enabled" = "1" ] || exit 0
 THRESHOLD=$(uci -q get 9router-go.main.healthcheck_threshold 2>/dev/null || echo 3)
 TIMEOUT=$(uci -q get 9router-go.main.healthcheck_timeout 2>/dev/null || echo 5)
 BACKOFF=$(uci -q get 9router-go.main.healthcheck_backoff 2>/dev/null || echo 0)
@@ -245,24 +269,6 @@ if [ "$BACKOFF" -gt 0 ]; then
 		exit 0
 	fi
 fi
-
-healthcheck=$(uci -q get 9router-go.main.healthcheck 2>/dev/null || echo 1)
-# Present-but-empty is the same value an absent option answers with, and the
-# reads here are exact-string compares rather than arithmetic — but the shape
-# has to stay the same one the init script guards this option with (it maps
-# anything that is not 0 or 1 to the default and starts the service), or the
-# probe and the service disagree about a config nobody can see into. This read
-# is the one that can go the other way: the service runs, the watchdog does
-# not.
-case "$healthcheck" in
-	''|*[!01]*) healthcheck=1 ;;
-esac
-[ "$healthcheck" = "0" ] && exit 0
-enabled=$(uci -q get 9router-go.main.enabled 2>/dev/null || echo 1)
-case "$enabled" in
-	''|*[!01]*) enabled=1 ;;
-esac
-[ "$enabled" = "1" ] || exit 0
 
 port=$(uci -q get 9router-go.main.port 2>/dev/null || echo 20130)
 port=${port:-20130}
