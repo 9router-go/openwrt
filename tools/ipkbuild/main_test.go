@@ -1570,6 +1570,47 @@ func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
 	}
 }
 
+// The release probe is the one place a workflow calls the GitHub API itself
+// instead of through `gh`. An unauthenticated call is capped at 60 requests an
+// hour per runner IP, and that IP is shared behind a NAT: a 403 then fails the
+// release path with "no luqman-v1/9router-go release tagged X" about a release
+// that exists, while the job already holds secrets.GITHUB_TOKEN. Every curl
+// that reaches api.github.com has to carry that token.
+func TestApiCurlStepsCarryAToken(t *testing.T) {
+	workflows, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatalf("glob workflows: %v", err)
+	}
+	if len(workflows) == 0 {
+		t.Fatal("no workflows found; the release probe this guards lives in one of them")
+	}
+
+	// A step is a six-space-indented list item under `steps:`; its `env:` block
+	// is indented deeper, so it lands inside the same chunk.
+	checked := 0
+	for _, wf := range workflows {
+		body, err := os.ReadFile(wf)
+		if err != nil {
+			t.Fatalf("read %s: %v", wf, err)
+		}
+		for _, step := range strings.Split(string(body), "\n      - ") {
+			if !strings.Contains(step, "curl") || !strings.Contains(step, "api.github.com") {
+				continue
+			}
+			checked++
+			if !strings.Contains(step, "GH_TOKEN") {
+				t.Errorf("%s calls api.github.com with curl and no token: the "+
+					"unauthenticated limit is 60/hour per runner IP shared behind "+
+					"NAT, so a 403 fails a release naming a release that exists:\n%s",
+					wf, step)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no api.github.com curl found in any workflow; the release probe this guards is gone")
+	}
+}
+
 // runCollectScript invokes the release asset collector the publish step calls.
 // The helper is shell because it walks the build artifact's directory tree,
 // which is where the merged layout lives; the test drives the same script the
