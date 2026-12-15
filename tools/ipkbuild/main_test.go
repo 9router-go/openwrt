@@ -3559,3 +3559,30 @@ func sectionAfter(t *testing.T, body, heading string) string {
 	}
 	return rest
 }
+
+// TestRuntimeCopyIsReplacedOnAnyRecordedDifference pins the doc sentence that
+// describes when the package binary is copied over the runtime copy. The
+// operator reference says the copy is replaced "when the package is newer",
+// but the shipped gate in openwrt/postinst compares inequality
+// (`[ "$recorded" != "$PKG_VERSION" ]`), so a downgrade replaces it too: the
+// recorded and package versions differing in either direction re-copies. The
+// shell harness already asserts the real behaviour with
+// `a differing recorded version replaces the runtime copy`; this holds the doc
+// to it, and the "package always wins" half stays pinned so the sentence cannot
+// be rewritten to only the new rule.
+func TestRuntimeCopyIsReplacedOnAnyRecordedDifference(t *testing.T) {
+	body, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "whenever the recorded version differs") {
+		t.Errorf("%s does not say the runtime copy is replaced whenever the recorded version differs; postinst compares inequality, so a downgrade replaces it too and the reader is told the opposite", operatorDocPath)
+	}
+	if strings.Contains(text, "when the package is newer") {
+		t.Errorf("%s still says the copy is replaced when the package is newer; the shipped gate replaces it on any difference, including a downgrade", operatorDocPath)
+	}
+	if !strings.Contains(text, "package always wins") {
+		t.Errorf("%s dropped the rule the sentence already carried ('the package always wins'); a device must not be left running a build opkg did not install", operatorDocPath)
+	}
+}

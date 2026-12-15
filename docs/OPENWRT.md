@@ -346,9 +346,10 @@ path `sysupgrade` cannot reach.
 
 Self-update rewrites `/opt/9router/bin/9router-go` and records the version in
 `/etc/9router-go/runtime-version`. The next `opkg upgrade` compares that record
-with the package version and copies the package binary over the runtime copy when
-the package is newer; the package always wins, so a device cannot be left running
-a build opkg did not install.
+with the package version and copies the package binary over the runtime copy
+whenever the recorded version differs — a downgrade included, because the
+comparison is an inequality and not a "newer" test. The package always wins, so
+a device cannot be left running a build opkg did not install.
 
 Set `auto_update='1'` to let the gateway check GitHub on its own. It is off by
 default: on a router, an uncontrolled binary replacement is both a surprise and a
