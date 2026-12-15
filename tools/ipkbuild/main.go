@@ -156,6 +156,12 @@ const (
 	etExec = 2
 	etDyn  = 3
 
+	// EI_DATA. Every architecture this tool packages is little-endian, so
+	// any other value means the header's own multi-byte fields are read as
+	// the wrong numbers: e_machine comes out byte-swapped and the guard
+	// validates a machine number the payload does not have.
+	elfData2LSB = 1
+
 	emI386    = 3
 	emARM     = 40
 	emX8664   = 62
@@ -186,6 +192,11 @@ func validateBinaryForArch(arch, bin string, data []byte) error {
 	class, machine, etype, ok := elfIdentity(data)
 	if !ok {
 		return fmt.Errorf("%s for %s is not an ELF executable", bin, arch)
+	}
+	if data[5] != elfData2LSB {
+		return fmt.Errorf("%s for %s is ELFDATA2%s, but every architecture this tool "+
+			"packages is little-endian (ELFDATA2LSB): the header's own fields, e_machine "+
+			"included, are read as the wrong numbers", bin, arch, elfDataSuffix(data[5]))
 	}
 	if class == want.class && machine == want.machine {
 		// e_type is the one field that separates something the kernel can
@@ -227,6 +238,18 @@ func elfIdentity(data []byte) (class byte, machine, etype uint16, ok bool) {
 	}
 	return data[4], uint16(data[18]) | uint16(data[19])<<8,
 		uint16(data[16]) | uint16(data[17])<<8, true
+}
+
+// elfDataSuffix spells the EI_DATA value the way the ELF spec names it, so a
+// rejection message names the byte the reader has to fix.
+func elfDataSuffix(eiData byte) string {
+	switch eiData {
+	case elfData2LSB:
+		return "LSB"
+	case 2:
+		return "MSB"
+	}
+	return fmt.Sprintf("%d (not a valid EI_DATA)", eiData)
 }
 
 func elfLabel(class byte, machine uint16) string {
