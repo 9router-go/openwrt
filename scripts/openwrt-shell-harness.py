@@ -415,6 +415,25 @@ SAFE_PATH_BYTES = set(
     "._/-"
 )
 
+# Every packaged script this suite drives, and the LuCI tree's two own scripts.
+# `--src` is checked for a DIRECTORY, which is not the same thing: the LuCI app
+# directory, `scripts/` and an empty directory all pass, and the first open
+# below then dies with a FileNotFoundError - no case runs and no
+# harness-authored message explains why. The list is the harness's own contract,
+# so a wrong directory fails with one line the way a bad argument does.
+PACKAGED_SCRIPTS = (
+    "9router-go.init",
+    "9router-go-healthcheck",
+    "9router-go-backup",
+    "9router-go-feed",
+    "9router-go.wrapper",
+    "9router-go.keep.d",
+    "postinst",
+    "prerm",
+    "luci-app-9router-go/postinst",
+    "luci-app-9router-go/postrm",
+)
+
 
 def sections(db):
     out = {}
@@ -449,6 +468,14 @@ def main():
     src = os.path.abspath(args.src)
     if not os.path.isdir(src):
         sys.exit("no packaging directory at %s" % src)
+    # A directory is not enough: the LuCI app directory, `scripts/` and an empty
+    # directory all pass the isdir check above, and the first open below then
+    # dies with a raw traceback - zero cases run and nothing says why. Name the
+    # scripts this suite drives instead.
+    missing = [name for name in PACKAGED_SCRIPTS
+               if not os.path.isfile(os.path.join(src, name))]
+    if missing:
+        sys.exit("no packaging scripts in %s (missing %s)" % (src, ", ".join(missing)))
 
     sh = shutil.which("sh")
     if not sh:
