@@ -2663,3 +2663,39 @@ func modeConsequence(want int64) string {
 	}
 	return "a data file must not be executable or writable by others"
 }
+
+// TestWildcardHostsAreDocumentedAsProbedOnLoopback pins the doc against the
+// probe the package actually ships. The doc promised an operator who set
+// host='::' for dual-stack that the watchdog probes http://[::]:port/health,
+// while the script's case maps ”|0.0.0.0|'::' to 127.0.0.1 — so the documented
+// URL was the one thing the script never fetched, and 0.0.0.0 was not
+// documented at all. Both spellings are asserted in the shell harness beside
+// this; the doc half is what this test holds.
+func TestWildcardHostsAreDocumentedAsProbedOnLoopback(t *testing.T) {
+	docs, err := os.ReadFile(operatorDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", operatorDocPath, err)
+	}
+	body := string(docs)
+	// The corrected sentence, which has to name the wildcard spellings and
+	// say what the probe does with them.
+	for _, want := range []string{
+		"'0.0.0.0' and '::'",
+		"probes loopback",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%s does not carry %q, so a reader who sets a wildcard host is told nothing about it", operatorDocPath, want)
+		}
+	}
+	// The old claim: '::' listed among the IPv6 literals the probe reaches
+	// bracketed. Nothing else in the doc writes that list, so its presence is
+	// the old sentence.
+	if strings.Contains(body, "('::', '2001:db8::1')") {
+		t.Errorf("%s still lists '::' among the IPv6 literals probed as http://[<host>]:<port>/health; the shipped probe rewrites it to 127.0.0.1", operatorDocPath)
+	}
+	// The bracketed URL must survive for the literals that really are probed
+	// that way, so the rewording does not quietly delete the true half.
+	if !strings.Contains(body, "http://[<host>]:<port>/health") {
+		t.Errorf("%s no longer documents the bracketed URL a real IPv6 literal is probed with", operatorDocPath)
+	}
+}

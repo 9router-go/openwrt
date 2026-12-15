@@ -1824,6 +1824,20 @@ def main():
         probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
         case("an oversized port probes the default URL",
              probed.endswith(":20130/health"), "probed: %r" % (probed,))
+        # The wildcard spellings. '' (empty), '0.0.0.0' and '::' all listen on
+        # every interface, and the probe reaches a wildcard bind on loopback —
+        # the one address it always serves. The script's case maps all three to
+        # 127.0.0.1, and the doc used to promise an operator who set '::' for
+        # dual-stack a bracketed URL the script never fetches. Two of the three
+        # are named here; the empty host is the case every other row assumes.
+        for wildcard in ("::", "0.0.0.0"):
+            envw = dict(env)
+            envw["UCI_HOST"] = wildcard
+            run([sh, hc_path], envw)
+            probed = open(status + ".args").read().strip() if os.path.exists(status + ".args") else ""
+            case("a wildcard host (%s) is probed on loopback" % wildcard,
+                 probed.split()[-1:] == ["http://127.0.0.1:20130/health"],
+                 "probed: %r" % (probed,))
         # 7e. an un-bindable host must not fail every probe: the watchdog would
         # restart the wedged gateway every healthcheck_threshold minutes
         # forever. The probe falls back to loopback, the same way the empty

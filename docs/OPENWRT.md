@@ -180,9 +180,12 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 # 'host*' —, a host:port pair, or a colon-spelled value that is not an
 # address at all — a MAC's spelling 'aa:bb:cc:dd:ee:ff', a truncated
 # 'fe80:12:34') falls back to all interfaces
-# the same way, and the health check probes loopback for it; an IPv6 literal
-# ('::', '2001:db8::1') is a bind address and passes through untouched, and
-# the health probe reaches it as http://[<host>]:<port>/health. An IPv6
+# the same way, and the health check probes loopback for it
+# A wildcard bind is not an address: '' (empty), '0.0.0.0' and '::' all listen
+# on every interface, and the health check probes loopback for all three, the
+# one address a wildcard bind always serves. An IPv6 literal is a bind address
+# and passes through untouched, and the health probe reaches it as
+# http://[<host>]:<port>/health. An IPv6
 # literal written with its low 32 bits as a dotted quad ('::ffff:192.168.1.1',
 # '2001:db8::192.168.1.1') is a bind address too — the runtime parses both.
 # The mapped one, whose last 32 bits are the dotted quad
