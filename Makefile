@@ -68,10 +68,14 @@ changelog-merge:
 	go run ./cmd/changelog-merge --tag "$(TAG)"
 
 ## version — the gateway release this tree targets (VERSION and version.json)
+# A missing VERSION or version.json used to print the raw `cat`/`grep` error and
+# an empty field while the target still exited 0, so the diagnostic reported
+# success on the two fields a release depends on. Each read now answers
+# `(missing)` instead.
 version:
-	@echo "VERSION:      $$(cat VERSION)"
-	@echo "manifest:     $$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
-	@echo "tag derived:  $$(printf 'v%s' "$$(cat VERSION)")"
+	@echo "VERSION:      $$(cat VERSION 2>/dev/null || echo '(missing)')"
+	@echo "manifest:     $$(test -f version.json && grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4 || echo '(missing)')"
+	@echo "tag derived:  $$(printf 'v%s' "$$(cat VERSION 2>/dev/null || echo '(missing)')")"
 
 9ROUTER_GO_REPO ?= https://github.com/luqman-v1/9router-go
 # IPK_ARCHES maps "<openwrt-arch>=<release asset suffix>".
