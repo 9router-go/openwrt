@@ -1,0 +1,1 @@
+- fix(ci): pass the repository_dispatch payload through `env:` instead of the shell — `${{ github.event.client_payload.* }}` in a `run:` block is expanded before the shell parses the script, so a dispatch payload ran as code in a `contents: write` job before the tag guard.
