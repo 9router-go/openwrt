@@ -272,6 +272,7 @@ start_service() {
 	local api_key_secret machine_id_salt
 	local base_url base_host github_api_mirror github_raw_mirror
 	local anthropic_base_url ninerouter_url
+	local cloudflare_account_id
 	local db_path
 
 	config_load "$NAME"
@@ -564,6 +565,32 @@ start_service() {
 				;;
 			*)
 				logger -t "$NAME" "base_url '$base_url' is not an http(s) origin, exporting nothing"
+			;;
+		esac
+	fi
+	# The Cloudflare account id for a Cloudflare Workers AI connection. The
+	# gateway substitutes it into the {accountId} placeholder of the
+	# connection's transport baseUrl when the connection's own Account ID
+	# field is empty (connections_config.go, media.go), and an empty option
+	# exports nothing, which is the state every box ships in: the dashboard
+	# field is the primary spelling and this is the fallback. Cloudflare's
+	# account ids are 32 hex characters, so the charset test names what one
+	# may carry and the length test bounds it the way port, host and
+	# mem_limit above do: a value the export would drop is refused here with
+	# a line naming it, instead of reaching the gateway as an account id it
+	# cannot use.
+	config_get cloudflare_account_id main cloudflare_account_id ''
+	if [ -n "$cloudflare_account_id" ]; then
+		case "$cloudflare_account_id" in
+			*[!0-9A-Fa-f]*)
+				logger -t "$NAME" "cloudflare_account_id '$cloudflare_account_id' carries a byte an account id may not, exporting nothing"
+				;;
+			*)
+				if [ "${#cloudflare_account_id}" -eq 32 ]; then
+					procd_set_param env CLOUDFLARE_ACCOUNT_ID="$cloudflare_account_id"
+				else
+					logger -t "$NAME" "cloudflare_account_id '$cloudflare_account_id' is not the 32 characters a Cloudflare account id is, exporting nothing"
+				fi
 				;;
 		esac
 	fi

@@ -4008,6 +4008,48 @@ def main():
             case("jailbreak_import_allow_private %r leaves stderr clean" % flag,
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 9g. the Cloudflare account id reaches procd as
+        # CLOUDFLARE_ACCOUNT_ID, and only for the spelling Cloudflare's own
+        # API takes: 32 hex characters. The gateway substitutes the value
+        # into the {accountId} placeholder of a Cloudflare Workers AI
+        # connection's transport baseUrl when the connection's own Account
+        # ID field is empty (connections_config.go, media.go), and an empty
+        # option is the state every box ships in - the dashboard field is
+        # the primary spelling, this export is the fallback. Recorder:
+        # the antigravity one above, called with the option name.
+
+        r = start_antigravity("cloudflare_account_id",
+                              "0af7c3d2e5b6489fa1c4d7e6b2f80913")
+        case("a 32-hex cloudflare_account_id becomes CLOUDFLARE_ACCOUNT_ID",
+             "env CLOUDFLARE_ACCOUNT_ID=0af7c3d2e5b6489fa1c4d7e6b2f80913" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a 32-hex cloudflare_account_id does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # Upper-case hex is the same value: Cloudflare prints an account id
+        # in either case, and the charset test accepts both.
+        r = start_antigravity("cloudflare_account_id",
+                              "0AF7C3D2E5B6489FA1C4D7E6B2F80913")
+        case("an upper-case hex cloudflare_account_id becomes CLOUDFLARE_ACCOUNT_ID",
+             "env CLOUDFLARE_ACCOUNT_ID=0AF7C3D2E5B6489FA1C4D7E6B2F80913" in r.procd,
+             "procd params: %r" % (r.procd,))
+        # Everything else exports nothing, the way the other opt-in exports
+        # behave: the empty default, a value carrying a byte outside the hex
+        # alphabet, and a hex value that is not the 32 characters an account
+        # id is. Each refusal is a log line, not an error, so the service
+        # still starts with the option left out of its environment.
+        for value in ("", "0af7c3d2e5b6489fa1c4d7e6b2f8091z",
+                      "0af7c3d2e5b6489fa1c4d7e6b2f8091",
+                      "0af7c3d2e5b6489fa1c4d7e6b2f809130"):
+            r = start_antigravity("cloudflare_account_id", value)
+            case("cloudflare_account_id %r exports nothing" % value,
+                 "CLOUDFLARE_ACCOUNT_ID" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("cloudflare_account_id %r leaves stderr clean" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

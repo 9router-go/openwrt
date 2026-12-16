@@ -672,6 +672,30 @@ turning it on is for a proxy you control that sets the header: enable
 `trust_proxy` only with a reverse proxy in front of the gateway, and prefer
 naming that proxy's address in `trusted_proxies`.
 
+## Cloudflare Workers AI
+
+```sh
+uci set 9router-go.main.cloudflare_account_id='0af7c3d2e5b6489fa1c4d7e6b2f80913'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+A Cloudflare Workers AI connection's transport URL carries `{accountId}` in
+place of the account, and the gateway fills it from the connection's own
+Account ID field first. `cloudflare_account_id` is the fallback the gateway
+reads when that field is empty, exported as `CLOUDFLARE_ACCOUNT_ID`; with both
+empty the gateway refuses the connection with a message naming the field, so
+an operator routing through Cloudflare sets one or the other. Empty (the
+default) exports nothing, which is the state every box ships in.
+
+A Cloudflare account id is 32 hex characters, and the export checks exactly
+that: the length test bounds the hex charset test, and a value of any other
+length, or carrying a byte outside `0-9`, `a-f` and `A-F`, exports nothing and
+leaves a line in `logread -e 9router-go` naming the refused value rather than
+handing the gateway an account id it cannot use. The LuCI page refuses the same
+spellings with an error beside the field, so what the page stores is what the
+service exports.
+
 ## Web stealth executors
 
 ```sh
