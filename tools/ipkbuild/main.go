@@ -195,7 +195,12 @@ var archNameShape = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9._+-]*$`)
 // maps OpenWrt names to upstream asset names, and that mapping is exactly
 // where a 32-bit name once picked up the 64-bit `linux-arm64` binary.
 func validateBinaryForArch(arch, bin string, data []byte) error {
-	want, ok := archELFIdentity[arch]
+	// The name is folded to the table's spelling before the lookup:
+	// archNameShape is case-insensitive but this table is lowercase-keyed, so
+	// a spelling that differed only in case passed the shape check, missed the
+	// table, and its payload went entirely unread - the package built with an
+	// unchecked binary under an architecture name opkg can never match.
+	want, ok := archELFIdentity[strings.ToLower(arch)]
 	if !ok {
 		return nil
 	}

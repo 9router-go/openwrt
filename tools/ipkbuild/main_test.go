@@ -333,6 +333,14 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 	// exec with "Exec format error". The little-endian control beside it is
 	// the same header with EI_DATA = 1, which still has to build.
 	armBE := write("linux-arm64-be", fakeELFType(elfClass64, emAArch64, etExec, 2, "big-endian\n"))
+	// The names a Makefile passes carry the shape test, which is
+	// case-insensitive, but the identity table it reaches is lowercase-keyed:
+	// a spelling that differs only in case passes the shape check, misses the
+	// table, and its payload is never read at all. The mixed-case rows below
+	// are what that gap builds today - a package around an unchecked binary,
+	// filed under a name opkg can never match.
+	x86 := write("linux-i386", fakeELF(elfClass32, emI386, "i386\n"))
+	x64 := write("linux-amd64", fakeBinary)
 	cases := []struct {
 		name string
 		arch string
@@ -344,6 +352,9 @@ func TestRefusesPayloadForTheWrongArchitecture(t *testing.T) {
 		{"relocatable object under a matching name", "aarch64_generic", armRel, "ET_REL"},
 		{"big-endian payload under a little-endian architecture", "aarch64_generic", armBE, "little-endian"},
 		{"little-endian payload still builds", "aarch64_generic", arm64, ""},
+		{"mixed-case 64-bit name with a 32-bit payload", "X86_64", x86, "64-bit x86 (x86-64)"},
+		{"mixed-case aarch64 name with a 32-bit payload", "AArch64_Generic", arm32, "64-bit ARM (aarch64)"},
+		{"mixed-case name with the matching payload", "X86_64", x64, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
