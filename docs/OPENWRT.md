@@ -229,6 +229,8 @@ uci set 9router-go.main.max_json_body_mb='0'
 # only a non-empty http(s) origin is exported; a value carrying whitespace, a path or any other byte exports nothing (see External origin)
 uci set 9router-go.main.base_url=''
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
+# the operator's own client key: 32..256 characters of letters, digits, '_' and '-' export 9ROUTER_API_KEY; anything else exports nothing (see Reserved API key)
+uci set 9router-go.main.reserved_api_key=''
 # the three web stealth executors' plain-HTTP switches, all default 0: 1
 # exports GEMINI_WEB_PLAIN_HTTP / DEEPSEEK_WEB_PLAIN_HTTP /
 # GROK_WEB_PLAIN_HTTP=1 (see Web stealth executors)
@@ -336,6 +338,30 @@ longer runs the published default of either — an API key and a machine id that
 are the ones printed in the repository. The init script exports each only when
 the option is set, and rotating either is a `uci set` on the option: leave it
 empty and the gateway uses its own default again.
+
+## Reserved API key
+
+```sh
+uci set 9router-go.main.reserved_api_key='sk-your-own-key'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway reserves `9ROUTER_API_KEY` for the operator's own client key
+(`internal/db/apikeys_import.go`): the key import refuses to overwrite the row
+holding the same secret, because that key is never a database row — importing
+it would create a second credential the operator cannot see or revoke. The
+option is exported as that variable only when it is set: empty (the default)
+leaves it unset and every import is accepted.
+
+The accepted shape is the importer's own — 32..256 characters of letters,
+digits, `_` and `-`, with no whitespace. A value outside it exports nothing
+and leaves a line in `logread -e 9router-go` naming the refusal, because a
+key the importer would never store can never equal a stored key: exported
+anyway it would be a setting that looks enabled and matches nothing. The
+value is plain text in `/etc/config/9router-go` like every other option, so
+rotate it from the dashboard and clear the option afterwards the way
+`initial_password` is cleared.
 
 `data_dir` is the field with a shape to refuse rather than a range: every
 consumer resolves it verbatim and only the empty string — the runtime's own

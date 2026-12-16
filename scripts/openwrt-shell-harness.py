@@ -3668,6 +3668,69 @@ def main():
                      % (option, bad[:40] + ("..." if len(bad) > 40 else "")),
                      r.returncode == 0 and r.stderr.strip() == "",
                      "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 9e. the reserved client key reaches procd as 9ROUTER_API_KEY, and
+        # only when it holds a key the gateway's importer could have stored.
+        # The gateway reserves 9ROUTER_API_KEY for the operator's own key
+        # (apikeys_import.go:39): the import refuses to overwrite the row
+        # holding the same secret, so the variable is what keeps that
+        # credential from being duplicated into a second row nobody can see.
+        # A value the importer could never have stored — whitespace, a byte
+        # outside the key alphabet, a length outside 32..256 — can never
+        # equal a stored key, so it is refused with a log line instead of
+        # exported as a variable that matches nothing. Empty (the default)
+        # exports nothing and the import path is unrestricted. Self-contained
+        # recorder, the same shape as the blocks above.
+
+        def start_reserved(value):
+            captured = os.path.join(tmp, "procd_reserved.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_reserved_api_key=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_reserved.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_reserved("sk-" + "a" * 29)
+        case("a well-formed reserved_api_key becomes 9ROUTER_API_KEY",
+             "env 9ROUTER_API_KEY=" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a well-formed reserved_api_key does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_reserved("")
+        case("empty reserved_api_key exports nothing",
+             "9ROUTER_API_KEY" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty reserved_api_key does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("sk-" + "a" * 27,        # 30 chars: one under the floor
+                    "sk-" + "a" * 254,       # 257 chars: one over the ceiling
+                    "sk-" + "a" * 28 + "!",  # a byte outside the key alphabet
+                    "sk-" + "a" * 28 + " "):  # trailing whitespace
+            r = start_reserved(bad)
+            case("reserved_api_key %r exports nothing" % bad,
+                 "9ROUTER_API_KEY" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("reserved_api_key %r does not abort start" % bad,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
