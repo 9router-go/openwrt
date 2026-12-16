@@ -361,6 +361,12 @@ uci set 9router-go.main.qoder_model_queue_max_wait_ms='0'
 # exported as SEAT_ATTEMPT_BUDGET_MS, 0 (default) keeps the gateway's own
 # budget (see Seat attempt budget)
 uci set 9router-go.main.seat_attempt_budget_ms='0'
+# the two project onboarding retries, both default 0 (the gateway's own
+# numbers): a whole number exports ONBOARD_MAX_ATTEMPTS (up to four digits)
+# or ONBOARD_RETRY_DELAY_MS (up to seven); anything else exports nothing (see
+# Project onboarding)
+uci set 9router-go.main.onboard_max_attempts='0'
+uci set 9router-go.main.onboard_retry_delay_ms='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1492,6 +1498,31 @@ as `0`, so a LuCI field that never wrote the value leaves the default in
 place, and a value past seven digits is refused with a log line — a
 paste error, not a wait — which is why the LuCI page refuses a larger
 number beside the field.
+
+## Project onboarding
+
+```sh
+uci set 9router-go.main.onboard_max_attempts='3'
+uci set 9router-go.main.onboard_retry_delay_ms='500'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway reads `ONBOARD_MAX_ATTEMPTS` and `ONBOARD_RETRY_DELAY_MS` from
+its environment when a project onboarding step fails and is retried
+(`antigravity_project.go`). Both options default to `0`, which is the
+gateway's own number of attempts and its own delay between them, so a fresh
+install exports neither and onboarding is left exactly as the gateway
+ships it.
+
+Each is exported only as a whole number — four digits for the attempts,
+seven for the milliseconds — and a value that is empty, non-numeric or
+wider than that is dropped back to `0` rather than handed to the runtime:
+the init script's range comparison cannot parse it, so every start would
+otherwise print the shell's own error about the option. `0` is also what an
+unset variable means to the gateway, so an option no page ever wrote reads
+the same way. The LuCI page carries the same bounds beside the two fields,
+so what the page stores is what the service exports.
 
 ## Database on a USB mount
 

@@ -1175,6 +1175,41 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ "$agy_acp_pool" -eq 0 ]; then
 		procd_set_param env AGY_ACP_POOL="false"
 	fi
+	# The Antigravity project onboarding retries, exported as
+	# ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS
+	# (antigravity_project.go reads both from the environment). The gateway
+	# applies its own default while either is absent, zero or not a number,
+	# so 0 — the packaged default — exports nothing and a non-numeric
+	# option is dropped the same way: the value never reaches the runtime.
+	config_get onboard_max_attempts main onboard_max_attempts '0'
+	config_get onboard_retry_delay_ms main onboard_retry_delay_ms '0'
+	# The range test below reads its operands as integers, and `[` fails a
+	# value it cannot parse instead of answering: a 20-digit numeric option is
+	# then neither clamped nor exported, and the shell's own out-of-range
+	# error is what every start prints about it. Bound the magnitude first,
+	# the way port, mem_limit and nofile_limit below do: four digits of
+	# attempts and seven of milliseconds are far past any retry this package
+	# ships, so the length test both guards the parse and settles the range,
+	# and an unusable value takes this option's own default — 0, which
+	# exports nothing.
+	case "$onboard_max_attempts" in
+	''|*[!0-9]*) onboard_max_attempts=0 ;;
+	esac
+	case "$onboard_retry_delay_ms" in
+	''|*[!0-9]*) onboard_retry_delay_ms=0 ;;
+	esac
+	if [ "${#onboard_max_attempts}" -gt 4 ]; then
+		onboard_max_attempts=0
+	fi
+	if [ "${#onboard_retry_delay_ms}" -gt 7 ]; then
+		onboard_retry_delay_ms=0
+	fi
+	if [ "$onboard_max_attempts" -gt 0 ]; then
+		procd_set_param env ONBOARD_MAX_ATTEMPTS="$onboard_max_attempts"
+	fi
+	if [ "$onboard_retry_delay_ms" -gt 0 ]; then
+		procd_set_param env ONBOARD_RETRY_DELAY_MS="$onboard_retry_delay_ms"
+	fi
 	# The seven OAuth app override pairs (providers/oauth.go in the gateway:
 	# codex, github, gemini-cli, xai, qoder, qoder-cn, qoder-team). The
 	# gateway reads each variable with os.Getenv and keeps the app it ships
