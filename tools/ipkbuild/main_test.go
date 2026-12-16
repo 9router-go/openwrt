@@ -3086,6 +3086,88 @@ func TestMakeTestRunsEveryPackage(t *testing.T) {
 	}
 }
 
+// TestBuildIpkGatesTheChangelogHunk pins the machine-checkable rule AGENTS.md
+// §5.B and §7 name: a `CHANGELOG.md` hunk in a PR is "a violation, not a nit",
+// and the diff that detects it is `git diff --name-only | grep -x
+// CHANGELOG.md`. No workflow ran it, so the one hunk the .changes/ fragments
+// exist to prevent was re-created by concurrent PRs while gofmt, vet, the
+// whole suite and the README block all stayed green — none of them reads the
+// diff. The gate belongs in the test job (every build job needs it) and only
+// on pull_request: a push to main and a workflow_call release carry no base
+// ref to diff against.
+func TestBuildIpkGatesTheChangelogHunk(t *testing.T) {
+	body, err := os.ReadFile(buildWorkflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", buildWorkflowPath, err)
+	}
+	lines := strings.Split(string(body), "\n")
+	// A job header is a two-space-indented key with no spaces in it; a job's
+	// own keys (runs-on, strategy) sit at four spaces and a step at six.
+	isJobHeader := func(line string) bool {
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			return false
+		}
+		trimmed := strings.TrimSpace(line)
+		return strings.HasSuffix(trimmed, ":") && !strings.Contains(trimmed, " ")
+	}
+	// The scan starts at `jobs:` so a same-shape key in `on:` or
+	// `permissions:` is not mistaken for a job.
+	inJobs, jobStart := false, -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "jobs:" {
+			inJobs = true
+			continue
+		}
+		if inJobs && isJobHeader(line) && strings.TrimSpace(line) == "test:" {
+			jobStart = i
+			break
+		}
+	}
+	if jobStart < 0 {
+		t.Fatalf("no `test:` job in %s: every build job needs it, so the changelog gate has nowhere to live", buildWorkflowPath)
+	}
+	// steps collects the test job's `- ` blocks: everything indented at least
+	// six spaces, cut at the next `- ` bullet or the next job header.
+	var current, steps []string
+	for _, line := range lines[jobStart+1:] {
+		if isJobHeader(line) {
+			break
+		}
+		// A comment above a step belongs to neither block: dropping it keeps
+		// the prose a header carries out of the body the assertions read.
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "      - ") {
+			if current != nil {
+				steps = append(steps, strings.Join(current, "\n"))
+			}
+			current = nil
+		}
+		if strings.HasPrefix(line, "      ") {
+			current = append(current, line)
+		}
+	}
+	if current != nil {
+		steps = append(steps, strings.Join(current, "\n"))
+	}
+	gated := false
+	for _, step := range steps {
+		if !strings.Contains(step, "CHANGELOG.md") || !strings.Contains(step, ".changes/") {
+			continue
+		}
+		if !strings.Contains(step, "github.event_name") ||
+			!strings.Contains(step, "pull_request") {
+			t.Errorf("the CHANGELOG step in the test job runs on every event instead of pull_request only:\n%s\na push to main and a workflow_call carry no base ref to diff against", step)
+			continue
+		}
+		gated = true
+	}
+	if !gated {
+		t.Errorf("no step in %s's test job diffs for CHANGELOG.md and names the .changes/ fragment: the rule `git diff --name-only | grep -x CHANGELOG.md` (AGENTS.md §5.B/§7) is run by nothing", buildWorkflowPath)
+	}
+}
+
 // makefileVersions returns OPENWRT_VERSIONS from the Makefile — the list
 // `make ipk-all` builds. Continuation lines are joined first, because the
 // default spans one.

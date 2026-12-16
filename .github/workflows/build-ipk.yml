@@ -43,7 +43,14 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     steps:
+      # Full history for the CHANGELOG gate below. The default fetch-depth: 1
+      # checks out the PR merge commit with its parents absent, so every
+      # name-level diff answers "no merge base"; a full checkout makes the
+      # base commit a local object for the three-dot to walk. The build jobs
+      # keep the default - nothing there diffs commits.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"
@@ -97,6 +104,30 @@ jobs:
             exit 1
           fi
           echo "all scripts/*.sh are 100755 in the index"
+
+      # AGENTS.md §5.B and §7 refuse a `CHANGELOG.md` hunk in a PR by name:
+      # the machine-checkable rule is `git diff --name-only | grep -x
+      # CHANGELOG.md` and a hunk is "a violation, not a nit". No workflow ran
+      # it, so two concurrent PRs re-created the contested [Unreleased] hunk
+      # the .changes/ fragments exist to prevent and every gate stayed green —
+      # gofmt, vet and the test suite never read the diff. The step belongs to
+      # the test job, which every build job needs, and to pull_request only:
+      # a push to main and a workflow_call release carry no base commit to
+      # diff against. The three-dot against the PR's own base commit is the
+      # diff GitHub shows as "Files changed": a release merged into main since
+      # the PR branched is excluded.
+      - name: Fail on a CHANGELOG.md hunk in a pull request
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD")"
+          if printf '%s\n' "$changed" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::CHANGELOG.md appears in this PR's diff. It is written by \`make changelog-merge\` at release time only (AGENTS.md §5.B)."
+            echo "::error::Move the entry into .changes/<pr-number>-<slug>.md and revert the hunk:"
+            echo "::error::  git checkout ${{ github.event.pull_request.base.sha }} -- CHANGELOG.md"
+            exit 1
+          fi
+          echo "no CHANGELOG.md hunk in the pull request diff"
 
       # The README is the only copy of these commands an operator runs, so it is
       # executed out of the document rather than copied in here. It carried the
