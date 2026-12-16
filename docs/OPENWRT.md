@@ -262,6 +262,12 @@ uci set 9router-go.main.jailbreak_import_allow_private='0'
 # Copilot profile)
 uci set 9router-go.main.github_copilot_cli_version=''
 uci set 9router-go.main.github_copilot_machine_id=''
+# the two agy paths, both default empty: only an absolute path is exported
+# as AGY_PATH / AGY_ACP_DATA_DIR; the flag defaults on and only '0' exports
+# AGY_ACP_POOL=false, which disables the pool (see Antigravity Code)
+uci set 9router-go.main.agy_path=''
+uci set 9router-go.main.agy_acp_data_dir=''
+uci set 9router-go.main.agy_acp_pool='1'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -914,6 +920,38 @@ pasted value with whitespace, a query string or any other byte exports
 nothing and leaves a line in the log naming it, rather than being written
 into a client config. A URL longer than 256 bytes is refused on the same
 rule: it is a paste, not a loopback address.
+
+## Antigravity Code
+
+```sh
+uci set 9router-go.main.agy_path='/opt/agy/agy'
+uci set 9router-go.main.agy_acp_data_dir='/opt/9router/agy-acp'
+uci set 9router-go.main.agy_acp_pool='1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The ACP executor reads `AGY_PATH` and `AGY_ACP_DATA_DIR` from the
+environment (`acp/agy/turn.go`, `acp/agy/agy_acp.go`) and falls back to the
+image's own binary and state directory while either is empty or absent. On
+OpenWrt, where there is no `.env` and no environment file, these two UCI
+options are the only way to point it at an `agy` of your own. Both default
+to empty, which exports nothing — the same state an unset variable already
+means to the gateway — and a LuCI field that never wrote the value reads
+the same way.
+
+Each is exported only as an absolute path: every consumer resolves the
+value against the gateway's procd cwd (`/`), so a relative value lands
+nowhere and prints nothing about it. A refused value exports nothing and
+leaves a line in the log naming it, and the LuCI page refuses the same
+spelling beside the field, so what the page stores is what the service
+exports.
+
+The pool kill switch has the opposite shape: the gateway disables the ACP
+pool on `"0"` or `"false"` (`acp/agy/pool.go`) and runs it otherwise, so
+`agy_acp_pool '1'` — the default — exports nothing and only `'0'` exports
+`AGY_ACP_POOL=false`. A value that is neither, empty included, reads as the
+default, so the pool an operator never touched keeps running.
 
 ## Database on a USB mount
 

@@ -4094,6 +4094,107 @@ def main():
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
+        # 9f. The three agy options reach procd as AGY_PATH,
+        # AGY_ACP_DATA_DIR and AGY_ACP_POOL, and only when the operator
+        # names them. The ACP executor reads AGY_PATH and AGY_ACP_DATA_DIR
+        # from the environment (acp/agy/turn.go, acp/agy/agy_acp.go) and
+        # falls back to the image's own binary and state directory while
+        # either is empty or absent, so empty — the packaged default —
+        # exports nothing and keeps those defaults. The pool kill switch is
+        # the opposite shape (pool.go: "0" or "false" disables it, the pool
+        # runs otherwise), so only a disabled option exports anything:
+        # AGY_ACP_POOL=false. A value the guard refuses is exported nowhere,
+        # so the page can never show a stored setting the service drops.
+        # Self-contained recorder, the same shape as the Azure block above.
+        agy_strings = (
+            ("agy_path", "AGY_PATH"),
+            ("agy_acp_data_dir", "AGY_ACP_DATA_DIR"),
+        )
+
+        def start_agy(option, value):
+            captured = os.path.join(tmp, "procd_agy.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_agy.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            # A private LOGGER_FILE: the refusal cases below drive values
+            # the guard logs, and those lines must not land in the shared
+            # log — the log_file case counts every "not an absolute path"
+            # line the whole run wrote, and agy's guard names the same
+            # spelling.
+            agy_env = dict(env)
+            agy_env["LOGGER_FILE"] = os.path.join(tmp, "agy_logger.log")
+            r = run([sh, path], agy_env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in agy_strings:
+            # Empty is the packaged default and exports nothing: an empty
+            # variable in the environment is not the same contract as an
+            # unset one, because a page that cleared its field leaves a
+            # set-but-empty value behind where an unset one keeps the
+            # image's own path.
+            r = start_agy(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The export is opt-in because the gateway resolves each path
+        # against the image it runs on, so a relative value is refused
+        # whole rather than resolved against a cwd that is / under procd —
+        # the same refusal rule log_file and db_path carry.
+        for option, env_name in agy_strings:
+            for good in ('/opt/agy/agy', '/mnt/sda1/agy-acp'):
+                r = start_agy(option, good)
+                case("%s (%s) is exported" % (option, good),
+                     ("env %s=%s" % (env_name, good)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+            for bad in ('opt/agy/agy', './agy'):
+                r = start_agy(option, bad)
+                case("%s (%r) exports nothing" % (option, bad),
+                     env_name not in r.procd
+                     and r.returncode == 0 and r.stderr.strip() == "",
+                     "procd params: %r, exit %d, stderr %r"
+                     % (r.procd, r.returncode, r.stderr[-200:]))
+        # The pool kill switch: the gateway disables the pool on "0" or
+        # "false", so only a disabled option exports anything and every
+        # other state leaves the pool the gateway ships with running. The
+        # read is an arithmetic compare, so this is the same guard every
+        # boolean option in the file carries: a present-but-empty option is
+        # a value, not an absent one, and an empty operand is an error in
+        # ash ("bad number") that takes the branch on the error status.
+        r = start_agy("agy_acp_pool", "0")
+        case("agy_acp_pool 0 becomes AGY_ACP_POOL=false",
+             "env AGY_ACP_POOL=false" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("agy_acp_pool 0 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for flag in ("1", "", "true", "yes", "on", "1 "):
+            r = start_agy("agy_acp_pool", flag)
+            case("agy_acp_pool %r exports nothing" % flag,
+                 "AGY_ACP_POOL" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("agy_acp_pool %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9g. the Cloudflare account id reaches procd as
         # CLOUDFLARE_ACCOUNT_ID, and only for the spelling Cloudflare's own
         # API takes: 32 hex characters. The gateway substitutes the value
