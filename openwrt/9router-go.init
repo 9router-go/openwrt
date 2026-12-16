@@ -1573,6 +1573,54 @@ local github_copilot_cli_version github_copilot_machine_id
 			esac
 		fi
 	fi
+	# The upstream proxy and its bypass list. The gateway's net/http
+	# transport dials every provider through ProxyFromEnvironment, and
+	# syncEnvFromViper mirrors ALL_PROXY into the two http(s) variables
+	# (config.go), so a box that can only reach the internet through a
+	# parent proxy — a provider gateway that blocks everything else, a
+	# tunnel, an HTTPS-inspecting image — needs all three to name it. On
+	# OpenWrt there is no .env and no environment file, so these two UCI
+	# options are the only way to say so at all, and their absence leaves
+	# the gateway dialing providers directly.
+	config_get upstream_proxy main upstream_proxy ''
+	# The value is a URL the transport dials, so the scheme is the guard:
+	# http(s) or socks5 followed by bytes a URL carries, which is what a
+	# proxy address is (a host, a port, and for some proxies an inline
+	# credential). A scheme-less value — which nothing on this side would
+	# prefix — or a scheme the transport does not dial exports nothing and
+	# logs naming it, rather than reaching the runtime as a proxy that
+	# fails every upstream call with a parse error.
+	case "$upstream_proxy" in
+		http://*|https://*|socks5://*)
+			if [ "${#upstream_proxy}" -gt 512 ]; then
+				logger -t "$NAME" "upstream_proxy '$upstream_proxy' is longer than 512 bytes, exporting nothing"
+				upstream_proxy=''
+			fi
+			;;
+		'') ;;
+		*)
+			logger -t "$NAME" "upstream_proxy '$upstream_proxy' is not an http(s) or socks5 URL, exporting nothing"
+			upstream_proxy=''
+			;;
+	esac
+	if [ -n "$upstream_proxy" ]; then
+		procd_set_param env HTTP_PROXY="$upstream_proxy"
+		procd_set_param env HTTPS_PROXY="$upstream_proxy"
+		procd_set_param env ALL_PROXY="$upstream_proxy"
+	fi
+	# The bypass list is a host list the transport compares against, not a
+	# URL, so its guard is the length bound alone: a list of hosts and
+	# CIDRs separated by commas, exported verbatim when it fits. Empty
+	# (the default) routes every upstream call through the proxy above
+	# when one is named, and exports nothing.
+	config_get upstream_no_proxy main upstream_no_proxy ''
+	if [ -n "$upstream_no_proxy" ]; then
+		if [ "${#upstream_no_proxy}" -gt 512 ]; then
+			logger -t "$NAME" "upstream_no_proxy '$upstream_no_proxy' is longer than 512 bytes, exporting nothing"
+		else
+			procd_set_param env NO_PROXY="$upstream_no_proxy"
+		fi
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
