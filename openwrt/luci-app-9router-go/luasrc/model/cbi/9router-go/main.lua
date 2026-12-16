@@ -1166,6 +1166,70 @@ o.placeholder = translate("kept from install")
 secret_o("cline_oauth_client_secret", "Cline OAuth client secret",
 	"OAuth client secret for cline. Empty keeps the app the gateway ships with.")
 
+-- The seven OAuth app override pairs (providers/oauth.go in the gateway:
+-- codex, github, gemini-cli, xai, qoder, qoder-cn, qoder-team). The gateway
+-- reads each variable with os.Getenv and keeps the app it ships with while
+-- with while it is empty or absent, so empty (the default) exports nothing and
+-- the packaged app stays in use. qoder, qoder-cn and qoder-team ship no app of
+-- their own at all, so those three pairs carry nothing but what an option
+-- names here. Set a pair to point one provider at an OAuth app you
+-- control; the service applies the same 256-byte bound at export time, so
+-- what the page stores is what the service exports.
+local function oauth_bounded(self, value, section)
+	if value ~= nil and value ~= "" and #value > 256 then
+		return nil,
+			translate("OAuth credentials are not longer than 256 bytes: ")
+			.. value
+	end
+	return value
+end
+
+o = s:option(Value, "codex_oauth_client_id", translate("Codex OAuth client id"),
+	translate("OAuth client id for codex (OpenAI). Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "github_oauth_client_id", translate("GitHub OAuth client id"),
+	translate("OAuth client id for github. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "gemini_cli_oauth_client_id",
+	translate("Gemini CLI OAuth client id"),
+	translate("OAuth client id for gemini-cli. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "xai_oauth_client_id", translate("xAI OAuth client id"),
+	translate("OAuth client id for xai. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "qoder_oauth_client_id", translate("Qoder OAuth client id"),
+	translate("OAuth client id for qoder. The gateway ships no app of its own, so only an option here names one."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "qoder_cn_oauth_client_id",
+	translate("Qoder CN OAuth client id"),
+	translate("OAuth client id for qoder-cn. The gateway ships no app of its own, so only an option here names one."))
+o.datatype = "string"
+o.validate = oauth_bounded
+o = s:option(Value, "qoder_team_oauth_client_id",
+	translate("Qoder Team OAuth client id"),
+	translate("OAuth client id for qoder-team. The gateway ships no app of its own, so only an option here names one."))
+o.datatype = "string"
+o.validate = oauth_bounded
+secret_field("codex_oauth_client_secret", "Codex OAuth client secret",
+	"OAuth client secret for codex (OpenAI). Empty keeps the app the gateway ships with — leave this empty to keep the stored secret.")
+secret_field("github_oauth_client_secret", "GitHub OAuth client secret",
+	"OAuth client secret for github. Empty keeps the app the gateway ships with — leave this empty to keep the stored secret.")
+secret_field("gemini_cli_oauth_client_secret", "Gemini CLI OAuth client secret",
+	"OAuth client secret for gemini-cli. Empty keeps the app the gateway ships with — leave this empty to keep the stored secret.")
+secret_field("xai_oauth_client_secret", "xAI OAuth client secret",
+	"OAuth client secret for xai. Empty keeps the app the gateway ships with — leave this empty to keep the stored secret.")
+secret_field("qoder_oauth_client_secret", "Qoder OAuth client secret",
+	"OAuth client secret for qoder. The gateway ships no app of its own — leave this empty to keep the stored one.")
+secret_field("qoder_cn_oauth_client_secret", "Qoder CN OAuth client secret",
+	"OAuth client secret for qoder-cn. The gateway ships no app of its own — leave this empty to keep the stored one.")
+secret_field("qoder_team_oauth_client_secret", "Qoder Team OAuth client secret",
+	"OAuth client secret for qoder-team. The gateway ships no app of its own — leave this empty to keep the stored one.")
+
 -- The two ZCode plan settings. The device-code OAuth flow reads
 -- ZCODE_OAUTH_ORIGIN as the base of the z.ai endpoints it calls
 -- (handlers/oauth/zcode_device.go: zcodeOAuthOrigin, defaulting to
