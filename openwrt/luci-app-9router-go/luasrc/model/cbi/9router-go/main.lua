@@ -992,6 +992,24 @@ o = s:option(Value, "antigravity_oauth_client_secret", translate("Antigravity OA
 o.datatype = "string"
 o.password = true
 o.placeholder = translate("kept from install")
+-- The two GitHub Copilot profile overrides. The gateway reads each from its
+-- environment (github_copilot_profile.go): GITHUB_COPILOT_CLI_VERSION is the
+-- "copilot/<version>" user agent it sends toward the Copilot endpoints and
+-- GITHUB_COPILOT_MACHINE_ID the x-client-machine-id header the real CLI
+-- sends as one stable device id. The gateway bounds only the version on its
+-- side and reads the machine id verbatim, so the service's guard is what
+-- keeps an unshaped value out of an outbound request header, and a refused
+-- value reaches the operator as a log line rather than silence. Both are
+-- opt-in: an empty field keeps the gateway's packaged version and its own
+-- per-process device id, the state a fresh box ships in.
+o = s:option(Value, "github_copilot_cli_version", translate("Copilot CLI version (GITHUB_COPILOT_CLI_VERSION)"),
+	translate("Optional Copilot CLI version the gateway reports, for example 1.0.104. Empty keeps the version the gateway ships with."))
+o.datatype = "string"
+o.placeholder = translate("1.0.104")
+o = s:option(Value, "github_copilot_machine_id", translate("Copilot machine id (GITHUB_COPILOT_MACHINE_ID)"),
+	translate("Stable device id sent as the x-client-machine-id header. Enter a UUID, for example 0123abcd-4567-89ab-cdef-0123456789ab. Empty mints a per-start id."))
+o.datatype = "string"
+o.placeholder = translate("0123abcd-4567-89ab-cdef-0123456789ab")
 -- A password field submits empty unless it is typed into, and the base
 -- write stores the submission: an untouched Save would blank the stored
 -- secret and hand the next start the gateway's own app over a deliberate

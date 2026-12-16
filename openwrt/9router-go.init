@@ -271,6 +271,7 @@ start_service() {
 	local max_json_body_mb
 	local api_key_secret machine_id_salt
 	local base_url base_host github_api_mirror github_raw_mirror
+local github_copilot_cli_version github_copilot_machine_id
 	local anthropic_base_url ninerouter_url
 	local db_path
 
@@ -923,6 +924,66 @@ start_service() {
 	# the operator turns the flag on.
 	if [ "$jailbreak_import_allow_private" -eq 1 ]; then
 		procd_set_param env JAILBREAK_IMPORT_ALLOW_PRIVATE="1"
+	fi
+	# The two GitHub Copilot profile overrides. Both values the gateway reads
+	# land in request headers it sets toward the Copilot endpoints
+	# (github_copilot_profile.go): GITHUB_COPILOT_CLI_VERSION is the
+	# "copilot/<version>" user agent it sends and GITHUB_COPILOT_MACHINE_ID
+	# the x-client-machine-id header the real CLI sends as one stable device
+	# id. The gateway bounds only the version itself
+	# (safeCopilotVersionPattern: a leading letter or digit, then letters,
+	# digits, '.', '_' and '-' up to 32 characters - an older CLI gets HTTP
+	# 466 "client_upgrade_required") and reads the machine id verbatim, so
+	# the guard here is what keeps an unshaped value out of an outbound
+	# header. Empty - the default - exports nothing for both, and the
+	# gateway keeps the version it packages and mints its own device id.
+	config_get github_copilot_cli_version main github_copilot_cli_version ''
+	case "$github_copilot_cli_version" in
+		'') ;;
+		[!0-9A-Za-z]*)
+			logger -t "$NAME" "github_copilot_cli_version '$github_copilot_cli_version' is not a version token, exporting nothing"
+			github_copilot_cli_version='' ;;
+		*)
+			case "$github_copilot_cli_version" in
+				*[!0-9A-Za-z._-]*)
+					logger -t "$NAME" "github_copilot_cli_version '$github_copilot_cli_version' carries a byte outside the version alphabet, exporting nothing"
+					github_copilot_cli_version='' ;;
+			esac
+			if [ -n "$github_copilot_cli_version" ] &&
+				[ "${#github_copilot_cli_version}" -gt 32 ]; then
+				logger -t "$NAME" "github_copilot_cli_version is ${#github_copilot_cli_version} characters, past the 32 a CLI version carries, exporting nothing"
+				github_copilot_cli_version=''
+			fi
+			;;
+	esac
+	if [ -n "$github_copilot_cli_version" ]; then
+		procd_set_param env GITHUB_COPILOT_CLI_VERSION="$github_copilot_cli_version"
+	fi
+	# A UUID, because the value is a device fingerprint the gateway writes
+	# into a request header with no check of its own. The shape check is the
+	# router's own: 36 characters in the 8-4-4-4-12 groups, every byte a hex
+	# digit or one of the four dashes - the byte set already excludes the
+	# whitespace and control bytes a header value must never carry.
+	config_get github_copilot_machine_id main github_copilot_machine_id ''
+	case "$github_copilot_machine_id" in
+		'') ;;
+		????????-????-????-????-????????????)
+			case "$github_copilot_machine_id" in
+				*[!0-9a-fA-F-]*)
+					logger -t "$NAME" "github_copilot_machine_id '$github_copilot_machine_id' is not a UUID, exporting nothing"
+					github_copilot_machine_id='' ;;
+			esac
+			# shortcut: a dash in a slot still passes; the value is a
+			# fingerprint header, and the shape pins the groups and the
+			# byte set that matter. Upgrade with a per-group test if the
+			# gateway ever parses the id as a UUID.
+			;;
+		*)
+			logger -t "$NAME" "github_copilot_machine_id '$github_copilot_machine_id' is not a UUID, exporting nothing"
+			github_copilot_machine_id='' ;;
+	esac
+	if [ -n "$github_copilot_machine_id" ]; then
+		procd_set_param env GITHUB_COPILOT_MACHINE_ID="$github_copilot_machine_id"
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
