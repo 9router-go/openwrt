@@ -1401,6 +1401,53 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ "$minimax_headers_timeout_ms" -gt 0 ]; then
 		procd_set_param env MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS="$minimax_headers_timeout_ms"
 	fi
+		# The vault's key-encryption key, exported as ROUTER_MASTER_KEY
+	# (basechk/internal/vault/vault.go: MasterKeyEnv, KeySize 32). This is
+	# the one env the gateway never invents: an absent variable degrades to
+	# a disabled vault with credentials in plaintext (NewFromEnv), and a
+	# key that is lost makes every sealed credential permanently
+	# unrecoverable — so postinst fills the option once at install instead
+	# of leaving the gateway to mint one per start, which would seal
+	# credentials no later start could open. The exported shape is the
+	# gateway's own decode: standard base64 of exactly 32 bytes, written
+	# in 44 characters — the 43 alphabet characters of the key plus its
+	# one '=' of padding. A value of any other byte count is a key the vault
+	# refuses, and exporting it anyway would look like enabled encryption
+	# while the gateway falls back to plaintext, so it is refused with a
+	# log line naming the option. The 256-byte bound sits above every
+	# string that decodes to 32 bytes and refuses a pasted blob for what
+	# it is.
+	config_get router_master_key main router_master_key ''
+	if [ -n "$router_master_key" ]; then
+		if [ "${#router_master_key}" -gt 256 ]; then
+			logger -t "$NAME" "router_master_key is longer than 256 bytes, exporting nothing"
+			router_master_key=''
+		elif [ "${#router_master_key}" -ne 44 ]; then
+			logger -t "$NAME" "router_master_key is not the base64 of 32 bytes, exporting nothing"
+			router_master_key=''
+		else
+			case "$router_master_key" in
+				*[!A-Za-z0-9+/=]*)
+					logger -t "$NAME" "router_master_key carries a byte outside base64, exporting nothing"
+					router_master_key=''
+					;;
+				*)
+					# A 32-byte key is written in 44 characters: the 43
+					# alphabet characters of the key plus its one '=' of
+					# padding. So the string minus its final '=' has to be
+					# pure alphabet, and that final '=' has to exist: an
+					# '=' anywhere else is not a 32-byte key.
+					case "${router_master_key%=}" in
+						"$router_master_key"|*[!A-Za-z0-9+/]*)
+							logger -t "$NAME" "router_master_key is not the base64 of 32 bytes, exporting nothing"
+							router_master_key=''
+							;;
+						*)
+							procd_set_param env ROUTER_MASTER_KEY="$router_master_key" ;;
+					esac ;;
+			esac
+		fi
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the

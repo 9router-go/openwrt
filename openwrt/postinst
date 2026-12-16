@@ -74,6 +74,22 @@ for option in api_key_secret machine_id_salt; do
 		fi
 	fi
 done
+# The vault's key-encryption key is generated the same way — once, at
+# install — but its shape is not a hash: the gateway decodes
+# ROUTER_MASTER_KEY as the base64 of exactly 32 bytes (vault.go KeySize),
+# so the key needs the base64 applet, which the hashers above do not
+# guarantee. An image without it leaves the option empty: the gateway
+# then runs with the vault disabled and a warning rather than a key of the
+# wrong shape, and a later install can still fill it in.
+router_master_key=$(uci -q get 9router-go.main.router_master_key)
+if [ -z "$router_master_key" ] && command -v base64 >/dev/null 2>&1; then
+	router_master_key=$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n')
+fi
+if [ -z "$router_master_key" ]; then
+	logger -t 9router-go "could not generate the router master key; provider credentials will not be encrypted (base64 applet absent)"
+else
+	uci -q set "9router-go.main.router_master_key=$router_master_key"
+fi
 uci -q commit 9router-go
 
 mkdir -p "$data_dir/bin" "$data_dir/db" "$STATE_DIR"

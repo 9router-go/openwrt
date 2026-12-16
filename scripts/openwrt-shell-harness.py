@@ -7681,6 +7681,73 @@ def main():
                  "exit %d, stderr %r, logger %r"
                  % (r.returncode, r.stderr[-200:],
                     open(ca_logger).read()[-200:]))
+        # 26a. the vault's key-encryption key reaches procd as
+        # ROUTER_MASTER_KEY, and only in the one shape the vault decodes:
+        # the base64 of exactly 32 bytes (vault.go: MasterKeyEnv, KeySize).
+        # The gateway never mints the key itself — an absent variable leaves
+        # the vault disabled and provider credentials in plaintext
+        # (NewFromEnv), and a key that is lost makes every sealed credential
+        # unrecoverable — so postinst fills it once and the init exports it
+        # only when it is that key: 44 base64 characters decoding to 32
+        # bytes, within a 256-byte bound. A value of any other byte count,
+        # any other byte, or a pasted blob is refused with a log line
+        # instead of exported as a key the vault reads as unusable.
+        # Self-contained recorder, the same shape as the blocks above.
+        def start_master_key(value):
+            captured = os.path.join(tmp, "procd_master_key.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_router_master_key=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_master_key.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for good, label in (
+                ("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", "a 32-byte key"),
+                ("A" * 43 + "=", "the shortest 32-byte key")):
+            r = start_master_key(good)
+            case("%s becomes ROUTER_MASTER_KEY verbatim" % label,
+                 ("env ROUTER_MASTER_KEY=" + good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s does not abort start" % label,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_master_key("")
+        case("empty router_master_key exports nothing",
+             "ROUTER_MASTER_KEY" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty router_master_key does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("MDEyMzQ1Njc4OWFiY2RlZg==",          # 24 chars: a 16-byte key
+                    "A" * 88 + "=",                      # 89 chars: a 64-byte key
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAA=AAAAAAAAAAAAAAAAAAAA==",
+                                                         # 44 chars, '=' inside: not base64 of 32 bytes
+                    "A" * 44,                            # no padding: does not decode
+                    "!" + "A" * 43,                      # a byte outside base64
+                    "A" * 300):                          # pasted blob: past the bound
+            r = start_master_key(bad)
+            case("router_master_key %r exports nothing" % bad[:24],
+                 "ROUTER_MASTER_KEY" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("router_master_key %r does not abort start" % bad[:24],
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
