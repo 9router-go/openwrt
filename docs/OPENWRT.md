@@ -268,6 +268,10 @@ uci set 9router-go.main.github_copilot_machine_id=''
 uci set 9router-go.main.agy_path=''
 uci set 9router-go.main.agy_acp_data_dir=''
 uci set 9router-go.main.agy_acp_pool='1'
+# the gateway's prompt-injection guard, the one option that ships on: 0
+# (not the default) exports INJECTION_GUARD_DISABLED and stops the screening
+# (see Prompt injection guard)
+uci set 9router-go.main.injection_guard='1'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -952,6 +956,31 @@ pool on `"0"` or `"false"` (`acp/agy/pool.go`) and runs it otherwise, so
 `agy_acp_pool '1'` — the default — exports nothing and only `'0'` exports
 `AGY_ACP_POOL=false`. A value that is neither, empty included, reads as the
 default, so the pool an operator never touched keeps running.
+
+## Prompt injection guard
+
+```sh
+uci set 9router-go.main.injection_guard='1'   # default 1: exports nothing
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway ships a prompt-injection guard that screens the content reaching
+it from outside the operator — documents fetched on its behalf, tool results,
+imported chat histories — for instructions that try to steer the model, and
+it is armed whenever nothing tells it otherwise.
+`internal/app/params.go` reads it as `NoInjectionGuard = INJECTION_GUARD_DISABLED
+== "true"`, so the variable names the off state, and `injection_guard` is the
+UCI flag for it: `1` (the packaged default) and every spelling that is not `0`
+export nothing and leave the guard armed, and `0` exports
+`INJECTION_GUARD_DISABLED=true` and turns the guard off.
+
+Turning it off is a fail-open, not a compatibility switch: an instruction that
+arrives inside a retrieved page or a tool result then reaches the model the
+same way a typed one does, and nothing in the gateway stops it. Leave it on
+unless every document, feed and tool result the dashboard reaches is one you
+control. The LuCI page carries the same flag, so the page state and the
+service can never disagree.
 
 ## Database on a USB mount
 
