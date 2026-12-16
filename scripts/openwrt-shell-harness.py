@@ -2846,6 +2846,40 @@ def main():
              "init.d calls: %r" % (calls.strip(),))
         if os.path.exists(pidfile):
             os.remove(pidfile)
+        # 8a0b. the empty pid file is the window start_service leaves: the
+        # init truncates the file before procd spawns and the launcher writes
+        # the new pid only after exec, so a gateway that is up can name no
+        # pid at all. Liveness read from the pid file alone answers "not
+        # running" there: the copy stops the service and the run records
+        # only "stop", leaving a gateway down after a backup that reported
+        # success. The pid file is a cache; the init script's own verdict is
+        # the authority, the same one the healthcheck's stop-gate reads.
+        write(pidfile, "", 0o644)
+        if os.path.exists(bk_log):
+            os.remove(bk_log)
+        r = run([sh, bk_path, "save", out], env_bk, cwd=tmp)
+        calls = open(bk_log).read() if os.path.exists(bk_log) else ""
+        case("an empty pid file still restarts the gateway after the copy",
+             r.returncode == 0 and "stop" in calls and "start" in calls,
+             "exit %d, init.d calls: %r" % (r.returncode, calls.strip()))
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
+        # The other direction, so the fallback cannot grow into "always
+        # running": a gateway the operator stopped is not restarted by a
+        # backup, and the only verdict that counts is the init script's own
+        # "running".
+        env_bk_off = dict(env_bk)
+        env_bk_off["INITD_STATUS_OUT"] = "not running"
+        write(pidfile, "", 0o644)
+        if os.path.exists(bk_log):
+            os.remove(bk_log)
+        r = run([sh, bk_path, "save", out], env_bk_off, cwd=tmp)
+        calls = open(bk_log).read() if os.path.exists(bk_log) else ""
+        case("a stopped gateway is not restarted by a backup",
+             r.returncode == 0 and "stop" in calls and "start" not in calls,
+             "exit %d, init.d calls: %r" % (r.returncode, calls.strip()))
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
         # 8b. stop_service asks procd for a SIGTERM and the gateway's handler
         # drains: it can still have SQLite open for writes when the copy
         # starts - the exact half-written page the script's header says the

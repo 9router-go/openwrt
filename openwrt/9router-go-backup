@@ -62,9 +62,22 @@ data_dir=${data_dir:-/opt/9router}
 db="$data_dir/db/data.sqlite"
 
 service_running() {
-	[ -f "$PIDFILE" ] || return 1
-	pid=$(cat "$PIDFILE" 2>/dev/null)
-	[ -n "$pid" ] || return 1
+	pid=""
+	[ -f "$PIDFILE" ] && pid=$(cat "$PIDFILE" 2>/dev/null)
+	if [ -z "$pid" ]; then
+		# The pid file is a cache, not the authority: the init truncates it
+		# before procd spawns and the launcher writes the new pid only after
+		# exec, so a gateway that is up can carry an empty or absent one.
+		# Ask the init script — the verdict the healthcheck's stop-gate
+		# reads — and count only a clear "running": a stopped gateway is
+		# never restarted by a backup, and a release whose status answers
+		# its help text is not running either.
+		status=$(/etc/init.d/9router-go status 2>/dev/null | head -n 1)
+		case "$status" in
+		running*) return 0 ;;
+		esac
+		return 1
+	fi
 	# kill -0 tests liveness without signalling. A stale pid file naming a
 	# reused PID would return success here, but the consequence is only that
 	# the service is started again after the copy, and procd refuses to start an
