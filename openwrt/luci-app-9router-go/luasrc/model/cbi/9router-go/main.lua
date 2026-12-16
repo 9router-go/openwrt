@@ -1342,5 +1342,13 @@ end
 
 secret_field("zcode_plan_jwt", "ZCode plan JWT",
 	"Bearer token the gateway sends to the ZCode plan endpoint when no dashboard connection carries one, exported as ZCODE_PLAN_JWT. Leave this empty to keep the stored token.")
+o = s:option(Value, "minimax_headers_timeout_ms", translate("MiniMax Code response header timeout (ms)"),
+	translate("How long the MiniMax Code regions wait for response headers, in milliseconds. They can hold the headers until generation finishes; raise the wait for them alone. 0 keeps the gateway's own bound."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+-- The gateway clamps anything above its 30-minute ceiling instead of
+-- honouring it, so the page must not store a value that changes under
+-- the operator; the floor is 1 because the export drops zero entirely.
+o.validate = numeric_cap(1800000, 1)
 
 return m
