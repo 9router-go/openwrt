@@ -1346,6 +1346,50 @@ local github_copilot_cli_version github_copilot_machine_id
 		else
 			procd_set_param env ZCODE_PLAN_JWT="$zcode_plan_jwt"
 		fi
+	# The two desktop-app paths the gateway reads from the environment, exported
+	# only when set. mcodelease's ResolveDataDir reads MINIMAX_DESKTOP_DATA_DIR to
+	# find the desktop install a lease connection borrows from
+	# (proxy/executor/mcodelease/mcodelease.go) and resolves it with an absolute
+	# path or errors out, and the dashboard's AutoClaw credits handler reads
+	# AUTOCLAW_SNAPSHOT to find the snapshot it serves
+	# (handlers/dashboard/autoclaw_credits.go) and opens the file it names. Each
+	# falls back to its own default while the variable is unset, so empty — the
+	# packaged default — exports nothing: a set-but-empty variable is not the same
+	# contract as an absent one, because it is what a page that cleared its field
+	# leaves behind. Both values are paths the gateway resolves on its own, so a
+	# relative one is read against the process's cwd (which procd leaves at /)
+	# and names nothing the operator pointed at, and a value past 256 bytes is a
+	# copy-paste error: each is refused and logged with a line naming the option,
+	# the way base_url, the mirrors and azure_endpoint above name theirs.
+	config_get minimax_desktop_data_dir main minimax_desktop_data_dir ''
+	case "$minimax_desktop_data_dir" in
+		'') ;;
+		/*) ;;
+		*)
+			logger -t "$NAME" "minimax_desktop_data_dir '$minimax_desktop_data_dir' is not an absolute path, exporting nothing"
+			minimax_desktop_data_dir='' ;;
+	esac
+	if [ -n "$minimax_desktop_data_dir" ] && [ "${#minimax_desktop_data_dir}" -gt 256 ]; then
+		logger -t "$NAME" "minimax_desktop_data_dir is longer than 256 bytes, exporting nothing"
+		minimax_desktop_data_dir=''
+	fi
+	if [ -n "$minimax_desktop_data_dir" ]; then
+		procd_set_param env MINIMAX_DESKTOP_DATA_DIR="$minimax_desktop_data_dir"
+	fi
+	config_get autoclaw_snapshot main autoclaw_snapshot ''
+	case "$autoclaw_snapshot" in
+		'') ;;
+		/*) ;;
+		*)
+			logger -t "$NAME" "autoclaw_snapshot '$autoclaw_snapshot' is not an absolute path, exporting nothing"
+			autoclaw_snapshot='' ;;
+	esac
+	if [ -n "$autoclaw_snapshot" ] && [ "${#autoclaw_snapshot}" -gt 256 ]; then
+		logger -t "$NAME" "autoclaw_snapshot is longer than 256 bytes, exporting nothing"
+		autoclaw_snapshot=''
+	fi
+	if [ -n "$autoclaw_snapshot" ]; then
+		procd_set_param env AUTOCLAW_SNAPSHOT="$autoclaw_snapshot"
 	fi
 	# The retired master key, so a rotation stays reversible. The gateway's
 	# vault reads ROUTER_MASTER_KEY_PREVIOUS as a base64 32-byte key
