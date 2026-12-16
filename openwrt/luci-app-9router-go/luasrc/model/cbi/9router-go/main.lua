@@ -882,4 +882,7 @@ o.write = function(self, section, value)
 	end
 end
 
+secret_field("reserved_api_key", "Reserved API key",
+	"The operator's own client key, exported as 9ROUTER_API_KEY. The gateway refuses to import a second copy of this key — leave this empty to keep the stored one.")
+
 return m

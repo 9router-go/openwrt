@@ -303,6 +303,7 @@ start_service() {
 	config_get jwt_secret main jwt_secret ''
 	config_get api_key_secret main api_key_secret ''
 	config_get machine_id_salt main machine_id_salt ''
+	config_get reserved_api_key main reserved_api_key ''
 	config_get_bool healthcheck main healthcheck 1
 	# Same arithmetic guard, and here the branch it protects is the watchdog:
 	# an empty or non-boolean read would take the off branch and drop the
@@ -692,6 +693,32 @@ start_service() {
 	fi
 	if [ -n "$machine_id_salt" ]; then
 		procd_set_param env MACHINE_ID_SALT="$machine_id_salt"
+	fi
+	# The operator's own client key, reserved under 9ROUTER_API_KEY
+	# (basechk/internal/db/apikeys_import.go:39). The gateway never stores
+	# it as a row, and the import refuses to overwrite the row holding the
+	# same secret (the check above the transaction at apikeys_import.go:81),
+	# so the variable is what stops the operator's credential from being
+	# duplicated into a second row nobody can see or revoke. Empty — the
+	# default — exports nothing and every import is accepted. The bound is
+	# the importer's own key shape: 32..256 characters of the key alphabet,
+	# with no whitespace. A value outside it could never equal a stored key,
+	# so exporting it would be a setting that looks enabled and matches
+	# nothing; the start logs the refusal instead.
+	if [ -n "$reserved_api_key" ]; then
+		case "$reserved_api_key" in
+			*[!A-Za-z0-9_-]*)
+				logger -t "$NAME" "reserved_api_key carries a byte outside the key alphabet, exporting nothing"
+				;;
+			*)
+				if [ "${#reserved_api_key}" -lt 32 ] ||
+					[ "${#reserved_api_key}" -gt 256 ]; then
+					logger -t "$NAME" "reserved_api_key is ${#reserved_api_key} characters, outside 32-256, exporting nothing"
+				else
+					procd_set_param env 9ROUTER_API_KEY="$reserved_api_key"
+				fi
+				;;
+		esac
 	fi
 	# X-Forwarded-For / X-Real-IP are otherwise ignored, so a proxy in front
 	# of the gateway cannot tell it who the client was. Trusting those
