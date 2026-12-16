@@ -1993,6 +1993,21 @@ func TestUpstreamTrackerLookupIsNotWindowed(t *testing.T) {
 		t.Errorf("the watcher would open a SECOND tracker issue, the duplicate "+
 			"the one-tracker design rules out. Output:\n%s", text)
 	}
+	// The stub answers a 64-bit ELF for another machine (riscv64, machine
+	// 243): the magic and EI_CLASS half alone passed it, and the tracker then
+	// offered a release `make ipk-bins` cannot fetch. e_machine is read beside
+	// the class, so each channel defers as pending instead of being reported
+	// fetchable, naming the asset and the machine that disagrees.
+	if !strings.Contains(text, "-> behind, assets pending") {
+		t.Errorf("a release whose 9router-go-linux-amd64 is a 64-bit ELF for "+
+			"another machine passed the asset check: the tracker names a version "+
+			"make ipk-bins cannot fetch. Output:\n%s", text)
+	}
+	if !strings.Contains(text, "is a 64-bit ELF for machine 243") {
+		t.Errorf("the wrong-machine asset was rejected without naming the "+
+			"machine, so the issue cannot tell the reader which binary is "+
+			"wrong. Output:\n%s", text)
+	}
 }
 
 func writeTestFile(t *testing.T, path, body string, mode os.FileMode) {
@@ -2131,8 +2146,11 @@ echo "stub gh: unhandled $*" >&2
 exit 1
 `
 
-// curlStub answers the watcher's five-byte range request with the first bytes
-// of a 64-bit ELF, which is all its magic/class check reads.
+// curlStub answers the watcher's twenty-byte range request with the first
+// bytes of a 64-bit ELF for riscv64 (e_machine 243): right magic and
+// EI_CLASS=2, wrong machine — what a ppc64 or riscv64 asset standing in for
+// linux-amd64 looks like. The watcher reads e_machine beside the class, so
+// this payload is the one the fix exists to reject.
 const curlStub = `#!/bin/sh
 out=""
 prev=""
@@ -2141,7 +2159,7 @@ for a in "$@"; do
   prev="$a"
 done
 if [ -z "$out" ]; then echo "stub curl: no -o" >&2; exit 1; fi
-printf '\177ELF\002\001' > "$out"
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\003\000\363\000' > "$out"
 ` // sha256Hex is the digest the release's SHA256SUMS.txt carries, so the test
 // The VM workflow's header claims a ~25-minute job, and its boot step is
 // bounded at 40 - but the JOB had no timeout-minutes, so a hung harness or
