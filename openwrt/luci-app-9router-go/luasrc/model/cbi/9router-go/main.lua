@@ -443,6 +443,28 @@ o.default = "0"
 o = s:option(Flag, "trust_cloudflare", translate("Trust Cloudflare headers"),
 	translate("Let the gateway trust the connecting-IP header Cloudflare sets. Off unless the dashboard is served through Cloudflare — a trusted header is a spoofable one."))
 o.default = "0"
+-- The Cloudflare account id, exported as CLOUDFLARE_ACCOUNT_ID: the fallback
+-- the gateway reads when a Cloudflare Workers AI connection's own Account ID
+-- field is empty, substituted into the {accountId} placeholder of that
+-- connection's transport URL. The export is the init script's own rule — 32
+-- hex characters, exactly the spelling Cloudflare's API takes — so the page
+-- applies the same one: a value the export would drop (the wrong length, a
+-- byte outside the hex alphabet) is refused here instead of stored and then
+-- ignored with one logd line. An empty field leaves the option unset, which
+-- the export reads as "no account id" rather than as a value to refuse.
+o = s:option(Value, "cloudflare_account_id", translate("Cloudflare account ID"),
+	translate("Account ID the gateway uses for a Cloudflare Workers AI connection that does not name its own. Leave empty unless you connect through Cloudflare Workers AI."))
+o.datatype = "string"
+o.placeholder = "0af7c3d2e5b6489fa1c4d7e6b2f80913"
+o.validate = function(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value ~= 32 or value:match("[^0-9A-Fa-f]") then
+		return nil, translate("A Cloudflare account ID is 32 hex characters: ") .. value
+	end
+	return value
+end
 -- The Secure attribute on the dashboard session cookie, exported as
 -- AUTH_COOKIE_SECURE. httpOnly and SameSite=Lax are set either way, so
 -- this is the one half of the cookie an operator can ask for: a browser
