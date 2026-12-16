@@ -425,6 +425,18 @@ local github_copilot_cli_version github_copilot_machine_id
 	case "$jailbreak_import_allow_private" in
 		''|*[!01]*) jailbreak_import_allow_private=0 ;;
 	esac
+	# The prompt-injection guard, the one option that ships on. The gateway
+	# reads it inverted (internal/app/params.go: NoInjectionGuard =
+	# INJECTION_GUARD_DISABLED == "true"), so the option is a flag for the
+	# single state that is not its default and the export below happens only
+	# on 0. Same arithmetic guard as the booleans above: an empty or
+	# non-boolean read must be this option's default (armed), not a shell
+	# error that happens to land on it - and a value like "0 " or "off"
+	# must not disarm the gate either.
+	config_get_bool injection_guard main injection_guard 1
+	case "$injection_guard" in
+		''|*[!01]*) injection_guard=1 ;;
+	esac
 
 	if [ "$enabled" -ne 1 ]; then
 		logger -t "$NAME" "disabled in /etc/config/$NAME, not starting"
@@ -1107,6 +1119,18 @@ local github_copilot_cli_version github_copilot_machine_id
 	# release this package supports (18.06 predates it), and passing an unknown
 	# parameter makes procd.sh complain on every boot.
 	procd_set_param env NINE_ROUTER_PIDFILE="$PIDFILE"
+	# The prompt-injection guard is armed by default in the gateway
+	# (internal/app/params.go: NoInjectionGuard = INJECTION_GUARD_DISABLED ==
+	# "true"), so this is the one export that fires on the off state: only
+	# injection_guard=0 sets the variable, and every other spelling exports
+	# nothing and leaves the guard the gateway ships with. Exporting "false"
+	# for 1 would be a second spelling of the armed state the gateway already
+	# has, so the flag exists for the one operator decision - documents the
+	# dashboard retrieves, tool results and chat histories are no longer
+	# screened for instructions that steer the model once the guard is off.
+	if [ "$injection_guard" -eq 0 ]; then
+		procd_set_param env INJECTION_GUARD_DISABLED="true"
+	fi
 	# Truncate the pid file before the instance is spawned: after a crash or a
 	# reboot it can still name the previous pid — or a live, reused one — and
 	# the LuCI page and the backup helper answer `kill -0` on it as "running".

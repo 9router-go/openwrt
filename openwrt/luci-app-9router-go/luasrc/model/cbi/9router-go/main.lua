@@ -1099,4 +1099,16 @@ o = s:option(Flag, "agy_acp_pool", translate("ACP pool"),
 	translate("Run the Antigravity Code ACP pool. Off disables it and exports AGY_ACP_POOL=false; on keeps the gateway's own default."))
 o.default = "1"
 
+-- The prompt-injection guard, the one flag that ships on. The gateway reads
+-- it inverted (internal/app/params.go: NoInjectionGuard =
+-- INJECTION_GUARD_DISABLED == "true"), so a checked box (the default) is the
+-- armed state and exports nothing, while unchecking it exports the variable
+-- that disables the guard: documents the dashboard retrieves, tool results
+-- and chat histories are then no longer screened for instructions that steer
+-- the model. The default is armed because the guard is the safe state, and
+-- unchecking it is a fail-open an operator asks for on purpose.
+o = s:option(Flag, "injection_guard", translate("Prompt injection guard"),
+	translate("Screen documents the dashboard retrieves, tool results and chat histories for instructions that steer the model. Checked (the default) is armed; unchecking it exports INJECTION_GUARD_DISABLED and is a deliberate fail-open."))
+o.default = "1"
+
 return m

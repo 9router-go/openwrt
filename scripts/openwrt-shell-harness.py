@@ -4236,6 +4236,64 @@ def main():
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
+        # 9h. the prompt-injection guard is the one option that ships on, and
+        # the gateway reads it inverted: internal/app/params.go's
+        # NoInjectionGuard = INJECTION_GUARD_DISABLED == "true", so the export
+        # happens only on injection_guard=0 and every other spelling leaves the
+        # variable unset - the armed state every box ships in. A guard whose
+        # off state exported nothing would leave documents the dashboard
+        # retrieves steering the model with no case anywhere failing, so the
+        # case below pins the one direction that must carry. Self-contained
+        # recorder, the same shape as the plain-HTTP block above.
+
+        def start_guard(value):
+            captured = os.path.join(tmp, "procd_guard.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_injection_guard=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_guard.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_guard("0")
+        case("injection_guard 0 exports INJECTION_GUARD_DISABLED=true",
+             "env INJECTION_GUARD_DISABLED=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("injection_guard 0 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default is on, so 1 exports nothing: the armed state is the
+        # gateway's own, and an exported "false" would be a second spelling of
+        # the same thing. Every other spelling is the default too - the read
+        # is an arithmetic compare, so this is the same guard every boolean
+        # option in the file carries: a present-but-empty option is a value,
+        # not an absent one, and an empty or non-boolean operand is an error
+        # in ash ("bad number") that takes the branch on the error status
+        # instead of on a value. A trailing-space "0 " is not 0: a value the
+        # guard maps to the default must not disable the guard.
+        for flag in ("1", "", "true", "yes", "on", "0 "):
+            r = start_guard(flag)
+            case("injection_guard %r exports nothing" % flag,
+                 "INJECTION_GUARD_DISABLED" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("injection_guard %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
