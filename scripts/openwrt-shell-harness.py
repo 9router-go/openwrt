@@ -8530,6 +8530,62 @@ def main():
              "log_level row: %r (docs %s)"
              % (log_level_row,
                 "read" if doc is not None else "MISSING"))
+        # 9z. the Antigravity project-onboarding retries reach procd as
+        # ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS. The gateway reads
+        # both from its environment for project onboarding retries
+        # (antigravity_project.go), and 0 — the packaged default — means
+        # its own numbers rather than zero attempts, so an empty or refused
+        # option exports nothing and the gateway's defaults stand.
+        # Self-contained recorder: this block defines its own procd_set_param
+        # so it shares no line with the other harness cases.
+        def start_onboard(option, value):
+            captured = os.path.join(tmp, "procd_onboard.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_onboard.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name, good, wide in (
+                ("onboard_max_attempts", "ONBOARD_MAX_ATTEMPTS", "3",
+                 "12345"),
+                ("onboard_retry_delay_ms", "ONBOARD_RETRY_DELAY_MS", "500",
+                 "12345678")):
+            r = start_onboard(option, good)
+            case("%s %s becomes %s" % (option, good, env_name),
+                 ("env %s=%s" % (env_name, good)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s %s does not abort start" % (option, good),
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # 0 reads as the gateway's own number rather than zero attempts,
+            # so it exports nothing — and so does a value wider than the
+            # bound its range test needs, because `[` cannot parse one and
+            # every start would print the shell's own error about it.
+            for value in ("", "0", "abc", "-1", wide):
+                r = start_onboard(option, value)
+                case("%s %r exports nothing" % (option, value),
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %r does not abort start" % (option, value),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
