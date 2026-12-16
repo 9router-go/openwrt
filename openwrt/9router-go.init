@@ -1346,6 +1346,7 @@ local github_copilot_cli_version github_copilot_machine_id
 		else
 			procd_set_param env ZCODE_PLAN_JWT="$zcode_plan_jwt"
 		fi
+	fi
 	# The two desktop-app paths the gateway reads from the environment, exported
 	# only when set. mcodelease's ResolveDataDir reads MINIMAX_DESKTOP_DATA_DIR to
 	# find the desktop install a lease connection borrows from
