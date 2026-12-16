@@ -143,13 +143,19 @@ wait_health() {
 
 # check_cmd <description> <command...> — records a pass or a failure, never
 # aborts the run, so every release is reported even when one assertion fails.
+# The command's output is captured and its tail printed beside a FAIL line:
+# a FAIL with nothing beside it leaves the operator no reason, so the kiri
+# report matches the VM suite's failed-check output
+# (scripts/openwrt-vm-test.py check()).
 check_cmd() {
 	local desc="$1"
 	shift
-	if "$@" >/dev/null 2>&1; then
+	local out
+	if out="$("$@" 2>&1)"; then
 		printf '  ok    %s\n' "$desc"
 	else
 		printf '  FAIL  %s\n' "$desc"
+		if [ -n "$out" ]; then printf '%s\n' "$out" | tail -5; fi
 		ok=0
 	fi
 }
