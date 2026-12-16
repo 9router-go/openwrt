@@ -1001,6 +1001,11 @@ beneath the `  FAIL  <check>` line, so a red run carries the reason: the opkg
 output, the logread line, the `/health` answer. The QEMU suite prints the same
 captured output for every failed check.
 
+The run ends with a one-line `PASS`/`FAIL` tally for every release and, when a
+release failed, a `FAILED: <releases>` line naming them, so a red run's last
+lines say which release to look at instead of only "at least one release did
+not pass".
+
 Prerequisites: `kiri` on `PATH` with its Docker context (`kiri` is the runtime;
 the Docker CLI it ships is used only to import the 18.06 rootfs tarball). The
 suite is local only — GitHub's runners have no WSL2 — so CI keeps the QEMU job
