@@ -281,6 +281,12 @@ uci set 9router-go.main.codebuddy_intl_oauth_client_id=''
 uci set 9router-go.main.codebuddy_intl_oauth_client_secret=''
 uci set 9router-go.main.cline_oauth_client_id=''
 uci set 9router-go.main.cline_oauth_client_secret=''
+# the two ZCode plan settings, both default empty: only an http(s) origin is
+# exported as ZCODE_OAUTH_ORIGIN and a value up to 256 bytes as
+# ZCODE_PLAN_JWT; empty or a refused value exports nothing and the gateway
+# keeps its own origin and dashboard connections (see ZCode plan)
+uci set 9router-go.main.zcode_oauth_origin=''
+uci set 9router-go.main.zcode_plan_jwt=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1023,6 +1029,47 @@ same way a typed one does, and nothing in the gateway stops it. Leave it on
 unless every document, feed and tool result the dashboard reaches is one you
 control. The LuCI page carries the same flag, so the page state and the
 service can never disagree.
+
+## ZCode plan
+
+```sh
+uci set 9router-go.main.zcode_oauth_origin='https://zcode.z.ai'
+uci set 9router-go.main.zcode_plan_jwt=''
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The ZCode device-code login calls the z.ai endpoints, and the plan lane
+sends a bearer token with every request. Two UCI options carry both from
+the router instead of a dashboard connection: the flow reads
+`ZCODE_OAUTH_ORIGIN` as the base it calls
+(`internal/handlers/oauth/zcode_device.go`: `zcodeOAuthOrigin`, which
+defaults to `https://zcode.z.ai` while the variable is empty or absent),
+and the executor reads `ZCODE_PLAN_JWT` as the token it sends when no
+dashboard connection carries one (`internal/proxy/executor/zcode.go`:
+`zcodeResolveJWT`). On OpenWrt, where there is no `.env` and no
+environment file, these two options are the way to point the lane at
+another origin or to hand it a token by hand.
+
+Both default to empty and export nothing — the state a fresh box ships in,
+and what an unset variable already means to the gateway.
+
+`zcode_oauth_origin` is exported only as an origin: `http://` or `https://`
+and a host, with no path and no trailing slash — the same rule
+`base_url` carries. The flow appends its own paths
+(`/api/v1/oauth/cli/init`), so a pasted URL carrying one calls a doubled
+path, and a value carrying whitespace is a broken request the operator
+cannot see from the router. A refused value exports nothing and leaves a
+line in the log naming it, and the LuCI page refuses the same spellings
+beside the field.
+
+`zcode_plan_jwt` is an opaque bearer token the executor writes into an
+`Authorization` header verbatim (`zcodeDoRequest`:
+`headers["authorization"] = "Bearer " + jwt`), so the export is guarded
+only by magnitude: no plan JWT is anywhere near 256 bytes, a pasted blob
+that long is a config error, and the refusal is logged naming the option.
+The LuCI page stores both with the same rules, so what the page accepts is
+what the service exports.
 
 ## Database on a USB mount
 

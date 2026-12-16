@@ -275,6 +275,7 @@ local github_copilot_cli_version github_copilot_machine_id
 	local anthropic_base_url ninerouter_url
 	local cloudflare_account_id
 	local db_path
+	local zcode_oauth_origin zcode_plan_jwt
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -1081,6 +1082,55 @@ local github_copilot_cli_version github_copilot_machine_id
 	esac
 	if [ "$agy_acp_pool" -eq 0 ]; then
 		procd_set_param env AGY_ACP_POOL="false"
+	fi
+	# The two ZCode plan settings. The device-code OAuth flow reads
+	# ZCODE_OAUTH_ORIGIN as the base of the z.ai endpoints it calls
+	# (handlers/oauth/zcode_device.go: zcodeOAuthOrigin, defaulting to
+	# https://zcode.z.ai while the variable is empty or absent), and the
+	# executor reads ZCODE_PLAN_JWT as the bearer token it sends when no
+	# dashboard connection carries one (executor/zcode.go: zcodeResolveJWT).
+	# Both default to empty and export nothing, so a fresh box keeps the
+	# gateway's own origin and the "add a zcode connection via the
+	# dashboard" answer - which is what an unset variable already means to
+	# the gateway.
+	config_get zcode_oauth_origin main zcode_oauth_origin ''
+	# An origin, not a link: the same guard base_url carries - http:// or
+	# https:// and a host charset, with no path and no whitespace. The
+	# flow appends its own paths (/api/v1/oauth/cli/init), so a value
+	# carrying a path doubles it and one carrying whitespace is a broken
+	# request the operator cannot see from the router.
+	if [ -n "$zcode_oauth_origin" ]; then
+		case "$zcode_oauth_origin" in
+			http://*|https://*)
+				base_host="${zcode_oauth_origin#*://}"
+				case "$base_host" in
+					''|*[!0-9A-Za-z.:-]*)
+						logger -t "$NAME" "zcode_oauth_origin '$zcode_oauth_origin' carries a byte an origin may not, exporting nothing"
+						;;
+					*)
+						procd_set_param env ZCODE_OAUTH_ORIGIN="$zcode_oauth_origin"
+						;;
+				esac
+				;;
+			*)
+				logger -t "$NAME" "zcode_oauth_origin '$zcode_oauth_origin' is not an http(s) origin, exporting nothing"
+				;;
+		esac
+	fi
+	config_get zcode_plan_jwt main zcode_plan_jwt ''
+	# A bearer token, not a shaped one: the executor writes it into an
+	# Authorization header verbatim (zcodeDoRequest:
+	# headers["authorization"] = "Bearer " + jwt), so the guard is the
+	# magnitude bound every other secret here carries - no plan JWT is
+	# anywhere near 256 bytes, a pasted blob that long is a config error,
+	# and the refusal is logged naming the option the way the secrets
+	# above name theirs.
+	if [ -n "$zcode_plan_jwt" ]; then
+		if [ "${#zcode_plan_jwt}" -gt 256 ]; then
+			logger -t "$NAME" "zcode_plan_jwt is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env ZCODE_PLAN_JWT="$zcode_plan_jwt"
+		fi
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
