@@ -834,7 +834,10 @@ of stopping at "it started": register the served feed with
 `9router-go-feed add http://<host>:<port>`, `opkg update`, reinstall the
 package through the feed, and assert opkg then records the version this repo
 built, that the probe cron entry stays single, that the generated JWT secret
-survives and that the service comes back; flip `open_lan` on and off and
+survives and that the service comes back; then install a second package, built
+with a bumped version from the binary the first one shipped, over the first and
+assert opkg upgrades it, the runtime copy records the new version, and the
+service still answers `/health`; flip `open_lan` on and off and
 assert the firewall rule follows; then `opkg remove` and assert no listener,
 no cron entry, no rule, and a database left in place.
 Three workflows build, and one suite tests the result locally:

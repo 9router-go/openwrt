@@ -25,12 +25,14 @@ captured serial output so the CI log shows where it broke.
 """
 import argparse
 import http.server
+import io
 import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -266,6 +268,83 @@ def free_port():
     return p
 
 
+def repo_root():
+    """The repository root, from this file's own path (scripts/openwrt-vm-test.py)."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def upgrade_version(version):
+    """The version of the second package: the same spelling with its last
+    numeric component raised.
+
+    opkg only unpacks a file whose version differs from the installed one
+    ("is up to date" otherwise), and postinst replaces the runtime copy on any
+    inequality, so the upgrade proof needs a version the first package did not
+    already carry.
+    """
+    head, dot, tail = version.rpartition(".")
+    if dot and tail.isdigit():
+        return f"{head}.{int(tail) + 1}"
+    return f"{version}.1"
+
+
+def build_upgraded_ipk(ipk_path, version, work_dir):
+    """Build the newer package with the repo's own builder; return its path.
+
+    `make ipk` downloaded the release binary named by --version, and a bumped
+    version has no release to download, so the binary is lifted out of the
+    first package's data tarball — the same bytes the guest already runs — and
+    tools/ipkbuild is called directly. `make ipk` itself cannot do this: the
+    ipk target depends on ipk-bins, which downloads SHA256SUMS.txt for
+    v$(VERSION), a 404 for a version no GitHub release carries.
+    """
+    binary = os.path.join(work_dir, "9router-go")
+    os.makedirs(work_dir, exist_ok=True)
+    with tarfile.open(ipk_path, "r:gz") as outer:
+        payload_file = outer.extractfile("./data.tar.gz")
+        if payload_file is None:
+            raise RuntimeError(f"{ipk_path} carries no ./data.tar.gz")
+        payload = payload_file.read()
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as data:
+        member = data.extractfile("./usr/libexec/9router-go/9router-go")
+        if member is None:
+            raise RuntimeError(
+                f"{ipk_path} carries no ./usr/libexec/9router-go/9router-go")
+        with open(binary, "wb") as fh:
+            shutil.copyfileobj(member, fh)
+    os.chmod(binary, 0o755)
+
+    pkg_dir = os.path.join(work_dir, "ipk")
+    os.makedirs(pkg_dir, exist_ok=True)
+    cmd = ["go", "run", "./tools/ipkbuild",
+           "-out", pkg_dir, "-src", "openwrt", "-version", version,
+           "-arch", f"x86_64={binary}"]
+    proc = subprocess.run(cmd, cwd=repo_root(), capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ipkbuild failed for {version}: {proc.stderr}")
+    return os.path.join(pkg_dir, "x86_64", f"9router-go_{version}_x86_64.ipk")
+
+
+def wait_health(ser, port):
+    """Poll /health until the gateway answers, the way an operator's first
+    click would see it.
+
+    The process is up before the listener is: Go's crypto/rand blocks until
+    the kernel CSPRNG is seeded, which a guest with no entropy source only
+    reaches minutes into boot. The loop's outcome is recorded, not just its
+    duration: echoing OK=<n> on every path made the assertion textually true
+    for a gateway that never answered - the one thing a 25-minute boot proves,
+    passing silently. `ok=0` before the loop and `ok=1` on the break
+    distinguish "answered after waiting" from "gave up".
+    """
+    return ser.command(
+        "i=0; ok=0; while [ $i -lt 60 ]; do "
+        "wget -qO- http://127.0.0.1:%s/health 2>/dev/null "
+        "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
+        "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % port,
+        "#", 300)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
@@ -340,6 +419,19 @@ def main():
     # other run's. The directory is removed once the summary is printed.
     tmp = tempfile.mkdtemp(prefix="vm-9router-go-")
     try:
+        # The upgrade-proof package is built before the 25-minute boot: it is
+        # pure host-side work, and a failure there (no Go on PATH, an .ipk the
+        # builder cannot read) costs seconds now instead of a boot that cannot
+        # prove the path. The lifecycle block below consumes it.
+        next_version = upgrade_version(args.version)
+        try:
+            upgraded_ipk = build_upgraded_ipk(
+                ipk, next_version, os.path.join(tmp, "upgrade"))
+        except (OSError, tarfile.TarError, RuntimeError) as err:
+            sys.exit(f"building the upgraded package failed: {err}")
+        print(f"built the upgrade package {os.path.basename(upgraded_ipk)}",
+              flush=True)
+
         def boot_and_wait(accel):
             p, err_path, err_fh = launch(accel)
             s = Serial(p)
@@ -516,20 +608,10 @@ def main():
             # The process is up before the listener is: Go's crypto/rand blocks until
             # the kernel CSPRNG is seeded, which a guest with no entropy source only
             # reaches minutes into boot (18.06 logged "crng init done" at 263 s).
-            # Poll for the answer instead of spending a fixed handful of retries on
-            # it, and report the wait when it never arrives.
-            # The loop's outcome has to be recorded, not just its duration: echoing
-            # WAITED=<n> on every path made the assertion textually true for a
-            # gateway that never answered - the one thing a 25-minute boot proves,
-            # passing silently. `ok=0` before the loop and `ok=1` on the break
-            # distinguish "answered after waiting" from "gave up", and the check
-            # names both.
-            ok, out = ser.command(
-                "i=0; ok=0; while [ $i -lt 60 ]; do "
-                "wget -qO- http://127.0.0.1:%s/health 2>/dev/null "
-                "| grep -q '\"status\":\"ok\"' && { ok=1; break; }; "
-                "i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s OK=$ok" % args.port,
-                "#", 300)
+            # Poll for the answer instead of spending a fixed handful of retries
+            # on it, and report the wait when it never arrives — wait_health
+            # records the outcome, not just the duration.
+            ok, out = wait_health(ser, args.port)
             check("gateway answers /health",
                   ok and "OK=1" in out, out)
 
@@ -724,6 +806,63 @@ def main():
             ok, out = ser.command_retry(
                 "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
             check("the service is running after a reinstall", ok, out)
+            # --- the upgrade path: a newer .ipk over the installed one ---
+            # docs/OPENWrt.md (Upgrade contracts) documents the package-wins
+            # rule: the runtime copy is replaced whenever the recorded version
+            # differs, and the package always wins - a downgrade included,
+            # because the comparison is an inequality and not a "newer" test.
+            # Everything above installs and reinstalls ONE version, so nothing
+            # on a real image proves the path an operator actually takes
+            # between releases. The newer package was built on the host before
+            # the boot; it is served from its own directory so the feed one
+            # above stays untouched.
+            up_httpd = serve_dir(os.path.dirname(upgraded_ipk), free_port())
+            up_port = up_httpd.server_address[1]
+            up_size = os.path.getsize(upgraded_ipk)
+            ok, out = ser.command(
+                f"wget -O /tmp/gw-up.ipk http://10.0.2.2:{up_port}/"
+                f"9router-go_{next_version}_x86_64.ipk >/dev/null 2>&1; "
+                "echo SZ=$(wc -c </tmp/gw-up.ipk)", "#", 300)
+            got = re.search(r"SZ=(\d+)", out)
+            check("fetch the upgraded ipk",
+                  got is not None and int(got.group(1)) == up_size, out)
+            # opkg prints "Upgrading 9router-go on root from <old> to <new>"
+            # for a file whose version differs from the installed one, and
+            # answers "is up to date" for the same version - which is why the
+            # reinstall proven above took the remove-first path. Both lines
+            # are asserted so a version collision cannot pass as an upgrade.
+            ok, out = ser.command("opkg install /tmp/gw-up.ipk 2>&1; "
+                                  "echo INSTALL_RC=$?", "#", timeout=300)
+            got = re.search(r"INSTALL_RC=(\d+)", out)
+            check("opkg installs the newer package over the old",
+                  got is not None and got.group(1) == "0"
+                  and "Upgrading 9router-go" in out
+                  and f"to {next_version}" in out
+                  and "Configuring 9router-go" in out, out)
+            # The recorded version: postinst writes PKG_VERSION whenever the
+            # record differs, which is the contract the page documents. A
+            # record left at the old version is an operator with no way to
+            # know which build is live, and every later upgrade comparing
+            # against it starts from a lie.
+            ok, out = ser.command("cat /etc/9router-go/runtime-version", "#")
+            check("the runtime copy records the new version",
+                  ok and last_line(out).strip() == next_version,
+                  f"recorded={last_line(out).strip()!r} want={next_version!r}")
+            # The replacement itself, in the guest's own log: postinst names
+            # the version it replaced when the record differs - the swap the
+            # contract is about, as opposed to the record written after it.
+            ok, out = ser.command(
+                "logread | grep -c 'replacing with package'", "#")
+            check("postinst logged the runtime-copy replacement",
+                  ok and last_line(out).strip() != "0", out)
+            # The service survives the upgrade: postinst restarts it, and the
+            # gateway needs a few seconds to bind after that.
+            ok, out = ser.command_retry(
+                "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
+            check("the service runs the upgraded package", ok, out)
+            ok, out = wait_health(ser, args.port)
+            check("the upgraded gateway answers /health",
+                  ok and "OK=1" in out, out)
             # --- open_lan: the LAN rule is added and removed by a restart ---
             ser.command("uci set 9router-go.main.open_lan=1; uci commit 9router-go", "#")
             ser.command("/etc/init.d/9router-go restart; sleep 2", "#")
