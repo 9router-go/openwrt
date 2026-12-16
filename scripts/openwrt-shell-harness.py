@@ -6790,6 +6790,93 @@ def main():
              not unbacked,
              "grants no shipped file touches: %r (touched: %r)"
              % (unbacked, sorted(touched)))
+        # 25a. the two GitHub Copilot profile overrides reach procd as
+        # GITHUB_COPILOT_CLI_VERSION / GITHUB_COPILOT_MACHINE_ID. The gateway
+        # reads both from its environment (github_copilot_profile.go): the
+        # version is the "copilot/<version>" user agent it sends toward the
+        # Copilot endpoints and the machine id the x-client-machine-id
+        # header the real CLI sends as one stable device id. The gateway
+        # bounds only the version itself (safeCopilotVersionPattern) and
+        # reads the machine id verbatim, so the guard in the init script is
+        # the only thing that decides what lands in an outbound request
+        # header. Both default to empty and export nothing.
+        # Self-contained recorder, the same shape as the mirror block
+        # above.
+        copilot_vars = (
+            ("github_copilot_cli_version", "GITHUB_COPILOT_CLI_VERSION"),
+            ("github_copilot_machine_id", "GITHUB_COPILOT_MACHINE_ID"),
+        )
+        copilot_good = {
+            "github_copilot_cli_version": ("1.0.104", "1.0.0-rc.1", "0.25.4"),
+            "github_copilot_machine_id": (
+                "e4a1c2b0-9d3f-4c8a-b7e6-1f2a3b4c5d6e",
+                "00000000-0000-4000-8000-000000000000"),
+        }
+        copilot_bad = {
+            "github_copilot_cli_version": (
+                "-1.0.104", ".1.0.104", "1/0.104", "1.0.104 ",
+                "a" * 33),
+            "github_copilot_machine_id": (
+                "not-a-uuid", "e4a1c2b09d3f4c8ab7e61f2a3b4c5d6e",
+                "e4a1c2b0-9d3f-4c8a-b7e6-1f2a3b4c5d6eX",
+                "e4a1c2b0-9d3f-4c8a-b7e6-1f2a3b4c5d6g"),
+        }
+
+        def start_copilot(option, value):
+            captured = os.path.join(tmp, "procd_copilot.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_copilot.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in copilot_vars:
+            for good in copilot_good[option]:
+                r = start_copilot(option, good)
+                case("%s %s becomes %s" % (option, good, env_name),
+                     ("env %s=%s" % (env_name, good)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %s does not abort start" % (option, good),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # Empty is the default and keeps the gateway's own packaged
+            # version and its per-process device id, so nothing is
+            # exported - an empty variable would be read as set.
+            r = start_copilot(option, "")
+            case("an empty %s exports nothing" % option,
+                 env_name not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+            for bad in copilot_bad[option]:
+                open(logger_file, "w").close()
+                r = start_copilot(option, bad)
+                case("%s %r exports nothing"
+                     % (option, bad[:40] + ("..." if len(bad) > 40 else "")),
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %r is logged and does not abort start"
+                     % (option, bad[:40] + ("..." if len(bad) > 40 else "")),
+                     r.returncode == 0 and r.stderr.strip() == ""
+                     and ("%s" % option) in open(logger_file).read()
+                     and "exporting nothing" in open(logger_file).read(),
+                     "exit %d, stderr %r, logger %r"
+                     % (r.returncode, r.stderr[-200:],
+                        open(logger_file).read()[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -254,6 +254,14 @@ uci set 9router-go.main.azure_api_version=''
 uci set 9router-go.main.azure_deployment=''
 # only 1 exports JAILBREAK_IMPORT_ALLOW_PRIVATE=1; 0 (default) and any other value export nothing (see Jailbreak import)
 uci set 9router-go.main.jailbreak_import_allow_private='0'
+# the two GitHub Copilot profile overrides, both default empty: a version
+# token (leading letter or digit, then letters, digits, '.', '_' or '-', up
+# to 32 characters) exports GITHUB_COPILOT_CLI_VERSION and a UUID exports
+# GITHUB_COPILOT_MACHINE_ID; empty or a refused value exports nothing and
+# the gateway keeps its own version and mints its own device id (see GitHub
+# Copilot profile)
+uci set 9router-go.main.github_copilot_cli_version=''
+uci set 9router-go.main.github_copilot_machine_id=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -754,6 +762,37 @@ uci set 9router-go.main.antigravity_oauth_client_secret='<client secret>'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
+
+## GitHub Copilot profile
+
+```sh
+uci set 9router-go.main.github_copilot_cli_version=''   # empty keeps the packaged version
+uci set 9router-go.main.github_copilot_machine_id=''    # empty mints a per-start id
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway talks to the Copilot endpoints with two values it reads from its
+environment (`basechk/internal/providers/github_copilot_profile.go`):
+`GITHUB_COPILOT_CLI_VERSION` is the `copilot/<version>` user agent it sends,
+and `GITHUB_COPILOT_MACHINE_ID` is the `x-client-machine-id` header the real
+CLI sends as one stable device id on every call. Both options are opt-in and
+default to empty: empty exports nothing, the gateway keeps the Copilot CLI
+version it packages, and it mints a device id of its own per process.
+
+The version is exported only as a version token — a leading letter or digit,
+then letters, digits, `.`, `_` and `-`, 1 to 32 characters, the gateway's own
+guard (`safeCopilotVersionPattern`). A value outside it exports nothing and
+leaves a log line naming it: the inference host answers an unrecognized
+version with HTTP 466 `client_upgrade_required`, so a mistyped version fails
+every Copilot request with an answer that names neither the option nor the
+router.
+
+The machine id is exported only as a UUID — 36 characters in the 8-4-4-4-12
+groups, every byte a hex digit or one of the four dashes. The gateway writes
+this value into a request header with no check of its own, so an arbitrary
+string would become the header on every call; the shape check is the router's,
+and it is what keeps a pasted value out of an outbound header.
 
 ## Azure OpenAI
 
