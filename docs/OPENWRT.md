@@ -390,6 +390,7 @@ more chances to pull a build you have not reviewed; the check only runs when
 /etc/init.d/9router-go start|stop|restart|status|enable|disable
 /etc/init.d/9router-go sync_cron 0|1   # remove / install the probe cron entry
 /etc/init.d/9router-go sync_backup_cron 0|1   # remove / install the scheduled-backup entry
+/etc/init.d/9router-go warn_cron_absent   # re-print the no-cron warning; postinst runs it on install
 logread -e 9router-go          # service log
 wget -qO- http://127.0.0.1:20130/health   # only with the default host
 wget -qO- http://[<host>]:<port>/health    # with host set to an IPv6 literal

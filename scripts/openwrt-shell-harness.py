@@ -1902,6 +1902,13 @@ def main():
         case("sync_cron is declared in EXTRA_COMMANDS",
              "EXTRA_COMMANDS" in body and "sync_cron" in body.split("EXTRA_COMMANDS")[1][:80],
              "rc.common would drop sync_cron to help")
+        # The pkg stub dispatches warn_cron_absent into the real body the way
+        # rc.common dispatches an EXTRA_COMMANDS verb, so the verb the install
+        # path calls has to be declared in the shipped script.
+        extra2 = re.search(r'^EXTRA_COMMANDS="([^"]*)"', body, re.M)
+        case("warn_cron_absent is declared in EXTRA_COMMANDS",
+             extra2 and "warn_cron_absent" in extra2.group(1).split(),
+             "EXTRA_COMMANDS: %r" % (extra2.group(1) if extra2 else None,))
 
         # 7b. `status_service` is the hook rc.common checks before it falls back
         # to procd's _procd_status, and that fallback answers `running` for any
@@ -3795,9 +3802,10 @@ def main():
         pkg_calls = os.path.join(tmp, "initd-pkg-calls.log")
         # The stub both scripts reach through `/etc/init.d/9router-go`: it
         # records the call and answers 0 for stop/start/enable/disable, and
-        # dispatches sync_cron into the real init body above. The cron entry is
-        # owned by that script, so implementing it here would test a second
-        # copy of logic nobody ships.
+        # dispatches sync_cron and warn_cron_absent into the real init body
+        # above. The cron entries are owned by that script, and the
+        # no-cron warning is its own once-per-boot check, so implementing
+        # either here would test a second copy of logic nobody ships.
         initd_pkg = os.path.join(tmp, "initd-pkg")
         initd_pkg_real = os.path.join(tmp, "initd-pkg-real.sh")
         write(initd_pkg_real, prelude + _injected("20130", 1) + retarget(body)
@@ -3806,7 +3814,7 @@ def main():
               "#!/bin/sh\n"
               'printf "%s\\n" "$*" >> "' + sh_path(pkg_calls) + '"\n'
               'case "$1" in\n'
-              '  sync_cron)\n'
+              '  sync_cron|warn_cron_absent)\n'
               '    exec "' + sh_path(sh) + '" "' + sh_path(initd_pkg_real)
               + '" 9router-go "$@" ;;\n'
               "esac\n"
@@ -4221,6 +4229,39 @@ def main():
         case("postinst restarts the service instead of starting it",
              "restart" in pkg_init_calls and "start" not in pkg_init_calls,
              "init calls: %r" % (pkg_init_calls,))
+
+        # 5b2. an image with no cron package installs both cron entries and
+        # runs neither. start_service warns about that once per boot, but it
+        # runs under procd, so the warning lands in logd — an `opkg install`
+        # prints the banner and says nothing about cron, while postinst's
+        # own stdout is where the CA-bundle warning already goes. The
+        # install path names the same loss through the init script's
+        # warning path, which owns the check and the once-per-boot marker.
+        cron_state(False)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        d = fresh_pkg("pkg-cron-absent")
+        r = run_pkg(postinst_text, [], d)
+        out = r.stdout or ""
+        case("postinst warns that the health check and backups will never run",
+             "no cron is running" in out and "health check" in out
+             and "scheduled backups" in out and "opkg install cron" in out,
+             "out: %r" % (out,))
+        # The paired case: a healthy cron keeps the install quiet. The
+        # warning names a loss, and one printed on every box is one an
+        # operator learns to ignore.
+        cron_state(True)
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
+        r = run_pkg(postinst_text, [], fresh_pkg("pkg-cron-present"))
+        case("postinst stays quiet about cron when cron runs",
+             "no cron is running" not in (r.stdout or ""),
+             "out: %r" % (r.stdout,))
+        for path in (marker,):
+            if os.path.exists(path):
+                os.remove(path)
 
         # 5c. the luci-app package's own control script. It ships three
         # behaviours no suite drove: clearing both LuCI caches so the menu
