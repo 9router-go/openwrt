@@ -233,7 +233,7 @@ ipk-all:
 	done
 
 test:
-	go test ./tools/ipkbuild/
+	go test ./...
 
 clean:
 	rm -rf dist

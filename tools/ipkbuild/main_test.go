@@ -2967,6 +2967,56 @@ func TestBuildWorkflowRunsTheFullGate(t *testing.T) {
 	}
 }
 
+// makefileRecipe returns a Makefile target's recipe lines, joined. Continuation
+// lines are joined first, because several recipes in this Makefile span one.
+// The recipe is read out of the Makefile rather than asserted from a literal:
+// a test carrying the command it expects can never fail.
+func makefileRecipe(t *testing.T, target string) string {
+	t.Helper()
+	body, err := os.ReadFile(makefilePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", makefilePath, err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(body), "\\\n", " "), "\n")
+	at := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == target+":" {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatalf("no `%s:` target in %s; `make %s` is the documented local gate and must exist", target, makefilePath, target)
+	}
+	var recipe []string
+	for _, line := range lines[at+1:] {
+		if !strings.HasPrefix(line, "\t") {
+			break
+		}
+		recipe = append(recipe, strings.TrimSpace(line))
+	}
+	if len(recipe) == 0 {
+		t.Fatalf("the `%s:` target in %s has no recipe; `make %s` then runs nothing", target, makefilePath, target)
+	}
+	return strings.Join(recipe, "\n")
+}
+
+// TestMakeTestRunsEveryPackage pins the local gate's scope. AGENTS.md §4
+// documents `make test` as the local shorthand and its Definition of Done
+// requires `go test ./...`, and build-ipk.yml runs exactly that - but the
+// Makefile's recipe ran `go test ./tools/ipkbuild/` alone, so a contributor's
+// green local run said nothing about internal/changelogfrag or
+// cmd/changelog-merge, the two packages that decide the release notes.
+func TestMakeTestRunsEveryPackage(t *testing.T) {
+	recipe := makefileRecipe(t, "test")
+	if !strings.Contains(recipe, "go test ./...") {
+		t.Errorf("the `test:` recipe does not run `go test ./...`:\n%s\n`make test` is the documented local shorthand and must cover every package, as build-ipk.yml does", recipe)
+	}
+	if strings.Contains(recipe, "go test ./tools/ipkbuild/") {
+		t.Errorf("the `test:` recipe runs one package again:\n%s\ninternal/changelogfrag and cmd/changelog-merge are then unexercised by the local gate", recipe)
+	}
+}
+
 // makefileVersions returns OPENWRT_VERSIONS from the Makefile — the list
 // `make ipk-all` builds. Continuation lines are joined first, because the
 // default spans one.
