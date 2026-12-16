@@ -1175,6 +1175,16 @@ o.default = "0"
 -- untouched Save submits empty and keeps the stored key.
 secret_field("router_master_key", "Router master key",
 	"Encrypts the provider credentials the gateway stores. Replacing a key that already sealed rows makes those rows unopenable — leave this empty to keep the stored key.")
+-- The force-fallback switch. The gateway answers the fallback message
+-- when every provider it knows is unavailable — and only when
+-- FORCE_FALLBACK_ON_ALL_UNAVAILABLE reads "true"
+-- (handlers/chat/force_fallback.go: EqualFold). The service exports both
+-- states of the flag, the same two-way shape auto_update carries, so what
+-- the page stores is what the service exports: off (the default) exports
+-- "false", on exports "true".
+o = s:option(Flag, "force_fallback", translate("Fallback when every provider is down"),
+	translate("Answer with the fallback message instead of a provider error when every provider is unavailable."))
+o.default = "0"
 
 secret_field("github_token", "GitHub token",
 	"Sent as Authorization: Bearer $GITHUB_TOKEN to api.github.com by the jailbreak importer and the skills search, which read GITHUB_TOKEN to leave the anonymous 60-requests-per-hour quota. Empty (the default) exports nothing and every call stays anonymous; the init exports a value only as one word of the token alphabet up to 256 bytes. Leave this empty to keep the stored token.")

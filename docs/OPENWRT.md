@@ -343,6 +343,11 @@ uci set 9router-go.main.github_token=''
 uci set 9router-go.main.minimax_desktop_data_dir=''
 uci set 9router-go.main.autoclaw_snapshot=''
 
+# the force-fallback switch, default '0': 1 exports
+# FORCE_FALLBACK_ON_ALL_UNAVAILABLE=true and '0' exports
+# FORCE_FALLBACK_ON_ALL_UNAVAILABLE=false, the same behaviour the gateway
+# gives an unset variable (see Force fallback)
+uci set 9router-go.main.force_fallback='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1257,6 +1262,25 @@ same way a typed one does, and nothing in the gateway stops it. Leave it on
 unless every document, feed and tool result the dashboard reaches is one you
 control. The LuCI page carries the same flag, so the page state and the
 service can never disagree.
+
+## Force fallback
+
+```sh
+uci set 9router-go.main.force_fallback='0'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway answers a request with the fallback message instead of a provider
+error when every provider it knows is unavailable — and only when
+`FORCE_FALLBACK_ON_ALL_UNAVAILABLE` reads `"true"`
+(`handlers/chat/force_fallback.go`, `EqualFold`). On OpenWrt, where there is
+no `.env` and no environment file, this option is the only way to set it:
+`'1'` exports `FORCE_FALLBACK_ON_ALL_UNAVAILABLE=true`, and `'0'` — the
+default — exports `FORCE_FALLBACK_ON_ALL_UNAVAILABLE=false`, which the gateway
+reads the same way as an unset variable. A value that is neither `0` nor `1`
+reads as the default, and the LuCI page carries the same flag, so what the
+page stores is what the service exports.
 
 ## ZCode plan
 

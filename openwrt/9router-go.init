@@ -1595,6 +1595,24 @@ local github_copilot_cli_version github_copilot_machine_id
 				;;
 		esac
 	fi
+	# The force-fallback switch. The gateway answers the fallback message
+	# instead of a provider error only when the variable reads "true"
+	# (handlers/chat/force_fallback.go: EqualFold), so the export carries
+	# the spelling the gateway compares against and BOTH states are
+	# exported: "false" reads the same as an unset variable to the
+	# gateway, the two-way shape AUTO_UPDATE above already carries. The
+	# boolean read takes the shared ''|*[!01]* guard: a present-but-empty
+	# or non-boolean option must be the default (off), not a shell error
+	# that happens to land on the branch.
+	config_get_bool force_fallback main force_fallback 0
+	case "$force_fallback" in
+		''|*[!01]*) force_fallback=0 ;;
+	esac
+	if [ "$force_fallback" -eq 1 ]; then
+		procd_set_param env FORCE_FALLBACK_ON_ALL_UNAVAILABLE="true"
+	else
+		procd_set_param env FORCE_FALLBACK_ON_ALL_UNAVAILABLE="false"
+	fi
 	# The pid file is the one liveness signal shared by procd, the LuCI page and
 	# the backup helper. It is written by the launcher, not by
 	# `procd_set_param pidfile`: that parameter does not exist in every procd
