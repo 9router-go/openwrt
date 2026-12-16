@@ -228,6 +228,11 @@ uci set 9router-go.main.log_file=''         # empty = stdout, which procd pipes 
 uci set 9router-go.main.max_json_body_mb='0'
 # only a non-empty http(s) origin is exported; a value carrying whitespace, a path or any other byte exports nothing (see External origin)
 uci set 9router-go.main.base_url=''
+# the loopback URLs the gateway exports into CLI-tool configs; only a
+# non-empty http(s) URL (host charset, 256-byte bound) is exported, empty
+# (default) exports nothing (see Loopback URL for CLI tools)
+uci set 9router-go.main.anthropic_base_url=''
+uci set 9router-go.main.ninerouter_url=''
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
 # the operator's own client key: 32..256 characters of letters, digits, '_' and '-' export 9ROUTER_API_KEY; anything else exports nothing (see Reserved API key)
 uci set 9router-go.main.reserved_api_key=''
@@ -818,6 +823,34 @@ nothing, and any other spelling — `yes`, `true`, an empty field — reads as
 off rather than as an error. Turning it on widens what an authenticated
 admin page can reach, so leave it off on a router whose dashboard is
 exposed beyond the LAN.
+
+## Loopback URL for CLI tools
+
+```sh
+uci set 9router-go.main.anthropic_base_url='http://127.0.0.1:20130'
+uci set 9router-go.main.ninerouter_url='http://127.0.0.1:20130'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's CLI-tools page reads `ANTHROPIC_BASE_URL` and `NINEROUTER_URL`
+to report whether a tool is configured to use the gateway
+(`claudeHas9Router`, `internal/handlers/media/clitools.go` in the gateway:
+each is a plain string checked only for non-emptiness), and the connect flow
+writes the value into the tool's own settings file. A value that is not an
+http(s) URL is therefore a broken client config the operator cannot see from
+the router. On any box that runs the CLI tool next to the gateway the loopback
+URL is the right value; a tool that runs elsewhere needs the gateway's
+reachable origin.
+
+Empty (the default) exports nothing and the tools read as unconfigured — the
+state a fresh install ships in. A value is exported only when it is an
+`http://` or `https://` URL followed by letters, digits, `.`, `-`, `:`, `/`
+and `_`, at most 256 bytes — the same rule the LuCI page enforces — so a
+pasted value with whitespace, a query string or any other byte exports
+nothing and leaves a line in the log naming it, rather than being written
+into a client config. A URL longer than 256 bytes is refused on the same
+rule: it is a paste, not a loopback address.
 
 ## Database on a USB mount
 

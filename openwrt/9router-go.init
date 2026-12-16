@@ -234,6 +234,30 @@ trusted_proxies_ok() {
 	[ "$ok" -eq 1 ]
 }
 
+# cli_url_ok answers whether the value is an http(s) URL the gateway can
+# write into a CLI-tool config. ANTHROPIC_BASE_URL and NINEROUTER_URL are
+# read as plain strings and checked only for non-emptiness
+# (internal/handlers/media/clitools.go in the gateway), and clientconfig
+# writes the value straight into the tool's own settings file, so a value
+# that is not a URL is a broken client config the operator cannot see from
+# the router. The rule is the http(s) scheme, a host-port-path charset
+# (letters, digits, '.', '-', ':', '/' and '_'), and a magnitude bound: a
+# loopback URL longer than 256 bytes is a paste, not an address a CLI tool
+# can reach.
+cli_url_ok() {
+	case "$1" in
+		http://*|https://*) ;;
+		*) return 1 ;;
+	esac
+	if [ "${#1}" -gt 256 ]; then
+		return 1
+	fi
+	case "${1#*://}" in
+		''|*[!0-9A-Za-z.:/_-]*) return 1 ;;
+	esac
+	return 0
+}
+
 start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
 	local mem_limit nofile_limit
@@ -247,6 +271,7 @@ start_service() {
 	local max_json_body_mb
 	local api_key_secret machine_id_salt
 	local base_url base_host github_api_mirror github_raw_mirror
+	local anthropic_base_url ninerouter_url
 	local db_path
 
 	config_load "$NAME"
@@ -522,6 +547,8 @@ start_service() {
 	# byte is refused and logged rather than handed to the gateway as a
 	# redirect origin it cannot use.
 	config_get base_url main base_url ''
+	config_get anthropic_base_url main anthropic_base_url ''
+	config_get ninerouter_url main ninerouter_url ''
 	if [ -n "$base_url" ]; then
 		case "$base_url" in
 			http://*|https://*)
@@ -578,6 +605,31 @@ start_service() {
 				logger -t "$NAME" "github_raw_mirror '$github_raw_mirror' is not an http(s) mirror URL, exporting nothing"
 				;;
 		esac
+	fi
+	# The two loopback URLs the gateway exports into CLI-tool configs. The
+	# gateway reads each as a plain string and checks only that it is
+	# non-empty (internal/handlers/media/clitools.go: ANTHROPIC_BASE_URL,
+	# NINEROUTER_URL), then writes it into the tool's own settings file, so
+	# a value that is not an http(s) URL is a broken client config the
+	# operator cannot see from the router. Empty (the default) leaves both
+	# unset — the CLI-tools page then reports the tools as unconfigured,
+	# which is the state a fresh box ships in. The guard is the shared
+	# cli_url_ok above: scheme, host-port-path charset and a 256-byte
+	# magnitude bound, so a pasted value is refused and logged instead of
+	# being handed to the gateway.
+	if [ -n "$anthropic_base_url" ]; then
+		if cli_url_ok "$anthropic_base_url"; then
+			procd_set_param env ANTHROPIC_BASE_URL="$anthropic_base_url"
+		else
+			logger -t "$NAME" "anthropic_base_url '$anthropic_base_url' is not an http(s) URL, exporting nothing"
+		fi
+	fi
+	if [ -n "$ninerouter_url" ]; then
+		if cli_url_ok "$ninerouter_url"; then
+			procd_set_param env NINEROUTER_URL="$ninerouter_url"
+		else
+			logger -t "$NAME" "ninerouter_url '$ninerouter_url' is not an http(s) URL, exporting nothing"
+		fi
 	fi
 	if [ "$auto_update" -eq 1 ]; then
 		procd_set_param env AUTO_UPDATE="true"

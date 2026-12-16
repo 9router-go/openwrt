@@ -835,6 +835,7 @@ def main():
                       backup_time='03:30',
                       max_json_body_mb='0',
                       base_url='',
+                      anthropic_base_url='', ninerouter_url='',
                       db_path='',
                       enabled='1', auto_update='0', data_dir=None):
             if data_dir is None:
@@ -854,6 +855,8 @@ def main():
                 "CFG_backup_time=%s\n"
                 "CFG_max_json_body_mb=%s\n"
                 "CFG_base_url=%s\n"
+                "CFG_anthropic_base_url=%s\n"
+                "CFG_ninerouter_url=%s\n"
                 "CFG_db_path=%s\n"
                 "CFG_open_lan=%s\n"
                 "CFG_trust_proxy=%s\n"
@@ -872,6 +875,8 @@ def main():
                                            shquote(backup_time),
                                            shquote(max_json_body_mb),
                                            shquote(base_url),
+                                           shquote(anthropic_base_url),
+                                           shquote(ninerouter_url),
                                            shquote(db_path),
                                            open_lan, trust_proxy,
                                            trust_cloudflare,
@@ -893,6 +898,7 @@ def main():
                   healthcheck='1', backup_schedule='off', backup_time='03:30',
                   max_json_body_mb='0',
                   base_url='',
+                  anthropic_base_url='', ninerouter_url='',
                   db_path='',
                   enabled='1', auto_update='0', data_dir=None,
                   retarget_default_dir=False):
@@ -913,6 +919,7 @@ def main():
                                  healthcheck, backup_schedule, backup_time,
                                  max_json_body_mb,
                                  base_url,
+                                 anthropic_base_url, ninerouter_url,
                                  db_path,
                                  enabled, auto_update, data_dir)
             path = os.path.join(tmp, "start.sh")
@@ -1121,6 +1128,50 @@ def main():
              and ("carries a byte an origin may not" in url_logged
                   or "is not an http(s) origin" in url_logged),
              "logger: %r" % (url_logged,))
+        # 4d-quinquies. ANTHROPIC_BASE_URL and NINEROUTER_URL are the loopback
+        # URLs the gateway writes into CLI-tool configs: it reads each one as a
+        # plain string and only checks it is non-empty
+        # (internal/handlers/media/clitools.go: os.Getenv("ANTHROPIC_BASE_URL")
+        # / os.Getenv("NINEROUTER_URL")), and clientconfig writes the value into
+        # the tool's own settings file, so a value that is not an http(s) URL is
+        # a broken client config the operator cannot see from the router. The
+        # options export only a non-empty http(s) URL carrying the URL charset,
+        # with a magnitude bound: empty (the default) exports nothing and a
+        # refused value is logged rather than handed to the gateway. The same
+        # shape as the base_url block above, with a path allowed — the gateway
+        # appends /v1 to the value it exports.
+        cli_url_opts = (
+            ("anthropic_base_url", "ANTHROPIC_BASE_URL"),
+            ("ninerouter_url", "NINEROUTER_URL"),
+        )
+        for option, env_name in cli_url_opts:
+            for good in ('http://127.0.0.1:20130', 'http://192.168.1.10:20130/v1',
+                         'https://router.example.com', 'http://9router.lan/v1'):
+                r = start(0, "20131", **{option: good})
+                case("a valid %s (%s) becomes %s" % (option, good, env_name),
+                     ("env %s=%s" % (env_name, good)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+            r = start(0, "20131", **{option: ''})
+            case("an empty %s exports nothing" % option,
+                 env_name not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+            open(logger_file, "w").close()
+            for bad in ('192.168.1.1:20130', 'ftp://192.168.1.1', 'http://',
+                        'http://192.168.1.1;reboot', 'http://192.168.1.1 x',
+                        'http://' + 'a' * 300 + '.example.com',
+                        'HTTP://192.168.1.1'):
+                r = start(0, "20131", **{option: bad})
+                case("an invalid %s (%r) exports nothing" % (option, bad[:40]),
+                     env_name not in r.procd and r.returncode == 0
+                     and r.stderr.strip() == "",
+                     "procd params: %r, exit %d, stderr %r"
+                     % (r.procd, r.returncode, r.stderr[-200:]))
+            cli_logged = (open(logger_file).read()
+                          if os.path.exists(logger_file) else "")
+            case("a refused %s is logged, naming the value" % option,
+                 "192.168.1.1:20130" in cli_logged
+                 and "exporting nothing" in cli_logged,
+                 "logger: %r" % (cli_logged,))
         # 4d-quater. DB_PATH is where the gateway keeps the database when the
         # operator wants it off flash: it resolves the database through
         # DATABASE_URL and then DB_PATH, with DATA_DIR/db/data.sqlite as the
