@@ -730,6 +730,12 @@ directories, and there is nothing worth naming for a file at the root or
 relative to the working directory. Set `data_dir` instead if the whole state
 should move.
 
+`db_path` also has a shape to refuse: the page refuses a submission that
+does not begin with `/` or that carries whitespace, with an error naming the
+expected form, because a relative value is stored and exported verbatim as
+`DB_PATH` for the gateway to resolve against its working directory, and the
+keep set never follows it.
+
 ## Backup before a flash
 
 ```sh
