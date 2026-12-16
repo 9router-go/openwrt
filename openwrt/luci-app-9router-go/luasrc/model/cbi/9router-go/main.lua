@@ -1050,5 +1050,53 @@ end
 
 secret_field("reserved_api_key", "Reserved API key",
 	"The operator's own client key, exported as 9ROUTER_API_KEY. The gateway refuses to import a second copy of this key — leave this empty to keep the stored one.")
+-- The three agy settings. The ACP executor reads AGY_PATH and
+-- AGY_ACP_DATA_DIR from the environment (acp/agy/turn.go, agy_acp.go) and
+-- falls back to the image's own binary and state directory while either
+-- is empty or absent, so an empty field keeps those defaults. The service
+-- exports each only as an absolute path: every consumer resolves the value
+-- against the gateway's procd cwd (/), so the page stores only what the
+-- service exports. The pool kill switch is the opposite shape — the
+-- gateway disables the pool on "0" or "false" (acp/agy/pool.go) and runs
+-- it otherwise — so the flag ships on and turning it off is what exports
+-- AGY_ACP_POOL=false.
+local function parse_agy_path(value)
+	if value == nil or value == "" then
+		return value
+	end
+	if not value:match("^/") or value:match("%s") then
+		return nil,
+			translate("Must be an absolute path: ") .. value
+	end
+	return value
+end
+
+o = s:option(Value, "agy_path", translate("Antigravity Code binary (AGY_PATH)"),
+	translate("Absolute path of the agy binary the executor runs. Leave empty for the image's own."))
+o.datatype = "string"
+o.placeholder = "/opt/agy/agy"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_agy_path(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "agy_acp_data_dir", translate("ACP data directory (AGY_ACP_DATA_DIR)"),
+	translate("Absolute directory holding the ACP pool's state. Leave empty for the image's own."))
+o.datatype = "string"
+o.placeholder = "/opt/9router/agy-acp"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_agy_path(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Flag, "agy_acp_pool", translate("ACP pool"),
+	translate("Run the Antigravity Code ACP pool. Off disables it and exports AGY_ACP_POOL=false; on keeps the gateway's own default."))
+o.default = "1"
 
 return m

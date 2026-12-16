@@ -1012,6 +1012,50 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ -n "$github_copilot_machine_id" ]; then
 		procd_set_param env GITHUB_COPILOT_MACHINE_ID="$github_copilot_machine_id"
 	fi
+	# The three agy options. The ACP executor reads AGY_PATH and
+	# AGY_ACP_DATA_DIR from the environment (acp/agy/turn.go,
+	# acp/agy/agy_acp.go) and falls back to the image's own binary and
+	# state directory while either is empty or absent, so empty — the
+	# packaged default — exports nothing and keeps those defaults, which
+	# is what an unset variable already means to it. The pool kill switch
+	# is the opposite shape (acp/agy/pool.go: "0" or "false" disables the
+	# pool, it runs otherwise), so only a disabled option exports
+	# anything: AGY_ACP_POOL=false.
+	config_get agy_path main agy_path ''
+	# An absolute path, or nothing: the gateway resolves AGY_PATH against
+	# its working directory, and a procd instance's cwd is /, so a relative
+	# value lands nowhere — the same refusal rule log_file carries.
+	case "$agy_path" in
+		'') ;;
+		/*) ;;
+		*)
+			logger -t "$NAME" "agy_path '$agy_path' is not an absolute path, exporting nothing"
+			agy_path='' ;;
+	esac
+	if [ -n "$agy_path" ]; then
+		procd_set_param env AGY_PATH="$agy_path"
+	fi
+	config_get agy_acp_data_dir main agy_acp_data_dir ''
+	# The same rule for the pool's state directory: a relative value is
+	# resolved against the same / cwd and written nowhere the restart can
+	# find it again.
+	case "$agy_acp_data_dir" in
+		'') ;;
+		/*) ;;
+		*)
+			logger -t "$NAME" "agy_acp_data_dir '$agy_acp_data_dir' is not an absolute path, exporting nothing"
+			agy_acp_data_dir='' ;;
+	esac
+	if [ -n "$agy_acp_data_dir" ]; then
+		procd_set_param env AGY_ACP_DATA_DIR="$agy_acp_data_dir"
+	fi
+	config_get_bool agy_acp_pool main agy_acp_pool 1
+	case "$agy_acp_pool" in
+		''|*[!01]*) agy_acp_pool=1 ;;
+	esac
+	if [ "$agy_acp_pool" -eq 0 ]; then
+		procd_set_param env AGY_ACP_POOL="false"
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
