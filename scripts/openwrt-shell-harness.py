@@ -7317,6 +7317,81 @@ def main():
                 case("%s %r leaves stderr clean" % (option, flag),
                      r.returncode == 0 and r.stderr.strip() == "",
                      "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 25b. the retired master key reaches procd as
+        # ROUTER_MASTER_KEY_PREVIOUS, and only when it holds a key the vault
+        # would accept. The gateway's envelope encryption reads the variable
+        # as a base64 32-byte key (internal/vault/vault.go:
+        # masterKeyFromEnv, KeySize) and accepts a DEK wrapped under either
+        # key, so moving the new key back into ROUTER_MASTER_KEY and the old
+        # one back here is the whole rollback. Empty — the default — exports
+        # nothing: without the retired key a rotation still works, it just
+        # stops being revertible until the operator restores the old value.
+        # The guard is the key's own shape — 44 characters, the base64
+        # alphabet plus one trailing '=' pad — so a pasted value that decodes
+        # to the wrong byte count is refused with a log line instead of
+        # exported as a variable the gateway would only warn about.
+        # Self-contained recorder, the same shape as the blocks above.
+        prev_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        prev_bad = (
+            ("43 chars, no pad", prev_key[:-1]),
+            ("45 chars, one pad too many", prev_key + "="),
+            ("the pad sits mid-string", prev_key[:10] + "=" + prev_key[11:]),
+            ("41 chars", prev_key[:40] + "="),
+            ("a byte outside the alphabet", prev_key[:-1] + "!"),
+            ("leading whitespace", " " + prev_key),
+        )
+
+        def start_previous_key(value):
+            captured = os.path.join(tmp, "procd_prevkey.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_router_master_key_previous=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_prevkey.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_previous_key(prev_key)
+        case("a base64 32-byte router_master_key_previous becomes ROUTER_MASTER_KEY_PREVIOUS",
+             "env ROUTER_MASTER_KEY_PREVIOUS=" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a well-formed router_master_key_previous does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_previous_key("")
+        case("empty router_master_key_previous exports nothing",
+             "ROUTER_MASTER_KEY_PREVIOUS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty router_master_key_previous does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for label, bad in prev_bad:
+            open(logger_file, "w").close()
+            r = start_previous_key(bad)
+            case("router_master_key_previous %s exports nothing" % (label,),
+                 "ROUTER_MASTER_KEY_PREVIOUS" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("router_master_key_previous %s is logged and does not abort start" % (label,),
+                 r.returncode == 0 and r.stderr.strip() == ""
+                 and "router_master_key_previous" in open(logger_file).read()
+                 and "exporting nothing" in open(logger_file).read(),
+                 "exit %d, stderr %r, logger %r"
+                 % (r.returncode, r.stderr[-200:],
+                    open(logger_file).read()[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

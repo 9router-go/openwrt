@@ -1107,6 +1107,30 @@ end
 o = s:option(Flag, "agy_acp_pool", translate("ACP pool"),
 	translate("Run the Antigravity Code ACP pool. Off disables it and exports AGY_ACP_POOL=false; on keeps the gateway's own default."))
 o.default = "1"
+-- The retired master key, exported as ROUTER_MASTER_KEY_PREVIOUS. The
+-- gateway's vault accepts a DEK wrapped under either key, so the old key
+-- held here for the revert window is what makes a rotation two-way: move
+-- the new key back into ROUTER_MASTER_KEY and this one stays accepted, and
+-- the rotation is reverted. The field is read-only on purpose — the
+-- sequence is a CLI one (uci set the old key, then clear the option once
+-- the window closes), and an edit on the page mid-window would silently
+-- drop the key a revert needs. A password field, so the stored key stays
+-- masked and an untouched Save submits nothing that could blank it.
+o = s:option(Value, "router_master_key_previous", translate("Previous master key (ROUTER_MASTER_KEY_PREVIOUS)"),
+	translate("Retired master key the vault accepts during a rotation's revert window. Set and clear it on the CLI; the page never stores it."))
+o.datatype = "string"
+o.password = true
+o.readonly = true
+o.placeholder = translate("kept from install")
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted ~= nil and submitted ~= "" then
+		Value.write(self, section, submitted)
+	end
+end
 
 -- The prompt-injection guard, the one flag that ships on. The gateway reads
 -- it inverted (internal/app/params.go: NoInjectionGuard =

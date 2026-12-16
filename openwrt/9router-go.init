@@ -1156,6 +1156,38 @@ local github_copilot_cli_version github_copilot_machine_id
 			procd_set_param env ZCODE_PLAN_JWT="$zcode_plan_jwt"
 		fi
 	fi
+	# The retired master key, so a rotation stays reversible. The gateway's
+	# vault reads ROUTER_MASTER_KEY_PREVIOUS as a base64 32-byte key
+	# (internal/vault/vault.go: masterKeyFromEnv, KeySize) and accepts a DEK
+	# wrapped under either key, so moving the new key back into
+	# ROUTER_MASTER_KEY and the old one back here is the whole rollback.
+	# Empty — the default — exports nothing: without the retired key a
+	# rotation still works, it just stops being revertible until the operator
+	# restores the old value. The guard is the key's own shape — 44
+	# characters, the base64 alphabet plus one trailing '=' pad — so a pasted
+	# value that decodes to the wrong byte count is refused with a log line
+	# instead of exported as a variable the gateway would only warn about.
+	config_get router_master_key_previous main router_master_key_previous ''
+	if [ -n "$router_master_key_previous" ]; then
+		case "$router_master_key_previous" in
+			*[!A-Za-z0-9+/=]*)
+				logger -t "$NAME" "router_master_key_previous carries a byte outside the base64 alphabet, exporting nothing" ;;
+			*)
+				prev_body="${router_master_key_previous%=}"
+				if [ "${#router_master_key_previous}" -ne 44 ]; then
+					logger -t "$NAME" "router_master_key_previous is ${#router_master_key_previous} characters, not the 44 a base64 32-byte key carries, exporting nothing"
+				elif [ "$router_master_key_previous" = "$prev_body" ]; then
+					logger -t "$NAME" "router_master_key_previous carries no base64 padding, exporting nothing"
+				else
+					case "$prev_body" in
+						*[!A-Za-z0-9+/]*)
+							logger -t "$NAME" "router_master_key_previous is not a base64 32-byte key, exporting nothing" ;;
+						*)
+							procd_set_param env ROUTER_MASTER_KEY_PREVIOUS="$router_master_key_previous" ;;
+					esac
+				fi ;;
+		esac
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
