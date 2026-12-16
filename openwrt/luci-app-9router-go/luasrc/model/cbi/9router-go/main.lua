@@ -452,6 +452,21 @@ o.default = "0"
 o = s:option(Flag, "auth_cookie_secure", translate("Secure session cookie"),
 	translate("Mark the dashboard session cookie Secure. Enable only when the dashboard is reached over HTTPS — a browser that receives a Secure cookie over plain HTTP never sends it back and every login fails."))
 o.default = "0"
+-- The three web stealth executors' plain-HTTP switches. The gateway reads
+-- each with os.Getenv(...) == "1" (gemini_web_stealth.go,
+-- deepseek_web_transport.go, grok_web_transport.go), so off (the default)
+-- exports nothing and leaves the stealth transport the gateway was built
+-- with in place. Turning one on is the switch for a provider whose TLS
+-- fingerprint check refuses the stealth transport outright.
+o = s:option(Flag, "gemini_web_plain_http", translate("Gemini web: plain HTTP"),
+	translate("Send gemini-web requests as plain HTTP instead of through the stealth transport. Off unless gemini-web cannot reach the provider at all."))
+o.default = "0"
+o = s:option(Flag, "deepseek_web_plain_http", translate("DeepSeek web: plain HTTP"),
+	translate("Send deepseek-web requests as plain HTTP instead of through the stealth transport. Off unless deepseek-web cannot reach the provider at all."))
+o.default = "0"
+o = s:option(Flag, "grok_web_plain_http", translate("Grok web: plain HTTP"),
+	translate("Send grok-web requests as plain HTTP instead of through the stealth transport. Off unless grok-web cannot reach the provider at all."))
+o.default = "0"
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"
