@@ -678,6 +678,29 @@ with whitespace, a path or any other byte exports nothing and leaves a line
 in the log naming it, rather than being handed to the gateway as a redirect
 origin it cannot use. Empty (the default) leaves `BASE_URL` unset.
 
+## Antigravity OAuth app
+
+```sh
+uci set 9router-go.main.antigravity_oauth_client_id='<client id>'
+uci set 9router-go.main.antigravity_oauth_client_secret='<client secret>'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway reads `ANTIGRAVITY_OAUTH_CLIENT_ID` and
+`ANTIGRAVITY_OAUTH_CLIENT_SECRET` with `os.Getenv`
+(`internal/handlers/oauth/antigravity.go`) and keeps the OAuth app it ships
+with while either variable is empty or absent. Both options default to empty,
+which exports nothing, so the packaged app stands until you point antigravity
+at an app of your own — both are read together as one pair, and setting only
+one still swaps that half.
+
+No OAuth app credential is anywhere near 256 bytes long, so that is the bound
+the service carries: a longer value is refused whole, exports nothing, and is
+logged naming the option. The client id names the app and is not a secret; the
+secret is the credential, and it sits in `/etc/config/9router-go` in plain
+text — set it from the shell, not over a channel that logs commands.
+
 ## Database on a USB mount
 
 ```sh

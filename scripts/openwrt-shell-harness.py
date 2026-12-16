@@ -3512,6 +3512,86 @@ def main():
                 case("%s %r leaves stderr clean" % (option, flag),
                      r.returncode == 0 and r.stderr.strip() == "",
                      "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 9c. the Antigravity OAuth app override pair reaches procd as
+        # ANTIGRAVITY_OAUTH_CLIENT_ID / ANTIGRAVITY_OAUTH_CLIENT_SECRET,
+        # and only when the operator set them. The gateway reads each with
+        # os.Getenv (handlers/oauth/antigravity.go) and keeps the packaged
+        # app while the value is empty or absent, so "unset" is the state
+        # every box ships in: an empty option exports nothing rather than
+        # an empty variable. Both are plain strings handed to the token
+        # exchange verbatim, so the one bound is length — no app credential
+        # is anywhere near 256 bytes, and a pasted blob that long is
+        # refused whole and logged. Self-contained recorder, the same
+        # shape as the plain-HTTP block above.
+        antigravity_vars = (
+            ("antigravity_oauth_client_id", "ANTIGRAVITY_OAUTH_CLIENT_ID"),
+            ("antigravity_oauth_client_secret", "ANTIGRAVITY_OAUTH_CLIENT_SECRET"),
+        )
+
+        def start_antigravity(option, value):
+            captured = os.path.join(tmp, "procd_antigravity.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_antigravity.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in antigravity_vars:
+            # A value an operator would actually paste: a Google-issued
+            # client id and a client secret.
+            value = ("1234567890-abcdef.apps.googleusercontent.com"
+                     if env_name.endswith("_ID") else "GOCSPX-secret-value")
+            r = start_antigravity(option, value)
+            case("%s becomes %s" % (option, env_name),
+                 ("env %s=%s" % (env_name, value)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default: empty exports nothing. The gateway takes the
+            # packaged app while the variable is absent, and an empty
+            # variable would be read the same way — the export keeps the
+            # two states distinct so a deliberately blanked option keeps
+            # the gateway's own app exactly as an absent option does.
+            r = start_antigravity(option, "")
+            case("empty %s exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("empty %s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The bound: 256 bytes is longer than any app credential, so a
+            # longer value is a pasted blob. It is refused whole and logged
+            # naming the option, the way base_url and trusted_proxies above
+            # name theirs, instead of reaching the environment as a
+            # variable the token exchange cannot use.
+            open(logger_file, "w").close()
+            r = start_antigravity(option, "x" * 257)
+            case("a %s longer than 256 bytes exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("a long %s is logged and does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == ""
+                 and "is longer than 256 bytes" in open(logger_file).read(),
+                 "exit %d, stderr %r, logger %r"
+                 % (r.returncode, r.stderr[-200:],
+                    open(logger_file).read()[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

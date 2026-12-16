@@ -784,5 +784,34 @@ secret_field("api_key_secret", "API key secret",
 	"Signs the gateway's API keys. Replacing it invalidates every key already issued — leave this empty to keep the stored secret.")
 secret_field("machine_id_salt", "Machine id salt",
 	"Salts the machine id the gateway reports. Replacing it changes the id every consumer sees — leave this empty to keep the stored salt.")
+-- The Antigravity OAuth app override pair. The gateway reads each with
+-- os.Getenv (handlers/oauth/antigravity.go) and keeps the app it ships
+-- with while the variable is empty or absent, so empty (the default)
+-- exports nothing. Set both to point antigravity at an OAuth app you
+-- control; the init refuses anything past 256 bytes.
+o = s:option(Value, "antigravity_oauth_client_id", translate("Antigravity OAuth client id"),
+	translate("OAuth client id for antigravity. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.placeholder = translate("kept from install")
+o = s:option(Value, "antigravity_oauth_client_secret", translate("Antigravity OAuth client secret"),
+	translate("OAuth client secret for antigravity. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.password = true
+o.placeholder = translate("kept from install")
+-- A password field submits empty unless it is typed into, and the base
+-- write stores the submission: an untouched Save would blank the stored
+-- secret and hand the next start the gateway's own app over a deliberate
+-- one. Replacing the secret stays possible — typing a value overwrites —
+-- so the guard is only the empty submission, the same one the generated
+-- secrets above carry.
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted ~= nil and submitted ~= "" then
+		Value.write(self, section, submitted)
+	end
+end
 
 return m
