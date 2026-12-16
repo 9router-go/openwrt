@@ -247,6 +247,8 @@ uci set 9router-go.main.github_raw_mirror=''
 uci set 9router-go.main.azure_endpoint=''
 uci set 9router-go.main.azure_api_version=''
 uci set 9router-go.main.azure_deployment=''
+# only 1 exports JAILBREAK_IMPORT_ALLOW_PRIVATE=1; 0 (default) and any other value export nothing (see Jailbreak import)
+uci set 9router-go.main.jailbreak_import_allow_private='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -795,6 +797,27 @@ into the request's query string and path segment, so a value wider than a
 real one is a URL nobody can call. The LuCI page carries the same rules, so
 a spelling the service would drop is refused beside the field instead of
 being stored.
+
+## Jailbreak import from private networks
+
+```sh
+uci set 9router-go.main.jailbreak_import_allow_private='1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The jailbreak importer fetches the repository URL you give the dashboard,
+and it refuses a host that resolves inside the router's own networks —
+loopback, the LAN, any RFC1918 range — because the dashboard hands every
+authenticated admin that fetch, and a private address is a service no WAN
+client can reach. `jailbreak_import_allow_private` is the switch for an
+operator whose jailbreak repository lives on their own network: `1`
+exports `JAILBREAK_IMPORT_ALLOW_PRIVATE=1`
+(`jailbreak_import.go:84` reads the exact "1"), `0` (the default) exports
+nothing, and any other spelling — `yes`, `true`, an empty field — reads as
+off rather than as an error. Turning it on widens what an authenticated
+admin page can reach, so leave it off on a router whose dashboard is
+exposed beyond the LAN.
 
 ## Database on a USB mount
 

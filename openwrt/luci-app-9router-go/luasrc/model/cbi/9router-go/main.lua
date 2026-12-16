@@ -540,6 +540,16 @@ o = s:option(Value, "azure_deployment", translate("Azure deployment (AZURE_DEPLO
 o.datatype = "string"
 o.placeholder = "gpt-4"
 o.validate = azure_bounded
+-- The jailbreak importer's private-network switch. The gateway refuses a
+-- jailbreak import whose URL resolves inside the router's own networks —
+-- loopback, the LAN, any RFC1918 range — unless JAILBREAK_IMPORT_ALLOW_PRIVATE
+-- is the exact "1", so off (the default) exports nothing and the refusal
+-- stands. Turning it on lets an operator import from a jailbreak repository
+-- hosted on their own network, and hands every authenticated admin the same
+-- reach: it is an SSRF surface, and it stays off until asked for.
+o = s:option(Flag, "jailbreak_import_allow_private", translate("Jailbreak import: allow private networks"),
+	translate("Allow jailbreak imports from URLs that resolve inside the router's own networks (loopback, LAN, RFC1918). Off by default: such imports are refused."))
+o.default = "0"
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"

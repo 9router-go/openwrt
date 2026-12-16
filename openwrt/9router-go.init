@@ -388,6 +388,16 @@ start_service() {
 	config_get log_format main log_format 'text'
 	config_get mem_limit main mem_limit '0'
 	config_get nofile_limit main nofile_limit '4096'
+	# The jailbreak importer's private-network switch. The gateway compares
+	# the variable against the exact "1" (jailbreak_import.go:84), so the
+	# export is the literal 1 and absent is off: no export is the state
+	# every box ships in. Same arithmetic guard as the booleans above: an
+	# empty or non-boolean read must be this option's default (off), not a
+	# shell error that happens to land on it.
+	config_get_bool jailbreak_import_allow_private main jailbreak_import_allow_private 0
+	case "$jailbreak_import_allow_private" in
+		''|*[!01]*) jailbreak_import_allow_private=0 ;;
+	esac
 
 	if [ "$enabled" -ne 1 ]; then
 		logger -t "$NAME" "disabled in /etc/config/$NAME, not starting"
@@ -850,6 +860,17 @@ start_service() {
 	fi
 	if [ -n "$azure_deployment" ]; then
 		procd_set_param env AZURE_DEPLOYMENT="$azure_deployment"
+	fi
+	# The jailbreak importer's private-network switch. Importing a
+	# jailbreak repository whose URL resolves inside the router's own
+	# networks is an SSRF surface: the dashboard hands the import to any
+	# authenticated admin, and a host at 127.0.0.1 or in the LAN reaches
+	# services no WAN client can. The gateway refuses those addresses
+	# unless the variable is the exact "1", so the export is the literal 1
+	# and every other state is "unset": the refusal stays in place until
+	# the operator turns the flag on.
+	if [ "$jailbreak_import_allow_private" -eq 1 ]; then
+		procd_set_param env JAILBREAK_IMPORT_ALLOW_PRIVATE="1"
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
