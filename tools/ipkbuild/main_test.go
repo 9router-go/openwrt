@@ -2867,8 +2867,12 @@ func TestBuildArtifactNamesMatchTheDocs(t *testing.T) {
 // around by accident: non-empty, exactly one trailing newline, no CR.
 //
 // The named files are the ones a reader would not think to include, plus
-// every top-level openwrt/ script, so a new file in that directory is
-// ratcheted the day it lands.
+// every file the tree ships under openwrt/, walked whole — the LuCI app
+// ships a subtree there, and a ReadDir loop skips directories, so a file
+// under luci-app-9router-go/ was checked by nothing. Ratcheting the top
+// level only let postrm end `exit 0` with no final newline, where the next
+// appended line lands as `exit 0rm -f …` and the removal side stops
+// clearing the caches.
 func TestTextFilesEndWithOneNewline(t *testing.T) {
 	root := filepath.Join("..", "..")
 	rel := []string{"VERSION", "version.json", "openwrt/control.in", "CHANGELOG.md"}
@@ -2876,17 +2880,26 @@ func TestTextFilesEndWithOneNewline(t *testing.T) {
 	for _, r := range rel {
 		listed[r] = true
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "openwrt"))
-	if err != nil {
-		t.Fatalf("read openwrt/: %v", err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	// Walk, not ReadDir: directories ship files here (the whole LuCI app),
+	// and skipping them is how postrm's missing newline went unnoticed.
+	err := filepath.WalkDir(filepath.Join(root, "openwrt"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		if r := filepath.Join("openwrt", e.Name()); !listed[r] {
+		if d.IsDir() {
+			return nil
+		}
+		r, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if !listed[r] {
 			rel = append(rel, r)
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk openwrt/: %v", err)
 	}
 
 	for _, r := range rel {
