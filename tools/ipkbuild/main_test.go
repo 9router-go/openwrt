@@ -2512,6 +2512,7 @@ var (
 	releaseWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "release.yml")
 	operatorDocPath     = filepath.Join("..", "..", "docs", "OPENWRT.md")
 	vmWorkflowPath      = filepath.Join("..", "..", ".github", "workflows", "openwrt-vm-test.yml")
+	vmScriptPath        = filepath.Join("..", "..", "scripts", "openwrt-vm-test.py")
 	gatewayWorkflowPath = filepath.Join("..", "..", ".github", "workflows", "gateway-release.yml")
 )
 
@@ -2876,6 +2877,35 @@ func TestVMScopeRegexCoversTheSuiteInputs(t *testing.T) {
 		if scope.MatchString(path) {
 			t.Errorf("the VM scope filter matches %s, which the suite does not depend on", path)
 		}
+	}
+}
+
+// TestVMSuiteProvesTheUpgradePath pins the newest lifecycle check in the VM
+// suite: an `opkg install` of a NEWER .ipk over an installed one. docs/OPENWRT.md
+// documents the contract — the runtime copy is replaced whenever the recorded
+// version differs, and the package always wins — while the suite only ever
+// installed and reinstalled ONE version, so nothing on a real image exercised
+// the path an operator actually takes between releases. The check is asserted
+// as text because the suite runs in a 25-minute CI boot: a parse gate here
+// fails in seconds when the upgrade block is dropped.
+func TestVMSuiteProvesTheUpgradePath(t *testing.T) {
+	body, err := os.ReadFile(vmScriptPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", vmScriptPath, err)
+	}
+	text := string(body)
+	for _, want := range []string{
+		"build_upgraded_ipk",                       // the second package is built, not assumed
+		"Upgrading 9router-go",                     // opkg's verdict for a file that is newer
+		"the runtime copy records the new version", // the record postinst rewrites
+		"the upgraded gateway answers /health",     // the service survives the swap
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s no longer proves the two-version upgrade path: %q is absent", vmScriptPath, want)
+		}
+	}
+	if !strings.Contains(text, "upgrade_version(") {
+		t.Errorf("%s carries no upgrade_version helper: opkg refuses a file whose version matches the installed one, so the second package needs a distinct spelling", vmScriptPath)
 	}
 }
 
