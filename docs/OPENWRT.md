@@ -309,6 +309,11 @@ uci set 9router-go.main.cline_oauth_client_secret=''
 # keeps its own origin and dashboard connections (see ZCode plan)
 uci set 9router-go.main.zcode_oauth_origin=''
 uci set 9router-go.main.zcode_plan_jwt=''
+# the retired master key, exported as ROUTER_MASTER_KEY_PREVIOUS: only a
+# base64 32-byte key (44 characters of the base64 alphabet plus one trailing
+# '=' pad) is exported; empty (default) and every refused value export
+# nothing (see Router master key)
+uci set 9router-go.main.router_master_key_previous=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -431,6 +436,33 @@ anyway it would be a setting that looks enabled and matches nothing. The
 value is plain text in `/etc/config/9router-go` like every other option, so
 rotate it from the dashboard and clear the option afterwards the way
 `initial_password` is cleared.
+
+## Router master key
+
+```sh
+uci set 9router-go.main.router_master_key_previous='<the retired base64 32-byte key>'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's vault reads `ROUTER_MASTER_KEY_PREVIOUS` as a base64 32-byte
+key (`internal/vault/vault.go`): the retired key stays accepted, so a DEK
+wrapped under the old master key still opens. That is the whole revert path
+for a rotation — move the new key back into `ROUTER_MASTER_KEY` and the old
+one back into this option, and every sealed credential opens again. The
+rotation itself is upstream's (the dashboard's rotate endpoint); this option
+is the revert window beside it, so the sequence is: rotate, hold the old key
+here, then clear the option once the window closes.
+
+Empty (the default) exports nothing, and a rotation is then one-way until
+the operator restores the old value. The accepted shape is the key's own —
+44 characters of the base64 alphabet plus one trailing `=` pad, which
+decodes to exactly 32 bytes; anything else is refused with a line in
+`logread -e 9router-go` naming the value, because a variable the vault would
+only warn about is a setting that looks enabled and protects nothing. The
+value is plain text in `/etc/config/9router-go` like every other option, so
+set it on the CLI and clear it the same way; the LuCI page shows the field
+but never stores it.
 
 `data_dir` is the field with a shape to refuse rather than a range: every
 consumer resolves it verbatim and only the empty string — the runtime's own
