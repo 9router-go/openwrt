@@ -1,0 +1,4 @@
+### fix(changelogfrag): match an inlined fragment within its section
+
+- `Merge` decided "already inlined" with a whole-file `strings.Contains`, so a fragment body that also sits under an older release was skipped as a duplicate: the entry never reached the new section and the release heading could be stamped with nothing under it.
+- The skip now matches only against the section the merge folds into — the `[Unreleased]` body plus this tag's released section — so an entry quoted by an older release still gets its new entry, while a crash between the changelog write and the fragment removal (a same-tag re-fold) still dedupes.

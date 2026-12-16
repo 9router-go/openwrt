@@ -42,6 +42,29 @@ func Merge(root, tag string, now time.Time) (string, error) {
 
 	current, readErr := os.ReadFile(filepath.Join(root, MainFile))
 
+	// "Already inlined" is decided against the section this merge folds
+	// into, and against nothing else: the `[Unreleased]` body, plus the
+	// released section for this tag when the tag has already been folded
+	// once. A whole-file search mistakes a body quoted under an older
+	// release for the fragment's own entry and skips it — the entry then
+	// never reaches the new section, and when every fragment is quoted
+	// that way the release heading is stamped with nothing under it.
+	foldTarget := ""
+	unreleased, hasUnreleased := "", false
+	foldAt := -1
+	if readErr == nil {
+		foldAt = releasedHeadingIndex(string(current), tag)
+		if unreleased, hasUnreleased = unreleasedBody(string(current)); hasUnreleased {
+			foldTarget = unreleased
+		}
+		if foldAt >= 0 {
+			if foldTarget != "" {
+				foldTarget += "\n"
+			}
+			foldTarget += sectionBody(string(current), foldAt)
+		}
+	}
+
 	bodies := make([]string, 0, len(frags)+1)
 	// Fragments first: they are the newer work, and this section has always been
 	// read newest-first. The pre-split `[Unreleased]` body is older, so it lands
@@ -53,13 +76,13 @@ func Merge(root, tag string, now time.Time) (string, error) {
 		// The duplicate is reported rather than dropped silently, because a
 		// fragment that vanished without a trace reads as work that was
 		// never shipped.
-		if readErr == nil && strings.Contains(string(current), f.body) {
+		if strings.Contains(foldTarget, f.body) {
 			fmt.Fprintf(os.Stderr, "changelogfrag: skipping %s: its entry is already in %s\n", f.name, MainFile)
 			continue
 		}
 		bodies = append(bodies, f.body)
 	}
-	if unreleased, ok := unreleasedBody(string(current)); ok {
+	if hasUnreleased {
 		// Anything already sitting under `[Unreleased]` ships with this release.
 		// Dropping it would silently delete every entry written before the
 		// fragment split.
@@ -80,7 +103,7 @@ func Merge(root, tag string, now time.Time) (string, error) {
 	// hides the first from the awk extractor, and the extractor stops at the
 	// second match, so the first section's entries vanish from the release
 	// page without a trace.
-	if at := releasedHeadingIndex(string(current), tag); at >= 0 {
+	if foldAt >= 0 {
 		if len(bodies) == 0 {
 			// Every pending fragment is already inlined under a released
 			// heading. Folding the same tag again would stamp its heading
@@ -88,7 +111,7 @@ func Merge(root, tag string, now time.Time) (string, error) {
 			// ApplyMerge clears the fragments.
 			return string(current), nil
 		}
-		return foldIntoSection(string(current), at, bodies), nil
+		return foldIntoSection(string(current), foldAt, bodies), nil
 	}
 	release := fmt.Sprintf("## [%s] - %s\n\n%s", tag, now.Format("2006-01-02"), strings.Join(bodies, "\n\n"))
 
@@ -188,6 +211,24 @@ func releasedHeadingIndex(changelog, tag string) int {
 		offset += len(line)
 	}
 	return -1
+}
+
+// sectionBody returns the text under the heading at offset at, up to the next
+// `## ` heading — the body of that one section and nothing else. It is what
+// "already inlined" is matched against, so the match can never reach into
+// another release's entries, and a heading with no newline after it owns no
+// body at all.
+func sectionBody(changelog string, at int) string {
+	rest := changelog[at:]
+	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+		rest = rest[nl+1:]
+	} else {
+		return ""
+	}
+	if next := strings.Index(rest, "\n## "); next >= 0 {
+		return rest[:next]
+	}
+	return rest
 }
 
 // foldIntoSection appends bodies to the end of the section starting at the
