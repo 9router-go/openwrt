@@ -1566,6 +1566,35 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ "$nofile_limit" -gt 0 ]; then
 		procd_set_param limits nofile="$nofile_limit $nofile_limit"
 	fi
+	# The GitHub token the jailbreak importer and the skills search send as
+	# Authorization: Bearer $GITHUB_TOKEN Both call sites read the variable with the
+	# gateway's own TrimSpace (jailbreak_import.go:85, skills_search.go:126)
+	# to leave the anonymous 60-requests-per-hour quota, so empty — the
+	# default — exports nothing rather than an empty variable: a page that
+	# cleared its field leaves an empty value behind, and an empty bearer
+	# authenticates nothing, so the operator would read the quota as raised
+	# while every call answered the anonymous limit again. The bound is the
+	# token alphabet plus a length: every token GitHub issues — a 40-character
+	# classic PAT, a 93-character fine-grained `github_pat_`, an OAuth JWT or
+	# installation token — is a word of letters, digits, '.', '_' and '-' no
+	# longer than 256 characters. A value outside that is a paste error that
+	# 401s on every call, so it is refused and logged instead of exported as
+	# a credential that authenticates nothing.
+	config_get github_token main github_token ''
+	if [ -n "$github_token" ]; then
+		case "$github_token" in
+			*[!A-Za-z0-9._-]*)
+				logger -t "$NAME" "github_token carries a byte a GitHub token never has, exporting nothing"
+				;;
+			*)
+				if [ "${#github_token}" -gt 256 ]; then
+					logger -t "$NAME" "github_token is ${#github_token} characters, longer than 256, exporting nothing"
+				else
+					procd_set_param env GITHUB_TOKEN="$github_token"
+				fi
+				;;
+		esac
+	fi
 	# The pid file is the one liveness signal shared by procd, the LuCI page and
 	# the backup helper. It is written by the launcher, not by
 	# `procd_set_param pidfile`: that parameter does not exist in every procd

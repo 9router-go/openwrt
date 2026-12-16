@@ -4780,6 +4780,76 @@ def main():
                      % (r.procd, r.returncode, r.stderr[-200:]))
 
         # 9. 9router-go-feed: the https preflight.
+
+        # 9g. the GitHub token the jailbreak importer and the skills search
+        # send as Authorization: Bearer $GITHUB_TOKEN and procd exports it as GITHUB_TOKEN, and
+        # only when the option holds one. Both call sites read the variable
+        # with the gateway's own TrimSpace (jailbreak_import.go:85,
+        # skills_search.go:126) to leave the anonymous
+        # 60-requests-per-hour quota, so empty — the default — exports
+        # nothing: a variable the operator believes is in force is the
+        # failure this guards, because a page that cleared its field leaves
+        # an empty value behind and an empty bearer authenticates nothing.
+        # A token is one word of the token alphabet — letters, digits, '.',
+        # '_' and '-' — no longer than 256 bytes, so a value carrying a
+        # byte outside it, or one past that length, is refused with a log
+        # line instead of exported as a credential that 401s on every call.
+        # Self-contained recorder, the same shape as the blocks above.
+
+        def start_github(value):
+            captured = os.path.join(tmp, "procd_github.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=0"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_github_token=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_github.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_github("ghp_" + "a" * 36)
+        case("a well-formed github_token becomes GITHUB_TOKEN",
+             "env GITHUB_TOKEN=" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a well-formed github_token does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_github("github_pat_" + "b" * 82)
+        case("a fine-grained github_token is exported verbatim",
+             ("env GITHUB_TOKEN=github_pat_" + "b" * 82) in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start_github("")
+        case("empty github_token exports nothing",
+             "GITHUB_TOKEN" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("empty github_token does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("a" * 257,              # one byte over the ceiling
+                    "ghp_" + "a" * 36 + " ",  # trailing whitespace
+                    "ghp_" + "a" * 34 + "\t",  # a control byte
+                    "ghp " + "a" * 36):     # a space inside the token
+            r = start_github(bad)
+            case("github_token %r exports nothing" % bad[:24],
+                 "GITHUB_TOKEN" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("github_token %r does not abort start" % bad[:24],
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
         # not available`, one command after the feed was registered, and nothing

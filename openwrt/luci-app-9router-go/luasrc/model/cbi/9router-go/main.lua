@@ -1176,6 +1176,9 @@ o.default = "0"
 secret_field("router_master_key", "Router master key",
 	"Encrypts the provider credentials the gateway stores. Replacing a key that already sealed rows makes those rows unopenable — leave this empty to keep the stored key.")
 
+secret_field("github_token", "GitHub token",
+	"Sent as Authorization: Bearer $GITHUB_TOKEN to api.github.com by the jailbreak importer and the skills search, which read GITHUB_TOKEN to leave the anonymous 60-requests-per-hour quota. Empty (the default) exports nothing and every call stays anonymous; the init exports a value only as one word of the token alphabet up to 256 bytes. Leave this empty to keep the stored token.")
+
 -- The prompt-injection guard, the one flag that ships on. The gateway reads
 -- it inverted (internal/app/params.go: NoInjectionGuard =
 -- INJECTION_GUARD_DISABLED == "true"), so a checked box (the default) is the
