@@ -274,6 +274,13 @@ want=1
 # nothing when the schedule is off) and removal passes 0.
 /etc/init.d/9router-go sync_backup_cron 1 >/dev/null 2>&1 || true
 
+# An image with no cron package installs both entries and runs neither.
+# start_service warns about that once per boot through logd, which an
+# `opkg install` never shows: postinst's own stdout is where the banner and
+# the CA-bundle warning already go, so say it here too. The init script owns
+# the check and the once-per-boot marker, so this path cannot drift from it.
+/etc/init.d/9router-go warn_cron_absent || true
+
 # Bring the service up through the init script rather than invoking the binary
 # directly: start_service reads open_lan and other UCI settings, and applies
 # the LAN firewall rule when the option is set. It is a restart, not a start:
