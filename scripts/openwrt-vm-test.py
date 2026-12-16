@@ -798,6 +798,33 @@ def main():
             backup_cron_off = last_line(out).strip() if ok else "?"
             check("schedule=off removes the backup cron line",
                   backup_cron_off == "0", f"count={backup_cron_off!r}")
+            # --- the installed cron entry must actually execute ---
+            # Both suites assert the probe line by count (grep -c ... = 1) and
+            # never run it, so an entry that installs, counts right and fires
+            # nothing - a schedule no minute ever matches, a table the cron
+            # daemon was never told about - reports a green pass on both CI
+            # images. The probe's own observable output is the failures marker a
+            # healthy run clears: stage a stale marker, then wait one cron
+            # interval, which is what the entry's own `* * * * *` field names.
+            # The staged state is asserted too, because a marker that could not
+            # be written is indistinguishable from one cron cleared, and gateway
+            # health is the precondition: only a probe that can answer clears
+            # the marker, so a wedged gateway would otherwise fail this for a
+            # reason that has nothing to do with cron.
+            ok, out = wait_health(ser, args.port)
+            ok2, cron = ser.command(
+                "printf '1\\n' > /var/run/9router-go-healthcheck.failures; "
+                "staged=0; [ -f /var/run/9router-go-healthcheck.failures ] && "
+                "staged=1; "
+                "i=0; gone=0; while [ $i -lt 130 ]; do "
+                "[ -f /var/run/9router-go-healthcheck.failures ] || "
+                "{ gone=1; break; }; i=$((i+1)); sleep 1; done; "
+                "echo WAITED=${i}s STAGED=$staged GONE=$gone; "
+                "test -f /var/run/9router-go-healthcheck.failures && "
+                "echo MARKER=present || echo MARKER=absent", "#", 300)
+            check("the installed cron entry executes",
+                  ok and ok2 and "STAGED=1" in cron and "GONE=1" in cron,
+                  out + "\n" + cron)
             ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
             secret_after = last_line(out).strip() if ok else ""
             check("a reinstall keeps the generated JWT secret",
