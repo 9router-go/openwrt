@@ -3943,6 +3943,55 @@ def main():
              "link: %r, target: %r" % (os.path.islink(feeds_conf),
                                        open(feed_target).read()[:120]))
         os.remove(feed_target)
+        # 9b. FEED_BASE — the environment form do_add's first branch reads and
+        # the helper's own header advertises. Every case above passes the URL
+        # as an argument, so `base="${1:-$FEED_BASE}"` is driven by nothing:
+        # an env-only registration could regress to a doubled slash, to an
+        # unrefused schemeless URL, or to preferring the environment over the
+        # argument the operator typed, with the whole suite green. The env is
+        # a copy per case, so no case leaks its FEED_BASE into the next.
+        if os.path.lexists(feeds_conf):
+            os.remove(feeds_conf)
+        feed_env = dict(env)
+        feed_env["FEED_BASE"] = "http://mirror.invalid/"
+        r = run([sh, feed_path, "add"], feed_env, cwd=tmp)
+        case("FEED_BASE with a trailing slash registers one slash",
+             r.returncode == 0
+             and "src/gz 9router-go http://mirror.invalid/x86_64" in (text_of(feeds_conf) or ""),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               (text_of(feeds_conf) or "")[:120]))
+        run([sh, feed_path, "remove"], feed_env, cwd=tmp)
+        # The scheme guard is the same one the argument form gets, and it has
+        # to run for the env value too: opkg parses a schemeless src/gz URL
+        # as a fetch error that names neither the bad line nor the expected
+        # form, and nothing else stands between the env and that write. The
+        # refusal leaves the conf byte-identical — remove has already emptied
+        # it of the feed line, so "unchanged" is the assertion, not "absent".
+        before = text_of(feeds_conf) or ""
+        feed_env["FEED_BASE"] = "mirror.invalid/9router"
+        r = run([sh, feed_path, "add"], feed_env, cwd=tmp)
+        # The named base is the assertion, not "http://": the no-URL refusal
+        # also prints an http:// example, so that substring cannot tell the
+        # scheme refusal (which names the bad value) from the missing-URL one
+        # (which never looks at FEED_BASE at all).
+        case("FEED_BASE with no scheme is refused and writes nothing",
+             r.returncode != 0 and "mirror.invalid/9router" in r.stderr
+             and (text_of(feeds_conf) or "") == before,
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               text_of(feeds_conf)))
+        # The argument is the operator's own word; the environment is the
+        # default. `${1:-$FEED_BASE}` keeps that order, and `status`'s output
+        # is the proof: an env value that won would silently redirect a feed
+        # the operator named on the command line.
+        feed_env["FEED_BASE"] = "http://mirror.invalid/"
+        r = run([sh, feed_path, "add", "http://override.invalid"], feed_env, cwd=tmp)
+        conf = text_of(feeds_conf) or ""
+        case("an argument overrides FEED_BASE",
+             r.returncode == 0
+             and "src/gz 9router-go http://override.invalid/x86_64" in conf
+             and "mirror" not in conf,
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               conf[:120]))
         # 10. postinst and prerm — the two scripts only the VM suite reached.
         #
         # The install-time runtime copy, the version gate that decides when to
