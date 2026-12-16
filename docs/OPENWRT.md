@@ -272,6 +272,15 @@ uci set 9router-go.main.agy_acp_pool='1'
 # (not the default) exports INJECTION_GUARD_DISABLED and stops the screening
 # (see Prompt injection guard)
 uci set 9router-go.main.injection_guard='1'
+# the six CodeBuddy (CN/INTL) and Cline OAuth app overrides, all default empty:
+# each id/secret pair exports only when set, up to 256 bytes, naming its
+# provider's token exchange (see CodeBuddy and Cline OAuth apps)
+uci set 9router-go.main.codebuddy_cn_oauth_client_id=''
+uci set 9router-go.main.codebuddy_cn_oauth_client_secret=''
+uci set 9router-go.main.codebuddy_intl_oauth_client_id=''
+uci set 9router-go.main.codebuddy_intl_oauth_client_secret=''
+uci set 9router-go.main.cline_oauth_client_id=''
+uci set 9router-go.main.cline_oauth_client_secret=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -896,6 +905,39 @@ nothing, and any other spelling — `yes`, `true`, an empty field — reads as
 off rather than as an error. Turning it on widens what an authenticated
 admin page can reach, so leave it off on a router whose dashboard is
 exposed beyond the LAN.
+
+## CodeBuddy and Cline OAuth apps
+
+```sh
+uci set 9router-go.main.codebuddy_cn_oauth_client_id='<client id>'
+uci set 9router-go.main.codebuddy_cn_oauth_client_secret='<client secret>'
+uci set 9router-go.main.codebuddy_intl_oauth_client_id='<client id>'
+uci set 9router-go.main.codebuddy_intl_oauth_client_secret='<client secret>'
+uci set 9router-go.main.cline_oauth_client_id='<client id>'
+uci set 9router-go.main.cline_oauth_client_secret='<client secret>'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway reads each pair with `envOr` (`internal/providers/oauth.go`:
+`CODEBUDDY_CN_OAUTH_CLIENT_ID` / `CODEBUDDY_CN_OAUTH_CLIENT_SECRET`,
+`CODEBUDDY_INTL_OAUTH_CLIENT_ID` / `CODEBUDDY_INTL_OAUTH_CLIENT_SECRET`,
+`CLINE_OAUTH_CLIENT_ID` / `CLINE_OAUTH_CLIENT_SECRET`) and keeps the app it
+ships with while a value is empty. On OpenWrt, where there is no `.env` and
+no environment file, these UCI options are the only way to point a
+provider's token exchange at an OAuth app of your own.
+
+All six default to empty, which exports nothing — the state a box ships in,
+and one a LuCI form that never wrote the field reads the same way. Each pair
+is read as one pair, and setting only one half still swaps that half. No
+OAuth app credential is anywhere near 256 bytes long, so that is the bound
+the service carries: a longer value is refused whole, exports nothing, and is
+logged naming the option. The client ids name their apps and are not
+secrets; the secrets are the credentials, and they sit in
+`/etc/config/9router-go` in plain text — set them from the shell, not over a
+channel that logs commands. The LuCI page carries the same rules, so a
+spelling the service would drop is refused beside the field instead of being
+stored.
 
 ## Loopback URL for CLI tools
 

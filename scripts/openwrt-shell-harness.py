@@ -4195,6 +4195,98 @@ def main():
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
+        # 9h. the six OAuth app override pairs for CodeBuddy (CN and INTL)
+        # and Cline reach procd as CODEBUDDY_CN_OAUTH_CLIENT_ID /
+        # CODEBUDDY_CN_OAUTH_CLIENT_SECRET, CODEBUDDY_INTL_OAUTH_CLIENT_ID /
+        # CODEBUDDY_INTL_OAUTH_CLIENT_SECRET and CLINE_OAUTH_CLIENT_ID /
+        # CLINE_OAUTH_CLIENT_SECRET, and only when set. The gateway reads each
+        # with envOr (providers/oauth.go) and keeps the packaged app while the
+        # value is empty, so "unset" is the state every box ships in: an empty
+        # option exports nothing rather than an empty variable. Both halves
+        # are plain strings handed to the token exchange verbatim, so the one
+        # bound is length. Self-contained recorder, the same shape as the
+        # antigravity block above.
+        codebuddy_cline_vars = (
+            ("codebuddy_cn_oauth_client_id",
+             "CODEBUDDY_CN_OAUTH_CLIENT_ID",
+             "cb-cn-client-id-5f3c9a"),
+            ("codebuddy_cn_oauth_client_secret",
+             "CODEBUDDY_CN_OAUTH_CLIENT_SECRET",
+             "cb-cn-secret-9d1e7b4a2f"),
+            ("codebuddy_intl_oauth_client_id",
+             "CODEBUDDY_INTL_OAUTH_CLIENT_ID",
+             "cb-intl-client-id-71ab08"),
+            ("codebuddy_intl_oauth_client_secret",
+             "CODEBUDDY_INTL_OAUTH_CLIENT_SECRET",
+             "cb-intl-secret-3c6e19d0a8"),
+            ("cline_oauth_client_id",
+             "CLINE_OAUTH_CLIENT_ID",
+             "cline-client-id-2b7f4e"),
+            ("cline_oauth_client_secret",
+             "CLINE_OAUTH_CLIENT_SECRET",
+             "cline-secret-8a1c35b9d0"),
+        )
+
+        def start_codebuddy_cline(option, value):
+            captured = os.path.join(tmp, "procd_codebuddy_cline.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_codebuddy_cline.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name, value in codebuddy_cline_vars:
+            # A value an operator would actually paste: a provider-issued
+            # client id or client secret.
+            r = start_codebuddy_cline(option, value)
+            case("%s becomes %s" % (option, env_name),
+                 ("env %s=%s" % (env_name, value)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default: empty exports nothing. The gateway takes the
+            # packaged app while the variable is absent, so the export keeps
+            # the two states distinct — a deliberately blanked option keeps
+            # the packaged app exactly as an absent option does.
+            r = start_codebuddy_cline(option, "")
+            case("empty %s exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("empty %s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The bound: 256 bytes is longer than any app credential, so a
+            # longer value is a pasted blob, refused whole and logged naming
+            # the option instead of reaching the token exchange.
+            open(logger_file, "w").close()
+            r = start_codebuddy_cline(option, "x" * 257)
+            case("a %s longer than 256 bytes exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("a long %s is logged and does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == ""
+                 and "is longer than 256 bytes" in open(logger_file).read(),
+                 "exit %d, stderr %r, logger %r"
+                 % (r.returncode, r.stderr[-200:],
+                    open(logger_file).read()[-200:]))
+
         # 9g. the Cloudflare account id reaches procd as
         # CLOUDFLARE_ACCOUNT_ID, and only for the spelling Cloudflare's own
         # API takes: 32 hex characters. The gateway substitutes the value

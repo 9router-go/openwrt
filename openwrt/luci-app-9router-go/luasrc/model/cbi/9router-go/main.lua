@@ -1110,5 +1110,51 @@ o.default = "1"
 o = s:option(Flag, "injection_guard", translate("Prompt injection guard"),
 	translate("Screen documents the dashboard retrieves, tool results and chat histories for instructions that steer the model. Checked (the default) is armed; unchecking it exports INJECTION_GUARD_DISABLED and is a deliberate fail-open."))
 o.default = "1"
+-- A password field submits empty unless it is typed into, and the base
+-- write stores the submission: an untouched Save would blank the stored
+-- secret and hand the next start the packaged app over a deliberate one.
+-- Replacing the secret stays possible — typing a value overwrites — so the
+-- guard is only the empty submission, the same one the generated secrets
+-- above carry.
+local function secret_o(option, label, description)
+	local o = s:option(Value, option, translate(label), translate(description))
+	o.datatype = "string"
+	o.password = true
+	o.placeholder = translate("kept from install")
+	o.write = function(self, section, value)
+		local submitted = value
+		if submitted == nil then
+			submitted = self:formvalue(section)
+		end
+		if submitted ~= nil and submitted ~= "" then
+			Value.write(self, section, submitted)
+		end
+	end
+	return o
+end
+-- The CodeBuddy (CN and INTL) and Cline OAuth app override pairs. The
+-- gateway reads each with envOr (providers/oauth.go) and keeps the app it
+-- ships with while the value is empty or absent, so empty (the default)
+-- exports nothing. Set a pair to point that provider's token exchange at an
+-- OAuth app you control; the init refuses anything past 256 bytes. Each
+-- client id names the app; each secret is the credential.
+o = s:option(Value, "codebuddy_cn_oauth_client_id", translate("CodeBuddy CN OAuth client id"),
+	translate("OAuth client id for codebuddy-cn. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.placeholder = translate("kept from install")
+secret_o("codebuddy_cn_oauth_client_secret", "CodeBuddy CN OAuth client secret",
+	"OAuth client secret for codebuddy-cn. Empty keeps the app the gateway ships with.")
+o = s:option(Value, "codebuddy_intl_oauth_client_id", translate("CodeBuddy INTL OAuth client id"),
+	translate("OAuth client id for codebuddy-intl. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.placeholder = translate("kept from install")
+secret_o("codebuddy_intl_oauth_client_secret", "CodeBuddy INTL OAuth client secret",
+	"OAuth client secret for codebuddy-intl. Empty keeps the app the gateway ships with.")
+o = s:option(Value, "cline_oauth_client_id", translate("Cline OAuth client id"),
+	translate("OAuth client id for cline. Empty keeps the app the gateway ships with."))
+o.datatype = "string"
+o.placeholder = translate("kept from install")
+secret_o("cline_oauth_client_secret", "Cline OAuth client secret",
+	"OAuth client secret for cline. Empty keeps the app the gateway ships with.")
 
 return m
