@@ -3899,6 +3899,64 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+        # 9f. the jailbreak importer's private-network switch reaches procd as
+        # JAILBREAK_IMPORT_ALLOW_PRIVATE, and only when the operator asks for
+        # it. The gateway compares the variable against the exact "1"
+        # (jailbreak_import.go:84), so the export is the literal 1 and the
+        # default is off: no export leaves every import from a private
+        # address refused, which is what stops a jailbreak repository URL
+        # from resolving against the router's own LAN — an SSRF surface the
+        # dashboard hands to any authenticated admin. Self-contained
+        # recorder, the same shape as the plain-HTTP block above.
+
+        def start_jailbreak(value):
+            captured = os.path.join(tmp, "procd_jailbreak.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_jailbreak_import_allow_private=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_jailbreak.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_jailbreak("1")
+        case("jailbreak_import_allow_private 1 becomes "
+             "JAILBREAK_IMPORT_ALLOW_PRIVATE=1",
+             "env JAILBREAK_IMPORT_ALLOW_PRIVATE=1" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("jailbreak_import_allow_private 1 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default and every other spelling export nothing: the gateway
+        # compares against the exact "1", so anything else leaves the
+        # private-network refusal in place. The read is an arithmetic
+        # compare, so this is the same guard every boolean option in the
+        # file carries: a present-but-empty option is a value, not an
+        # absent one, and an empty operand is an error in ash ("bad
+        # number") that takes the branch on the error status instead of
+        # on a value.
+        for flag in ("0", "", "true", "yes", "on", "1 "):
+            r = start_jailbreak(flag)
+            case("jailbreak_import_allow_private %r exports nothing" % flag,
+                 "JAILBREAK_IMPORT_ALLOW_PRIVATE" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("jailbreak_import_allow_private %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
