@@ -3592,6 +3592,75 @@ def main():
                  "exit %d, stderr %r, logger %r"
                  % (r.returncode, r.stderr[-200:],
                     open(logger_file).read()[-200:]))
+        # 9d. the two GitHub mirrors for the jailbreak importer reach procd as
+        # GITHUB_API_MIRROR / GITHUB_RAW_MIRROR. The gateway reads both as the
+        # base URL in front of api.github.com and raw.githubusercontent.com
+        # (jailbreak_import.go), defaulting to GitHub, so empty leaves those
+        # hosts in place and the export is opt-in. A mirror base is a URL, not
+        # necessarily an origin — a gh-proxy base carries the upstream path
+        # after the host — so the guard is the scheme plus a length bound.
+        # Self-contained recorder, the same shape as the plain-HTTP block
+        # above.
+        mirror_vars = (
+            ("github_api_mirror", "GITHUB_API_MIRROR"),
+            ("github_raw_mirror", "GITHUB_RAW_MIRROR"),
+        )
+
+        def start_mirror(option, value):
+            captured = os.path.join(tmp, "procd_mirror.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_mirror.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in mirror_vars:
+            for good in ("https://mirror.example.com",
+                         "http://mirror.lan:8080",
+                         "https://ghproxy.net/https://github.com"):
+                r = start_mirror(option, good)
+                case("%s %s becomes %s" % (option, good, env_name),
+                     ("env %s=%s" % (env_name, good)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %s does not abort start" % (option, good),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # Empty is the default and keeps GitHub itself in front of the
+            # importer, and a value without an http(s) scheme or past the
+            # length bound exports nothing rather than a base the gateway's
+            # next hop cannot use.
+            r = start_mirror(option, "")
+            case("an empty %s exports nothing" % option,
+                 env_name not in r.procd and r.returncode == 0,
+                 "procd params: %r" % (r.procd,))
+            for bad in ("mirror.example.com", "ftp://mirror.example.com",
+                        "HTTPS://mirror.example.com",
+                        "https://" + "a" * 600):
+                r = start_mirror(option, bad)
+                case("%s %r exports nothing"
+                     % (option, bad[:40] + ("..." if len(bad) > 40 else "")),
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %r leaves stderr clean"
+                     % (option, bad[:40] + ("..." if len(bad) > 40 else "")),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

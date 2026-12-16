@@ -243,7 +243,7 @@ start_service() {
 	# decides what the gateway sees.
 	local max_json_body_mb
 	local api_key_secret machine_id_salt
-	local base_url base_host
+	local base_url base_host github_api_mirror github_raw_mirror
 	local db_path
 
 	config_load "$NAME"
@@ -523,6 +523,45 @@ start_service() {
 				;;
 			*)
 				logger -t "$NAME" "base_url '$base_url' is not an http(s) origin, exporting nothing"
+				;;
+		esac
+	fi
+	# Two mirror base URLs for the jailbreak importer's GitHub reads. The
+	# gateway reads GITHUB_API_MIRROR / GITHUB_RAW_MIRROR as the base in front
+	# of api.github.com and raw.githubusercontent.com (jailbreak_import.go),
+	# defaulting to GitHub itself, so empty leaves those hosts in place and the
+	# export is opt-in. A mirror base is a URL, not an origin — a gh-proxy base
+	# carries the upstream path behind its host, which the host charset the
+	# base_url guard above carries would refuse — so the guard is the scheme
+	# plus a length bound: the two things that decide whether the gateway's
+	# next hop has a base it can append a path to at all.
+	config_get github_api_mirror main github_api_mirror ''
+	if [ -n "$github_api_mirror" ]; then
+		case "$github_api_mirror" in
+			http://*|https://*)
+				if [ "${#github_api_mirror}" -gt 512 ]; then
+					logger -t "$NAME" "github_api_mirror '$github_api_mirror' is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env GITHUB_API_MIRROR="$github_api_mirror"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "github_api_mirror '$github_api_mirror' is not an http(s) mirror URL, exporting nothing"
+				;;
+		esac
+	fi
+	config_get github_raw_mirror main github_raw_mirror ''
+	if [ -n "$github_raw_mirror" ]; then
+		case "$github_raw_mirror" in
+			http://*|https://*)
+				if [ "${#github_raw_mirror}" -gt 512 ]; then
+					logger -t "$NAME" "github_raw_mirror '$github_raw_mirror' is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env GITHUB_RAW_MIRROR="$github_raw_mirror"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "github_raw_mirror '$github_raw_mirror' is not an http(s) mirror URL, exporting nothing"
 				;;
 		esac
 	fi

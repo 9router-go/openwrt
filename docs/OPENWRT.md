@@ -235,6 +235,9 @@ uci set 9router-go.main.initial_password='…'  # first dashboard login, empty =
 uci set 9router-go.main.gemini_web_plain_http='0'
 uci set 9router-go.main.deepseek_web_plain_http='0'
 uci set 9router-go.main.grok_web_plain_http='0'
+# only an http(s) URL up to 512 bytes is exported; empty (default) keeps GitHub in place (see GitHub mirrors)
+uci set 9router-go.main.github_api_mirror=''
+uci set 9router-go.main.github_raw_mirror=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -656,6 +659,30 @@ fail-open, not a hardening — the request leaves the box without the browser
 imitation — so each flag stays off until the operator's own provider forces
 the choice. The three are independent: one executor's flag has no effect on
 the other two.
+
+## GitHub mirrors (jailbreak import)
+
+```sh
+uci set 9router-go.main.github_api_mirror=''      # empty keeps api.github.com
+uci set 9router-go.main.github_raw_mirror=''      # empty keeps raw.githubusercontent.com
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The dashboard's jailbreak importer reads jailbreak prompts from GitHub. The
+gateway reads `GITHUB_API_MIRROR` and `GITHUB_RAW_MIRROR` as the base URLs in
+front of `api.github.com` and `raw.githubusercontent.com`
+(`internal/handlers/dashboard/jailbreak_import.go`), defaulting to GitHub, so
+both options are opt-in: empty leaves GitHub itself in place.
+
+A mirror base is a URL, not necessarily an origin — a gh-proxy base carries
+the upstream path behind its host (`https://ghproxy.net/https://github.com`)
+— so a value is exported when it starts `http://` or `https://` and is at
+most 512 bytes. A value without that scheme, or past the bound, exports
+nothing and leaves a log line naming it, rather than reaching the gateway as
+a base whose next hop cannot be resolved. The two are independent: the API
+mirror serves the collection lookups, the raw mirror serves the prompt file
+fetches.
 
 ## External origin (SSO)
 
