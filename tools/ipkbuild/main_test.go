@@ -971,8 +971,8 @@ func formFields(cbi string) []string {
 // (healthcheck, backup, wrapper, postinst, prerm). Both parcels are readable
 // because control.tar.gz's postinst writes options the data side only reads.
 func uciReaders(data map[string][]byte, members []map[string][]byte) []string {
-	reInit := regexp.MustCompile(`config_get(?:_bool)?\s+\S+\s+\S+\s+([a-z_]+)`)
-	reUci := regexp.MustCompile(`uci\s+(?:-q\s+)?get\s+9router-go\.main\.([a-z_]+)`)
+	reInit := regexp.MustCompile(`config_get(?:_bool)?\s+\S+\s+\S+\s+([a-z0-9_]+)`)
+	reUci := regexp.MustCompile(`uci\s+(?:-q\s+)?get\s+9router-go\.main\.([a-z0-9_]+)`)
 	var names []string
 	for _, blob := range data {
 		for _, m := range append(reInit.FindAllStringSubmatch(string(blob), -1),
