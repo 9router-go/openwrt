@@ -116,10 +116,21 @@ IPK_OUT := dist/ipk$(if $(strip $(OPENWRT_VERSION)),/$(OPENWRT_VERSION))
 # on the asset name and several OpenWrt architectures share one binary
 # (aarch64_generic, aarch64_cortex-a53 and aarch64_cortex-a72 all name
 # linux-arm64). A local path already names the file, so it is passed through.
+# The right-hand side is cut at the FIRST '=', the split ipk-bins'
+# `${pair#*=}` and ipkbuild's `strings.Cut` make: splitting on every '='
+# (`$(word 2,$(subst =, ,…))`) answered with the segment between an entry's
+# first and second one, so `x86_64=dist=a/b` was judged by its `dist` and
+# rewritten to `dist/ipk-bin/dist` while the shell read the operator's whole
+# value. A suffix no release asset ever carries is a path spelling or one the
+# ipk-bins guard refuses, and neither is `dist/ipk-bin/`: both are handed on
+# whole, the way the operator typed them.
+ipk_arch_rhs = $(patsubst $(word 1,$(subst =, ,$(1)))=%,%,$(1))
+
 IPK_ARCH_ARGS = $(foreach p,$(IPK_ARCHES), \
-	$(if $(filter /% ./% dist/%,$(word 2,$(subst =, ,$(p)))), \
+	$(if $(or $(findstring =,$(call ipk_arch_rhs,$(p))), \
+			$(filter /% ./% dist/%,$(call ipk_arch_rhs,$(p)))), \
 		$(p), \
-		$(word 1,$(subst =, ,$(p)))=$(IPK_BIN_DIR)/$(word 2,$(subst =, ,$(p)))))
+		$(word 1,$(subst =, ,$(p)))=$(IPK_BIN_DIR)/$(call ipk_arch_rhs,$(p))))
 
 all: ipk
 
@@ -145,7 +156,7 @@ help:
 # `/*`, `dist/*` or `./*` — something the caller actually built.
 #
 # The RHS is cut at the FIRST '=' (`${pair#*=}`), the same split
-# IPK_ARCH_ARGS's `$(word …,$(subst =, ,…))` makes and the same one
+# IPK_ARCH_ARGS's `$(patsubst …=%,%,…)` cut above makes and the same one
 # tools/ipkbuild's `strings.Cut(v, "=")` makes. Cutting at the last '=' instead
 # (`##`) split a legal local path in half: `x86_64=dist/bin=a` answered the
 # guard with `a`, so a path the operator built was refused as an asset name

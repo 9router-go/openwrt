@@ -1749,6 +1749,75 @@ func TestReleaseAssetNamesDocumentsTheContract(t *testing.T) {
 	}
 }
 
+// TestIpkArchArgsReadsTheSameRightHandSideTheShellReads pins the split
+// IPK_ARCH_ARGS makes out of an IPK_ARCHES entry. `make -n ipk` prints the
+// `-arch` list tools/ipkbuild receives; ipk-bins reads the same entry's
+// right-hand side with `${pair#*=}` — the first '='. IPK_ARCH_ARGS once split
+// on every '=' (`$(word 2,$(subst =, ,…))`), which answered with the segment
+// between an entry's first and second one: `x86_64=dist=a/b` was judged by its
+// `dist` and handed to ipkbuild as `x86_64=dist/ipk-bin/dist` while the shell
+// read the operator's whole value and refused it. Both parsers have to read
+// the same value out of the same entry, so the dry run's -arch value carries
+// the entry's right-hand side whole unless it is a bare asset suffix — the one
+// shape the Makefile rewrites to the download cache.
+func TestIpkArchArgsReadsTheSameRightHandSideTheShellReads(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry string
+		want  string
+	}{
+		{"an equals-carrying path is handed on whole", "x86_64=dist=a/b", "x86_64=dist=a/b"},
+		{"a path under a valid prefix keeps its equals", "x86_64=dist/bin=a", "x86_64=dist/bin=a"},
+		{"an absolute path keeps its equals", "x86_64=/tmp/bin=v1", "x86_64=/tmp/bin=v1"},
+		{"a bare asset suffix is rewritten to the cache path", "x86_64=linux-amd64", "x86_64=dist/ipk-bin/linux-amd64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := makeDryRunArchArgs(t, tc.entry)
+			if len(args) != 1 {
+				t.Fatalf("make -n ipk IPK_ARCHES=%s hands %d -arch values (%v), want 1",
+					tc.entry, len(args), args)
+			}
+			if args[0] != tc.want {
+				t.Errorf("-arch value is %q, want %q: IPK_ARCH_ARGS and ipk-bins read "+
+					"different right-hand sides out of %q", args[0], tc.want, tc.entry)
+			}
+		})
+	}
+}
+
+// makeDryRunArchArgs copies the shipped Makefile into a temp tree and runs
+// `make -n ipk` there with one IPK_ARCHES entry, returning the -arch values the
+// dry run hands tools/ipkbuild. Only the recipes are printed, so the tree needs
+// neither the downloads nor the Go tree; the VERSION file travels along so the
+// run does not fall back to `git describe` on an untagged tree.
+func makeDryRunArchArgs(t *testing.T, entry string) []string {
+	t.Helper()
+	tree := t.TempDir()
+	body, err := os.ReadFile(makefilePath)
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "Makefile"), body, 0o644); err != nil {
+		t.Fatalf("write Makefile: %v", err)
+	}
+	if v, err := os.ReadFile(filepath.Join("..", "..", "VERSION")); err == nil {
+		if err := os.WriteFile(filepath.Join(tree, "VERSION"), v, 0o644); err != nil {
+			t.Fatalf("write VERSION: %v", err)
+		}
+	}
+	cmd := exec.Command("make", "-n", "ipk", "IPK_ARCHES="+entry)
+	cmd.Dir = tree
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make -n ipk IPK_ARCHES=%s: %v\n%s", entry, err, out)
+	}
+	var args []string
+	for _, m := range regexp.MustCompile(`-arch (\S+)`).FindAllStringSubmatch(string(out), -1) {
+		args = append(args, m[1])
+	}
+	return args
+}
+
 // The release probe is the one place a workflow calls the GitHub API itself
 // instead of through `gh`. An unauthenticated call is capped at 60 requests an
 // hour per runner IP, and that IP is shared behind a NAT: a 403 then fails the
