@@ -729,7 +729,12 @@ def main():
               "#!/bin/sh\n"
               'case "$1" in\n'
               '  list-installed) [ -f "$OPKG_INSTALLED" ] && cat "$OPKG_INSTALLED"; exit 0 ;;\n'
-              '  print-architecture) printf \'arch x86_64 1\\narch all 100\\n\'; exit 0 ;;\n'
+              # OPKG_ARCH_OUT is the stub's print-architecture answer, so a
+              # case can name a box whose opkg reports only `all`/`noarch`
+              # (or nothing) instead of the constant x86_64: detect_arch's
+              # fallback ends in `return 1` and do_add's refusal was
+              # unreachable while the answer could never come back empty.
+              '  print-architecture) printf \'%s\\n\' "${OPKG_ARCH_OUT-arch x86_64 1\narch all 100\n}"; exit 0 ;;\n'
               "esac\n"
               "exit 0\n")
         firewall_cfg = os.path.join(tmp, "firewall")
@@ -3829,6 +3834,35 @@ def main():
         case("an absent openwrt_release still falls back to opkg",
              "http://feed.invalid/x86_64" in conf,
              "conf %r" % (conf[:120],))
+        # 9b. The fallback ends in `return 1`, and do_add answers "cannot
+        # determine the OpenWrt architecture." The stub's answer was a
+        # constant, so x86_64 always won: a box with no openwrt_release and
+        # no real arch from opkg — the box that refusal was written for —
+        # was a state the suite could not build. OPKG_ARCH_OUT names it now.
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        skip_env = dict(env)
+        skip_env["OPKG_ARCH_OUT"] = "arch all 100\narch noarch 200\narch mvebu 7\n"
+        r = run([sh, feed_path, "add", "http://feed.invalid"], skip_env, cwd=tmp)
+        conf = open(feeds_conf).read() if os.path.exists(feeds_conf) else ""
+        case("the opkg fallback skips the all and noarch entries",
+             r.returncode == 0
+             and "src/gz 9router-go http://feed.invalid/mvebu" in conf
+             and "/all" not in conf and "/noarch" not in conf,
+             "rc %s, conf %r" % (r.returncode, conf[:120]))
+        if os.path.exists(feeds_conf):
+            os.remove(feeds_conf)
+        none_env = dict(env)
+        none_env["OPKG_ARCH_OUT"] = ""
+        r = run([sh, feed_path, "add", "http://feed.invalid"], none_env, cwd=tmp)
+        case("no arch from either source refuses and writes nothing",
+             r.returncode != 0
+             and "cannot determine the OpenWrt architecture." in r.stderr
+             and not os.path.exists(feeds_conf),
+             "rc: %s, stderr: %r, conf: %r" % (r.returncode, r.stderr[-200:],
+                                               os.path.exists(feeds_conf)))
+        # The base-charset block below measures against the conf left here.
+        run([sh, feed_path, "add", "http://feed.invalid"], env, cwd=tmp)
         # The base is written verbatim into a `src/gz name url` line, and
         # opkg parses that line by fields: a base carrying a space writes a
         # URL that ends at the space with the rest read as a comment, a base
