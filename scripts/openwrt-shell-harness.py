@@ -5617,6 +5617,93 @@ def main():
                      r.returncode, open(version_path).read(),
                      open(manifest_path).read(), (r.stderr or "")[-200:]))
 
+            # release.sh's has_pending_fragments counted any non-README name
+            # under .changes/*.md as pending — a directory or an unreadable
+            # file included — while the Go reader (internal/changelogfrag)
+            # folds only regular, readable, non-empty fragments and skips the
+            # rest. A .changes/2026-notes.md directory therefore planned a
+            # `make changelog-merge` that answered "no fragments to merge" and
+            # exited 1 after bump-version.sh had already rewritten VERSION and
+            # version.json: a half-bumped tree and a red release gate. The
+            # script cds to its own repository root, so it runs here in a temp
+            # git tree with a stubbed curl, exactly like the bump cases above.
+            release_git = shutil.which("git")
+            if not release_git:
+                print("SKIP: no git on PATH (release fragment cases)")
+            else:
+                release_src = os.path.join(scripts_dir, "release.sh")
+                release_tree = os.path.join(tmp, "release-tree")
+                os.makedirs(os.path.join(release_tree, "scripts"),
+                            exist_ok=True)
+                shutil.copy2(release_src, os.path.join(release_tree, "scripts",
+                                                       "release.sh"))
+                release_version = os.path.join(release_tree, "VERSION")
+                write(release_version, "1.9.18-exp.11\n", 0o644)
+                os.makedirs(os.path.join(release_tree, ".changes"),
+                            exist_ok=True)
+                write(os.path.join(release_tree, ".changes", "README.md"),
+                      "# fragments\n", 0o644)
+                run([release_git, "init", "-q", "-b", "main"],
+                    bump_env, cwd=release_tree)
+                release_bin = os.path.join(tmp, "bin-release")
+                os.makedirs(release_bin, exist_ok=True)
+                write(os.path.join(release_bin, "curl"),
+                      "#!/bin/sh\nexit 0\n", 0o755)
+                release_env = dict(bump_env)
+                release_env["PATH"] = release_bin + os.pathsep + \
+                    release_env["PATH"]
+                release_sh = os.path.join(release_tree, "scripts",
+                                          "release.sh")
+
+                def release_dry(version="1.9.19"):
+                    return run([bump_bin, release_sh, "--dry-run", version],
+                               release_env, cwd=tmp)
+
+                # The refusal: the directory is named, the run exits 1, and
+                # the version file is byte-identical afterwards.
+                notes_dir = os.path.join(release_tree, ".changes",
+                                         "2026-notes.md")
+                os.makedirs(notes_dir, exist_ok=True)
+                write(os.path.join(notes_dir, "notes.txt"), "scratch\n", 0o644)
+                r = release_dry()
+                case("release.sh refuses a .changes/ directory no reader can fold",
+                     r.returncode == 1
+                     and "2026-notes.md" in (r.stderr or "")
+                     and open(release_version).read() == "1.9.18-exp.11\n",
+                     "exit %d, stderr=%r" % (
+                         r.returncode, (r.stderr or "")[-300:]))
+                # The count still agrees the other way: a readable fragment
+                # plans the fold.
+                shutil.rmtree(notes_dir)
+                write(os.path.join(release_tree, ".changes", "999-a-fix.md"),
+                      "### a fix\n\n- a line\n", 0o644)
+                r = release_dry()
+                case("release.sh still plans a fold for a readable fragment",
+                     r.returncode == 0
+                     and "fold pending fragments" in (r.stdout or ""),
+                     "exit %d, stdout=%r" % (
+                         r.returncode, (r.stdout or "")[-300:]))
+                # A zero-byte fragment folds to nothing — the Go reader skips
+                # an empty body — so it must not plan a fold either.
+                os.remove(os.path.join(release_tree, ".changes",
+                                       "999-a-fix.md"))
+                write(os.path.join(release_tree, ".changes", "999-empty.md"),
+                      "", 0o644)
+                r = release_dry()
+                case("release.sh reports no pending fragments for an empty fragment",
+                     r.returncode == 0
+                     and "no pending fragments" in (r.stdout or ""),
+                     "exit %d, stdout=%r" % (
+                         r.returncode, (r.stdout or "")[-300:]))
+                os.remove(os.path.join(release_tree, ".changes",
+                                       "999-empty.md"))
+                r = release_dry()
+                case("release.sh reports no pending fragments for README only",
+                     r.returncode == 0
+                     and "no pending fragments" in (r.stdout or ""),
+                     "exit %d, stdout=%r" % (
+                         r.returncode, (r.stdout or "")[-300:]))
+
     # 11. the enabled gate returns 0 before the firewall reconcile, so a
         # disabled service still commits the 9router-go-allow-lan rule: it
         # survives every boot and only prerm or an explicit open_lan=0 start

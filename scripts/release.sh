@@ -112,11 +112,35 @@ if [[ "$VER" == *-* ]]; then
   CHANNEL="experimental"
 fi
 
+# A name under .changes/*.md the Go reader cannot fold — a directory, or a
+# file that cannot be read — used to plan a `make changelog-merge` that
+# answered "no fragments to merge" and exited 1 after bump-version.sh had
+# already rewritten VERSION and version.json. Refuse it by name instead, so
+# the tree is neither half-bumped nor released with an entry nothing folded.
+check_fragments() {
+  local f name
+  for f in .changes/*.md; do
+    [ -e "$f" ] || continue
+    name=$(basename "$f")
+    [ "$name" = "README.md" ] && continue
+    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+      echo "ERROR: .changes/$name is not a readable file:" >&2
+      echo "       the changelog reader cannot fold it; remove or rename the entry." >&2
+      exit 1
+    fi
+  done
+}
+check_fragments
+
 has_pending_fragments() {
   local f
   for f in .changes/*.md; do
     [ -e "$f" ] || return 1
-    [ "$(basename "$f")" != "README.md" ] && return 0
+    [ "$(basename "$f")" = "README.md" ] && continue
+    # Count only what the Go reader folds: a file whose body is not blank. A
+    # zero-byte or whitespace-only fragment folds to nothing, so it must not
+    # plan a fold.
+    grep -q '[^[:space:]]' "$f" && return 0
   done
   return 1
 }
