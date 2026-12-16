@@ -795,6 +795,62 @@ start_service() {
 			procd_set_param env ANTIGRAVITY_OAUTH_CLIENT_SECRET="$antigravity_oauth_client_secret"
 		fi
 	fi
+	# The three Azure OpenAI options. The gateway reads each from the
+	# environment (provider_azure.go) and applies its own fallback when a
+	# variable is unset — api.openai.com for the endpoint,
+	# 2024-10-01-preview for the api version, the model's own name for the
+	# deployment — so empty is the packaged state and exports nothing: a box
+	# with no Azure account keeps the gateway's defaults, which is what an
+	# unset variable already means to it.
+	config_get azure_endpoint main azure_endpoint ''
+	# An endpoint is a base URL the gateway builds
+	# <endpoint>/openai/deployments/<name> onto, so the scheme is required
+	# and the byte set is a URL's: letters, digits, the host's dots, dashes
+	# and colons, and the '/' an API-management gateway prefixes. A
+	# scheme-less value, a scheme with no host, whitespace, a query string's
+	# '?' or a '#' is refused and logged rather than built into a request
+	# URL nobody can call — the same guard shape base_url carries, one byte
+	# set wider for the path.
+	case "$azure_endpoint" in
+		http://|https://)
+			logger -t "$NAME" "azure_endpoint '$azure_endpoint' names no host, exporting nothing"
+			azure_endpoint='' ;;
+		http://*|https://*) ;;
+		'') ;;
+		*)
+			logger -t "$NAME" "azure_endpoint '$azure_endpoint' is not an http(s) URL, exporting nothing"
+			azure_endpoint='' ;;
+	esac
+	case "$azure_endpoint" in
+		*[!0-9A-Za-z.:/-]*)
+			logger -t "$NAME" "azure_endpoint '$azure_endpoint' carries a byte a URL may not, exporting nothing"
+			azure_endpoint='' ;;
+	esac
+	if [ -n "$azure_endpoint" ]; then
+		procd_set_param env AZURE_ENDPOINT="$azure_endpoint"
+	fi
+	# The api version goes into the request's query string and the
+	# deployment into its path segment, so a value wider than a real one is
+	# a copy-paste error that produces a URL nobody can call. 64 characters
+	# is Azure's own limit for a deployment name; the bound is applied
+	# before the export so the worst a too-long value can do is keep the
+	# gateway's own default and leave a line in the log naming it.
+	config_get azure_api_version main azure_api_version ''
+	if [ -n "$azure_api_version" ] && [ "${#azure_api_version}" -gt 64 ]; then
+		logger -t "$NAME" "azure_api_version '$azure_api_version' is longer than 64 characters, exporting nothing"
+		azure_api_version=''
+	fi
+	if [ -n "$azure_api_version" ]; then
+		procd_set_param env AZURE_API_VERSION="$azure_api_version"
+	fi
+	config_get azure_deployment main azure_deployment ''
+	if [ -n "$azure_deployment" ] && [ "${#azure_deployment}" -gt 64 ]; then
+		logger -t "$NAME" "azure_deployment '$azure_deployment' is longer than 64 characters, exporting nothing"
+		azure_deployment=''
+	fi
+	if [ -n "$azure_deployment" ]; then
+		procd_set_param env AZURE_DEPLOYMENT="$azure_deployment"
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
