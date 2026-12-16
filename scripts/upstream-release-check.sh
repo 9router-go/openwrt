@@ -14,9 +14,10 @@ set -euo pipefail
 # exists because upstream publishes several `-exp.N` builds a week.
 #
 # Before filing, the release's `linux-amd64` and `linux-arm64` assets are read
-# by range request and checked for the ELF magic and EI_CLASS=2: upstream
-# announces a release before every asset has finished uploading, and an issue
-# naming a version `make ipk-bins` cannot fetch is worse than none.
+# by range request and checked for the ELF magic, EI_CLASS=2 and e_machine
+# (62 for linux-amd64, 183 for linux-arm64): upstream announces a release
+# before every asset has finished uploading, and an issue naming a version
+# `make ipk-bins` cannot fetch is worse than none.
 #
 # Usage: bash scripts/upstream-release-check.sh [--dry-run] [--upstream OWNER/REPO]
 #                                               [--tag TAG] [--tag-exp TAG]
@@ -142,9 +143,13 @@ is_newer() {
 	[ "$(printf '%s\n%s\n' "$ours" "$cand" | sort -V | tail -1)" = "$cand" ]
 }
 
-# assets_ok VERSION verifies both binaries are present and are 64-bit ELF.
+# assets_ok VERSION verifies both binaries are present, are 64-bit ELF and are
+# built for the machine their name claims. The machine half is what keeps the
+# tracker honest: tools/ipkbuild reads e_machine for the same reason
+# (validateBinaryForArch), and a ppc64 or riscv64 asset standing in for
+# linux-amd64 downloads cleanly and still fails `make ipk-bins`.
 assets_ok() {
-	local version="$1" json tmp name url magic class
+	local version="$1" json tmp name url magic class machine want_machine lo hi
 	json="$(gh api "repos/$UPSTREAM_REPO/releases/tags/v$version")" || {
 		echo "  v$version: release not readable"
 		return 1
@@ -158,7 +163,10 @@ assets_ok() {
 			rm -f "$tmp"
 			return 1
 		fi
-		if ! curl -fsSL -r 0-4 -o "$tmp" "$url"; then
+		# Twenty bytes, not five: e_ident is 16, e_type sits at 16 and
+		# e_machine at 18, and the machine pair is what the class check
+		# never looks at.
+		if ! curl -fsSL -r 0-19 -o "$tmp" "$url"; then
 			echo "  v$version: could not read the first bytes of $name"
 			rm -f "$tmp"
 			return 1
@@ -167,6 +175,26 @@ assets_ok() {
 		class="$(od -An -tu1 -j4 -N1 "$tmp" | tr -d ' \n')"
 		if [ "$magic" != "7f454c46" ] || [ "$class" != "2" ]; then
 			echo "  v$version: $name is not a 64-bit ELF (magic $magic, class $class)"
+			rm -f "$tmp"
+			return 1
+		fi
+		lo="$(od -An -tu1 -j18 -N1 "$tmp" | tr -d ' \n')"
+		hi="$(od -An -tu1 -j19 -N1 "$tmp" | tr -d ' \n')"
+		if [ -z "$lo" ] || [ -z "$hi" ]; then
+			echo "  v$version: $name is shorter than the 20-byte ELF header"
+			rm -f "$tmp"
+			return 1
+		fi
+		machine=$((lo + hi * 256))
+		# A name added to the loop above without an arm here leaves
+		# want_machine empty and the comparison below rejects it: an asset
+		# with no stated machine defers the channel instead of passing.
+		case "$name" in
+		9router-go-linux-amd64) want_machine=62 ;;  # EM_X86_64
+		9router-go-linux-arm64) want_machine=183 ;; # EM_AARCH64
+		esac
+		if [ "$machine" != "$want_machine" ]; then
+			echo "  v$version: $name is a 64-bit ELF for machine $machine, but $name must be machine $want_machine"
 			rm -f "$tmp"
 			return 1
 		fi
@@ -279,9 +307,10 @@ experimental. Releasing replaces \`VERSION\`; a stable release also replaces
 \`version.json\`.
 
 A release is listed only after \`9router-go-linux-amd64\` and
-\`9router-go-linux-arm64\` were fetched and confirmed 64-bit ELF, so
-\`make ipk-bins\` can download both; one marked "(assets pending)" is a
-release upstream has announced whose binaries are still uploading.
+\`9router-go-linux-arm64\` were fetched and confirmed 64-bit ELF executables
+for their own machine, so \`make ipk-bins\` can download and run both; one
+marked "(assets pending)" is a release upstream has announced whose
+binaries are still uploading.
 
 Releases: https://github.com/$UPSTREAM_REPO/releases
 
