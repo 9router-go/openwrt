@@ -261,6 +261,33 @@ func TestRepoFragmentsAreNotDuplicated(t *testing.T) {
 	}
 }
 
+// A tree carrying both a duplicated body and a duplicated number used to
+// report only the body collision: the loop returned on the first duplicate,
+// so the operator renamed one file, re-ran the release and met the second
+// collision at the tag step. One pass has to report both, each naming its
+// files, so the whole fix is visible before anything is merged.
+func TestABodyCollisionDoesNotHideTheNumberCollision(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		".changes/100-a.md": "### entry a",
+		".changes/100-b.md": "### entry b",
+		".changes/200-a.md": "### entry a",
+	})
+
+	errs := duplicateFragmentErrors(root)
+
+	if len(errs) != 2 {
+		t.Fatalf("duplicateFragmentErrors = %v, want the body collision and the number collision", errs)
+	}
+	joined := errs[0].Error() + errs[1].Error()
+	bodyOK := strings.Contains(joined, "carry the same entry") &&
+		strings.Contains(joined, "100-a.md") && strings.Contains(joined, "200-a.md")
+	numberOK := strings.Contains(joined, "number 100") &&
+		strings.Contains(joined, "100-a.md") && strings.Contains(joined, "100-b.md")
+	if !bodyOK || !numberOK {
+		t.Errorf("collision report is incomplete: %v", errs)
+	}
+}
+
 // The body-only check accepted two fragments for one PR number whenever their
 // text differed, and the rendered changelog then showed two unrelated entries
 // attributed to a single PR. A fixture pair with distinct bodies is the case

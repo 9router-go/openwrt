@@ -159,6 +159,7 @@ func duplicateFragmentErrors(root string) []error {
 
 	bodies := make(map[string]string)
 	numbers := make(map[string][]string)
+	var errs []error
 	for _, e := range entries {
 		if !isFragment(e) {
 			continue
@@ -172,12 +173,17 @@ func duplicateFragmentErrors(root string) []error {
 			continue
 		}
 		if first, ok := bodies[body]; ok {
-			return []error{fmt.Errorf(
+			// Collect the collision and keep scanning rather than returning:
+			// a tree can collide on both kinds at once, and an operator who
+			// fixes only the one that was reported meets the second at the
+			// tag step, after the version was already bumped.
+			errs = append(errs, fmt.Errorf(
 				"duplicate changelog fragment: %s and %s carry the same entry.\n"+
 					"Keep the one named after its own PR number and delete the other.",
-				first, e.Name())}
+				first, e.Name()))
+		} else {
+			bodies[body] = e.Name()
 		}
-		bodies[body] = e.Name()
 		numbers[fragmentNumber(e.Name())] = append(numbers[fragmentNumber(e.Name())], e.Name())
 	}
 
@@ -189,7 +195,6 @@ func duplicateFragmentErrors(root string) []error {
 		ordered = append(ordered, n)
 	}
 	sort.Strings(ordered)
-	var errs []error
 	for _, n := range ordered {
 		if len(numbers[n]) > 1 {
 			errs = append(errs, fmt.Errorf(
