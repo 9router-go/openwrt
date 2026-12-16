@@ -6031,7 +6031,27 @@ def main():
                                             'exec_record "$runtime" "$@"')
         wrapper_text = wrapper_text.replace('exec "$PKG_BIN" "$@"',
                                             'exec_record "$PKG_BIN" "$@"')
+        # Real uci writes the failed lookup to stderr ("uci: Entry not found"),
+        # and a launcher that reads the option without 2>/dev/null carries that
+        # line into logd as a service error on every CLI call. The shared stub
+        # answers a failed get in silence, which would let that read look
+        # clean, so this section runs the launcher against a stub that restores
+        # the diagnostic: it delegates the lookup to the shared stub and adds
+        # the stderr line real uci prints when the lookup fails.
+        wr_uci = os.path.join(wr_dir, "uci-noisy")
+        # One %s in the format string, the stub path: the %s of the launcher's
+        # own printf must go through literally.
+        write(wr_uci,
+              "#!/bin/sh\n"
+              "out=\"$('%s' \"$@\")\" || { printf 'uci: Entry not found\\n' >&2; exit 1; }\n"
+              "[ -n \"$out\" ] && printf '%%s\\n' \"$out\"\n"
+              "exit 0\n" % sh_path(uci), 0o755)
         wrapper_path = os.path.join(wr_dir, "9router-go.wrapper")
+        # retarget rewrites the launcher's `uci`/`wget` call sites at the stubs
+        # by path, so the swap above only lands once retarget has run: point
+        # the launcher's uci at the noisy stub before the file is written.
+        wrapper_text = retarget(wrapper_text)
+        wrapper_text = wrapper_text.replace(sh_path(uci), sh_path(wr_uci))
         write(wrapper_path,
               "#!/bin/sh\n"
               "exec_record() {\n"
@@ -6040,7 +6060,7 @@ def main():
               + sh_path(exec_log) + "\n"
               "    exit 0\n"
               "}\n"
-              + retarget(wrapper_text), 0o755)
+              + wrapper_text, 0o755)
 
         def wr_run(extra_env):
             open(exec_log, "w").close()
@@ -6076,17 +6096,21 @@ def main():
              "exec: %r" % (wr_exec(),))
         # DATA_DIR answers /opt/9router when the option is absent: the empty uci
         # database is the absent option, which is the only way to reach the
-        # fallback with the stub uci present.
+        # fallback with the stub uci present. Against the stub that prints what
+        # real uci prints, that same run also proves the launcher does not leak
+        # uci's "Entry not found" line into stderr on a box with no config.
         empty_db = os.path.join(wr_dir, "empty-uci.db")
-        write(empty_db, "", 0o644)
         open(exec_log, "w").close()
         wr_env = dict(env)
         wr_env.pop("DATA_DIR", None)
         wr_env["UCI_DB"] = sh_path(empty_db)
-        run([sh, wrapper_path, "version"], wr_env, cwd=wr_dir)
+        r = run([sh, wrapper_path, "version"], wr_env, cwd=wr_dir)
         case("an absent data_dir falls back to /opt/9router",
              wr_exec()[0] == wr_pkgbin and wr_exec()[1] == "/opt/9router",
              "exec: %r" % (wr_exec(),))
+        case("a launcher run with no config leaves stderr clean",
+             r.stderr.strip() == "",
+             "stderr: %r" % (r.stderr[-200:],))
         # The pidfile write exists for the init script's service run: a CLI
         # invocation with the variable unset must not create one.
         if os.path.exists(wr_pidfile):

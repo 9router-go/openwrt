@@ -19,7 +19,7 @@ PKG_BIN=/usr/libexec/9router-go/9router-go
 
 if [ -z "$DATA_DIR" ]; then
 	if command -v uci >/dev/null 2>&1; then
-		DATA_DIR=$(uci -q get 9router-go.main.data_dir)
+		DATA_DIR=$(uci -q get 9router-go.main.data_dir 2>/dev/null)
 	fi
 	DATA_DIR=${DATA_DIR:-/opt/9router}
 	export DATA_DIR
