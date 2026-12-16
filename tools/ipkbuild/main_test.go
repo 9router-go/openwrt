@@ -3304,13 +3304,17 @@ func copyTree(src, dst string) error {
 }
 
 // TestVersionPlaceholderIsSubstitutedInEveryControlMember pins the placeholder
-// across both control archives. withVersion used to cover the main package's
-// postinst alone, so a prerm or the LuCI postinst that wanted the version would
-// ship the literal token — and a leaked placeholder is what AGENTS.md's landmine
-// table names, because nothing downstream fails on it. The packaging tree is
-// copied to a temp dir and the placeholder is appended to both scripts, which
-// is the shape a future edit would produce; the table then reads every control
-// member of both packages.
+// across both control archives and, one archive wider, across both data
+// archives. withVersion used to cover the main package's postinst alone, so a
+// prerm or the LuCI postinst that wanted the version would ship the literal
+// token — and a leaked placeholder is what AGENTS.md's landmine table names,
+// because nothing downstream fails on it. The packaging tree is copied to a
+// temp dir and the placeholder is appended to both control scripts, which is
+// the shape a future edit would produce; the table then reads every control
+// and data member of both packages. The data half is the ratchet: withVersion
+// is deliberately control-only, so a data member that ever names the
+// placeholder (a helper script, a LuCI template) ships the token verbatim
+// until the substitution is extended there.
 func TestVersionPlaceholderIsSubstitutedInEveryControlMember(t *testing.T) {
 	staged := t.TempDir()
 	if err := copyTree(assetsDir(t), staged); err != nil {
@@ -3354,6 +3358,15 @@ func TestVersionPlaceholderIsSubstitutedInEveryControlMember(t *testing.T) {
 			for name, body := range control {
 				if bytes.Contains(body, []byte("@VERSION@")) {
 					t.Errorf("%s's control member %s still carries the @VERSION@ placeholder", c.pkg, name)
+				}
+			}
+			data := untarGz(t, members[2]["data.tar.gz"])
+			if len(data) == 0 {
+				t.Fatalf("%s ships no data.tar.gz members", c.ipk)
+			}
+			for name, body := range data {
+				if bytes.Contains(body, []byte("@VERSION@")) {
+					t.Errorf("%s's data member %s still carries the @VERSION@ placeholder", c.pkg, name)
 				}
 			}
 			// The member the placeholder was appended to is also the one that
