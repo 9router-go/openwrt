@@ -772,7 +772,10 @@ def main():
             "procd_open_instance() { :; }\n"
             "procd_close_instance() { :; }\n"
             "procd_set_param() { printf '%s\\n' \"$*\" >> \"${PROCD_LOG:-/dev/null}\"; }\n"
-            "procd_add_reload_trigger() { :; }\n"
+            # Recorded rather than answered with a no-op: the call is what
+            # makes `uci commit 9router-go && reload_config` reload the service
+            # on 21.02+, and a no-op let a deleted call ship green.
+            "procd_add_reload_trigger() { printf '%s\\n' \"$*\" >> \"${TRIGGER_LOG:-/dev/null}\"; }\n"
             "logger() { :; }\n"
             "config_load() {\n"
             # `set` lists the injected CFG_* values as single-quoted literals,
@@ -1931,6 +1934,30 @@ def main():
         case("status stays declared for the releases without the hook",
              extra and "status" in extra.group(1).split(),
              "EXTRA_COMMANDS: %r" % (extra.group(1) if extra else None,))
+
+        # 7j. procd_add_reload_trigger is the call that makes
+        # `uci commit 9router-go && reload_config` restart the service on
+        # 21.02+, and the prelude used to answer it with a no-op: deleting the
+        # line changed shipped behaviour (a port change needs a manual
+        # restart) while every case stayed green, because the string appeared
+        # once in the whole file - inside the stub itself. The stub records its
+        # arguments now, and the case dispatches the shipped function the way
+        # rc.common reaches it on a reload.
+        trigger_log = os.path.join(tmp, "reload-triggers.log")
+        open(trigger_log, "w").close()
+        trigger_env = dict(env)
+        trigger_env["TRIGGER_LOG"] = trigger_log
+        # service_triggers is the last function in the script, so `body` stops
+        # before it: splice the remainder back in rather than re-stating it.
+        path = os.path.join(tmp, "triggers.sh")
+        write(path, prelude + _injected("20130", 1) + retarget(body)
+              + "service_triggers()" + init_text.split("service_triggers()", 1)[1]
+              + '\nservice_triggers\n')
+        r = run([sh, path], trigger_env, cwd=tmp)
+        triggered = open(trigger_log).read().split()
+        case("service_triggers registers a reload trigger for 9router-go",
+             r.returncode == 0 and triggered == ["9router-go"],
+             "exit %d, triggers: %r" % (r.returncode, triggered))
 
         # Both answers come from the process table, through both entry points a
         # real rc.common can take, so the verdict the healthcheck reads is the
