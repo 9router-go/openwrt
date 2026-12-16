@@ -3163,6 +3163,36 @@ def main():
         )
         case("a second scheduled run in the same minute keeps one copy",
              len(scheduled) == 1, "files: %r" % (scheduled,))
+        # 8j. do_list is the only verb in the helper with no harness case: the
+        # block above drives save, scheduled, prune and restore, so a
+        # regression that breaks `list` — a missing BACKUP_DIR guard, an ls
+        # that fails under `set -e`, or the verb dropped from the dispatch —
+        # ships with every case green. The verb an operator reaches for first
+        # ("what backups do I have?") is the one nothing asserts.
+        # On a fresh install /etc/9router-go is not created until the first
+        # save, so BACKUP_DIR does not exist: `list` must print its no-backups
+        # line and exit 0 rather than an ls error under set -e. Its own state
+        # directory, retargeted to a path that was never written to.
+        empty_state = os.path.join(tmp, "state-empty")
+        bk_empty = os.path.join(tmp, "9router-go-backup-empty")
+        write(bk_empty,
+              retarget_helper(open(os.path.join(src, "9router-go-backup")).read()
+                              ).replace(sh_path(state_dir), sh_path(empty_state)))
+        r = run([sh, bk_empty, "list"], helper_env, cwd=tmp)
+        case("list on an empty state prints the no-backups line and exits 0",
+             r.returncode == 0
+             and "no backups in" in r.stdout
+             and r.stderr.strip() == "",
+             "exit %d, stdout %r, stderr %r" % (r.returncode, r.stdout[-200:],
+                                                r.stderr[-200:]))
+        # The other direction: after a save, `list` names the file the copy
+        # wrote — the operator's answer to "restore from what?". The copy is
+        # made here rather than inherited, so the case asserts its own setup.
+        run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        r = run([sh, bk_path, "list"], helper_env, cwd=tmp)
+        case("list after a save names the file the copy wrote",
+             r.returncode == 0 and os.path.basename(out) in r.stdout,
+             "exit %d, stdout %r" % (r.returncode, r.stdout[-200:]))
         # 8e'. a copy that fails part-way must not leave a file at the final
         # name. do_scheduled names the target before the copy, so a straight
         # cp that dies on a full disk leaves data-<stamp>.sqlite as a 0-byte
