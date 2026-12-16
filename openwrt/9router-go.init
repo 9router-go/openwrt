@@ -447,6 +447,22 @@ local github_copilot_cli_version github_copilot_machine_id
 	case "$jailbreak_import_allow_private" in
 		''|*[!01]*) jailbreak_import_allow_private=0 ;;
 	esac
+	# The MITM root CA installer's kill switch. The gateway generates its
+	# MITM root CA either way (EnsureRootCA in mitm/cert.go) and skips only
+	# the system trust store step, which on Linux copies the certificate
+	# into /usr/local/share/ca-certificates and runs update-ca-certificates
+	# under sudo — neither the directory nor sudo exists on a router, so the
+	# install fails on every boot and prints a warning for a step that
+	# cannot succeed here. The gateway compares the variable against the
+	# exact "1" (cert.go:175), so the export below is the literal 1 and
+	# absent is on: no export is the state every box ships in. Same
+	# arithmetic guard as the booleans above: an empty or non-boolean read
+	# must be this option's default (on), not a shell error that happens to
+	# land on it.
+	config_get_bool no_install_ca main no_install_ca 0
+	case "$no_install_ca" in
+		''|*[!01]*) no_install_ca=0 ;;
+	esac
 	# The prompt-injection guard, the one option that ships on. The gateway
 	# reads it inverted (internal/app/params.go: NoInjectionGuard =
 	# INJECTION_GUARD_DISABLED == "true"), so the option is a flag for the
@@ -1239,6 +1255,20 @@ local github_copilot_cli_version github_copilot_machine_id
 		else
 			procd_set_param env QODER_TEAM_OAUTH_CLIENT_SECRET="$qoder_team_oauth_client_secret"
 		fi
+	fi
+	# The MITM root CA installer's kill switch. The gateway generates its
+	# MITM root CA either way and skips only the system trust store step
+	# (mitm/cert.go: installRootCA), which on Linux copies the certificate
+	# into /usr/local/share/ca-certificates/9router-mitm-root.crt and runs
+	# update-ca-certificates under sudo. OpenWrt has neither that directory
+	# nor sudo, so the install fails on every boot and prints a warning the
+	# operator cannot act on; only the exact "1" (cert.go:175) skips it, so
+	# every other spelling leaves the install in place. Setting the flag
+	# does not stop the gateway generating or saving the CA — it still signs
+	# the leaf certificates the MITM needs — it only stops the box trusting
+	# it system-wide.
+	if [ "$no_install_ca" -eq 1 ]; then
+		procd_set_param env NO_INSTALL_CA="1"
 	fi
 	# The two ZCode plan settings. The device-code OAuth flow reads
 	# ZCODE_OAUTH_ORIGIN as the base of the z.ai endpoints it calls

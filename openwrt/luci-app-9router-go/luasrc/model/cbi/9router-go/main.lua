@@ -1131,6 +1131,17 @@ o.write = function(self, section, value)
 		Value.write(self, section, submitted)
 	end
 end
+-- The MITM root CA installer's kill switch. The gateway generates its MITM
+-- root CA and saves it either way and skips only the system trust store step
+-- (cert.go installRootCA), which on Linux copies the certificate into
+-- /usr/local/share/ca-certificates and runs update-ca-certificates under
+-- sudo — neither exists on a router, so the install fails on every boot and
+-- prints a warning for a step that cannot succeed. Only the exact "1"
+-- exports NO_INSTALL_CA, so off (the default) changes nothing; setting it
+-- does not stop the gateway generating the CA, only where the box trusts it.
+o = s:option(Flag, "no_install_ca", translate("MITM CA: skip system install"),
+	translate("Do not install the gateway's MITM root CA into the system trust store. The gateway still generates and saves it; the install step (sudo cp into /usr/local/share/ca-certificates plus update-ca-certificates) fails on every OpenWrt boot anyway."))
+o.default = "0"
 
 -- The prompt-injection guard, the one flag that ships on. The gateway reads
 -- it inverted (internal/app/params.go: NoInjectionGuard =
