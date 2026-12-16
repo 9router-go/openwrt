@@ -4658,6 +4658,78 @@ def main():
                      "stored=%r error=%r uci=%r parse=%r" % (
                          f.get("STORED"), f.get("ERROR"), f.get("UCI"),
                          f.get("PARSE")))
+            # db_path is the same rule one consumer deeper: the init exports
+            # the stored path verbatim as DB_PATH, the gateway resolves it
+            # against its procd cwd (/) and postinst's keep_dirs follows only
+            # a /*/* spelling, so a relative value is stored, exported,
+            # resolved against / and left out of the keep set - the page
+            # shows a saved path nothing uses. The data_dir field above
+            # refuses the same spelling with the same shape; the empty
+            # submission still clears the option, which every reader maps
+            # to the packaged layout.
+            for spelling, expected in [
+                ("/mnt/sda1/9router/data.sqlite", "/mnt/sda1/9router/data.sqlite"),
+                ("/opt/9router/db/data.sqlite", "/opt/9router/db/data.sqlite"),
+                # the gateway resolves these relative to '/': the database
+                # lands at /data.sqlite, and keep_dirs' /*/* matcher leaves
+                # the keep pair at the default, so a settings flash
+                # discards the moved database
+                ("data.sqlite", None),
+                ("opt/9router/data.sqlite", None),
+                ("./data.sqlite", None),
+                # a leading or trailing space is a different file to every
+                # reader, and the gateway creates the directory it names
+                (" /mnt/sda1/data.sqlite", None),
+                ("/mnt/sda1/data.sqlite ", None),
+                ("/mnt/sda1/data .sqlite", None),
+                ("/mnt/sda1/data\tsqlite", None),
+                # the shell's own spelling, which no reader expands
+                ("~/data.sqlite", None),
+            ]:
+                f = cbi_round("db_path", spelling)
+                label = "luci db_path %r" % (spelling,)
+                if f.get("PARSE"):
+                    case(label, False, "the CBI tree does not parse: %s"
+                         % f["PARSE"])
+                elif expected is None:
+                    case(label, f.get("STORED") == "-" and
+                         f.get("ERROR") != "-",
+                         "stored=%r error=%r" % (f.get("STORED"),
+                                                 f.get("ERROR")))
+                else:
+                    case(label, f.get("STORED") == expected and
+                         f.get("ERROR") == "-" and f.get("UCI") == expected,
+                         "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                        f.get("ERROR"),
+                                                        f.get("UCI")))
+
+            # A refused submission must not disturb what is stored: a typo
+            # beside a good path cannot drop it silently, or the next Save
+            # moves the database back to the default.
+            f = cbi_round("db_path", "data.sqlite",
+                          uci="/mnt/sda1/9router/data.sqlite")
+            case("luci db_path keeps the stored path when the submission is "
+                 "refused",
+                 f.get("STORED") == "-" and f.get("ERROR") != "-"
+                 and f.get("UCI") == "/mnt/sda1/9router/data.sqlite",
+                 "stored=%r error=%r uci=%r" % (f.get("STORED"),
+                                                f.get("ERROR"),
+                                                f.get("UCI")))
+
+            # The empty submission is the runtime's spelling for the
+            # default, so the field has to be able to reach that state.
+            for label, kw in [
+                ("an empty submission", {}),
+                ("write with no value", {"dual": True}),
+            ]:
+                f = cbi_round("db_path", "",
+                              uci="/mnt/sda1/9router/data.sqlite", **kw)
+                case("luci db_path %s clears the stored option" % label,
+                     f.get("STORED") == "-" and f.get("ERROR") == "-"
+                     and f.get("UCI") == "-" and not f.get("PARSE"),
+                     "stored=%r error=%r uci=%r parse=%r" % (
+                         f.get("STORED"), f.get("ERROR"), f.get("UCI"),
+                         f.get("PARSE")))
             # 5h. the overview template's dashboard link has to name the
             # address the gateway is bound to, not the one the browser
             # happened to reach LuCI on: with host='127.0.0.1' (the

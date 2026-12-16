@@ -726,6 +726,58 @@ o = s:option(Value, "db_path", translate("Database file (DB_PATH)"),
 	translate("Absolute path of the SQLite database, for a USB mount. Leave empty for the default in the data directory. The directory holding it must be writable storage that sysupgrade keeps; postinst adds it to /etc/sysupgrade.conf."))
 o.datatype = "string"
 o.placeholder = "/mnt/sda1/9router/data.sqlite"
+o.rmempty = false
+
+-- Every consumer resolves this path verbatim: the init script exports the
+-- stored value as DB_PATH without touching it, the gateway resolves it
+-- against its procd cwd (/) and postinst's keep_dirs only follows a /*/*
+-- spelling, so a relative value is stored, exported, resolved against /
+-- and left out of the keep set — the page shows a saved path nothing
+-- uses. The data_dir field above refuses the same spelling with the same
+-- rule, and the empty submission still clears the option, which every
+-- reader maps to the packaged layout.
+local function parse_db_path(value)
+	if value == "" then
+		-- The default spelling, not a path: nothing is exported.
+		return ""
+	end
+	if not value:match("^/") or value:match("%s") then
+		return nil, translate("Database file must be an absolute path: ") .. value
+	end
+	return value
+end
+
+o.validate = function(self, value, section)
+	local normalized, refused = parse_db_path(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted == nil then
+		-- nothing was submitted at all, so the stored value stands
+		return
+	end
+	if submitted == "" then
+		-- An empty submission clears it: the init script reads an absent
+		-- option as "export nothing", so the field has to be able to
+		-- reach that state instead of storing a path the operator did
+		-- not ask for.
+		self:remove(section)
+		return
+	end
+	local normalized, refused = parse_db_path(submitted)
+	if refused or normalized == nil then
+		return
+	end
+	Value.write(self, section, normalized)
+end
 
 -- The session secret. postinst fills it once from /dev/urandom at install
 -- time and the gateway uses it to sign dashboard sessions; rotating it
