@@ -5747,6 +5747,56 @@ def main():
                  and "kiri: exec failed: /etc/init.d/9router-go status: not running"
                  in (r.stdout or ""),
                  "exit %d, stdout=%r" % (r.returncode, (r.stdout or "")[-400:]))
+
+            # The run's closing line said "FAILED: at least one release did
+            # not pass" and named nothing: with six releases in the default
+            # list the reader cannot tell which one failed without scrolling
+            # the whole log, while the harness and the VM suite both name
+            # their failures. The stub below runs a green release and a red
+            # one — the red is the service-status check on the 19.07.10
+            # container — so the summary must name 19.07.10, tally both
+            # releases one line each, and exit 1.
+            bindir4 = os.path.join(tmp, "bin-kiri-summary")
+            os.makedirs(bindir4, exist_ok=True)
+            kiri_sum_stub = os.path.join(bindir4, "kiri")
+            # $MARKER is the removed state: `opkg remove` creates it, which is
+            # how the stub tells the two identical `grep -c 9router-go-
+            # healthcheck` calls (one before removal, one after) apart.
+            kiri_sum_env = dict(os.environ)
+            kiri_sum_env["PATH"] = bindir4 + os.pathsep + kiri_sum_env["PATH"]
+            kiri_sum_env["MARKER"] = sh_path(
+                os.path.join(tmp, "kiri-removed"))
+            write(kiri_sum_stub,
+                  "#!/bin/sh\n"
+                  "case \"$*\" in\n"
+                  '  *"run -d --name"*)\n'
+                  '    rm -f "$MARKER" ;;\n'
+                  '  *"opkg remove"*)\n'
+                  '    : > "$MARKER" ;;\n'
+                  '  *"grep -c 9router-go-healthcheck"*)\n'
+                  '    if [ -f "$MARKER" ]; then echo 0; else echo 1; fi ;;\n'
+                  '  *"9router-kiri-19-07-10"*"/etc/init.d/9router-go status"*)\n'
+                  "    exit 1 ;;\n"
+                  '  *"opkg install"*) echo "Configuring 9router-go" ;;\n'
+                  '  *"DISTRIB_RELEASE"*) echo 18.06.9 ;;\n'
+                  '  *"9router-go-feed status"*) echo "not registered" ;;\n'
+                  '  *"/health"*)\n'
+                  '    [ -f "$MARKER" ] && exit 1 ;;\n'
+                  "esac\n"
+                  "exit 0\n", 0o755)
+            r = run([bash, kiri_script, "--ipk-dir", ipk_dir,
+                     "--versions", "18.06.9 19.07.10"],
+                    kiri_sum_env, cwd=tree)
+            case("the kiri summary names the release that failed",
+                 r.returncode == 1
+                 and "FAILED: 19.07.10" in (r.stderr or "")
+                 and "FAILED: 18.06.9" not in (r.stderr or "")
+                 and "at least one release did not pass" not in (r.stderr or "")
+                 and "  18.06.9    PASS" in (r.stdout or "")
+                 and "  19.07.10   FAIL" in (r.stdout or ""),
+                 "exit %d, stdout=%r, stderr=%r"
+                 % (r.returncode, (r.stdout or "")[-400:],
+                    (r.stderr or "")[-200:]))
         # 10. bump-version.sh must refuse a version that is not newer than
         # VERSION, and must not write anything before the manifest edit is
         # validated. It checked shape only and wrote VERSION first:

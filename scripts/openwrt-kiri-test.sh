@@ -29,7 +29,9 @@ IPK_DIR="dist/ipk/x86_64"
 VERSIONS="18.06.9 19.07.10 21.02.7 22.03.7 23.05.6 24.10.8"
 PORT=20130
 KEEP=0
-FAILED=0
+# The releases that did not pass, space-separated, each carrying the leading
+# space the FAILED line prints after its colon.
+FAILED_VERSIONS=""
 CONTAINERS=""
 
 usage() {
@@ -249,12 +251,23 @@ test_version() {
 printf 'ipk: %s\n' "$gw_ipk"
 for v in $VERSIONS; do
 	if ! test_version "$v"; then
-		FAILED=1
+		FAILED_VERSIONS="$FAILED_VERSIONS $v"
 	fi
 done
 
-if [ "$FAILED" -ne 0 ]; then
-	printf '\nFAILED: at least one release did not pass\n' >&2
+# One line per release, in the order --versions named them, so a reader sees
+# which release a FAIL belongs to without scrolling past every check.
+printf '\n== summary ==\n'
+for v in $VERSIONS; do
+	case " $FAILED_VERSIONS " in
+		*" $v "*) printf '  %-10s %s\n' "$v" FAIL ;;
+		*) printf '  %-10s %s\n' "$v" PASS ;;
+	esac
+done
+
+if [ -n "$FAILED_VERSIONS" ]; then
+	# the names carry their leading space, so the line reads "FAILED: <names>"
+	printf '\nFAILED:%s\n' "$FAILED_VERSIONS" >&2
 	exit 1
 fi
 printf '\nPASS: every release passed\n'
