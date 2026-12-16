@@ -749,6 +749,82 @@ func TestIpkArchiveLayout(t *testing.T) {
 	}
 }
 
+// TestEveryFileInThePackagingTreeIsPacked pins the reverse direction of the
+// two layout tests: TestIpkArchiveLayout and TestIpkMemberModes read the
+// members the hand-maintained list in loadAssets produces, while nothing
+// reads the list against the tree. A file added under openwrt/ that nobody
+// adds to `files` ships in no package — the build installs without it and no
+// test, doc or message says so.
+func TestEveryFileInThePackagingTreeIsPacked(t *testing.T) {
+	src := assetsDir(t)
+	if unpacked := unpackedFiles(t, src); len(unpacked) != 0 {
+		t.Errorf("files under %s that loadAssets does not ship: %v", src, unpacked)
+	}
+
+	// The bite: the walk is what makes an omitted file fail. A tree that
+	// gains a file nobody lists — a README dropped beside the LuCI members,
+	// say — keeps building both packages, installs without it and says so
+	// nowhere; here the run names it.
+	dir := t.TempDir()
+	copyAssetsTree(t, src, dir)
+	drop := "luci-app-9router-go/README.md"
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(drop)), []byte("notes\n"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", drop, err)
+	}
+	if unpacked := unpackedFiles(t, dir); len(unpacked) != 1 || unpacked[0] != drop {
+		t.Errorf("a file the list omits must be named as unpacked, got %v", unpacked)
+	}
+}
+
+// unpackedFiles walks a packaging tree and reports the files loadAssets does
+// not ship. A file that belongs in the tree without shipping (documentation,
+// tooling) is named in notShipped, once, with the reason — an entry is a
+// decision, whereas an unnamed omission is the defect this walk catches.
+func unpackedFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	a, err := loadAssets(dir)
+	if err != nil {
+		t.Fatalf("loadAssets(%s): %v", dir, err)
+	}
+	shipped := make(map[string]bool, len(a.scripts)+1)
+	for _, f := range a.scripts {
+		shipped[f.src] = true
+	}
+	// control.in is the control template, read before the list: it is
+	// packaged, but through a.controlTemplate rather than a.scripts.
+	shipped["control.in"] = true
+	var unpacked []string
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// Directories carry nothing to ship, and a non-regular file is a
+		// packaging defect of its own kind; this walk is about regular
+		// files that no member names.
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if shipped[rel] || notShipped[rel] != "" {
+			return nil
+		}
+		unpacked = append(unpacked, rel)
+		return nil
+	}); err != nil {
+		t.Fatalf("walk %s: %v", dir, err)
+	}
+	sort.Strings(unpacked)
+	return unpacked
+}
+
+// notShipped names files that stay in the packaging tree without shipping.
+// The shipped tree has none today, which is the point of the walk.
+var notShipped = map[string]string{}
+
 // TestSysupgradeKeepsDatabase pins the difference between a firmware flash
 // that keeps the operator's gateway and one that wipes it.
 //
