@@ -799,6 +799,65 @@ o.validate = function(self, value, section)
 	end
 	return normalized or value
 end
+
+-- The loopback URLs the gateway exports into CLI-tool configs. The gateway
+-- reads ANTHROPIC_BASE_URL and NINEROUTER_URL as plain strings, checking only
+-- that they are non-empty (clitools.go), and the connect flow writes the value
+-- into the tool's own settings file, so a value that is not an http(s) URL is a
+-- broken client config the operator cannot see from the router. The service
+-- applies the same rule at export time (cli_url_ok in 9router-go.init: http(s)
+-- scheme, host-port-path charset, 256-byte bound), so what the page accepts is
+-- what the service exports.
+local function parse_cli_url(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no URL" rather than as a value to refuse
+		return submitted
+	end
+	local rest = submitted:match("^https?://(.*)$")
+	if not rest then
+		return nil,
+			translate("Loopback URL must be an http:// or https:// URL: ")
+			.. submitted
+	end
+	if #submitted > 256 then
+		return nil,
+			translate("Loopback URL is longer than 256 bytes: ")
+			.. submitted
+	end
+	if rest == "" or rest:match("[^0-9A-Za-z.:/_-]") then
+		return nil,
+			translate("Loopback URL carries a byte a URL may not: ")
+			.. submitted
+	end
+	return submitted
+end
+
+o = s:option(Value, "anthropic_base_url",
+	translate("Claude Code base URL (ANTHROPIC_BASE_URL)"),
+	translate("Loopback URL the gateway exports into CLI-tool configs, for example http://127.0.0.1:20130. The gateway's CLI-tools page reads it to report whether a tool is configured, and the connect flow writes it into the tool's own settings file. Empty (the default) leaves it unset and the tools read as unconfigured."))
+o.datatype = "string"
+o.placeholder = "http://127.0.0.1:20130"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_cli_url(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "ninerouter_url",
+	translate("9router loopback URL (NINEROUTER_URL)"),
+	translate("Loopback URL the gateway exports into CLI-tool configs, for example http://127.0.0.1:20130. Usually the same as the Claude Code base URL. Empty (the default) leaves it unset."))
+o.datatype = "string"
+o.placeholder = "http://127.0.0.1:20130"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_cli_url(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
 -- Where the database file lives. The gateway resolves the database through
 -- DATABASE_URL and then DB_PATH, with DATA_DIR/db/data.sqlite as the default,
 -- and creates the directory holding the file itself. Empty keeps the packaged
