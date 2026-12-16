@@ -344,6 +344,25 @@ start_service() {
 	case "$trust_cloudflare" in
 		''|*[!01]*) trust_cloudflare=0 ;;
 	esac
+	# The three web stealth executors' plain-HTTP switches. The gateway reads
+	# each with os.Getenv(...) == "1" (gemini_web_stealth.go,
+	# deepseek_web_transport.go, grok_web_transport.go), so the export below
+	# is the literal 1 and absent is off: no export is the state every box
+	# ships in. Same arithmetic guard as the booleans above: an empty or
+	# non-boolean read must be this option's default (off), not a shell
+	# error that happens to land on it.
+	config_get_bool gemini_web_plain_http main gemini_web_plain_http 0
+	case "$gemini_web_plain_http" in
+		''|*[!01]*) gemini_web_plain_http=0 ;;
+	esac
+	config_get_bool deepseek_web_plain_http main deepseek_web_plain_http 0
+	case "$deepseek_web_plain_http" in
+		''|*[!01]*) deepseek_web_plain_http=0 ;;
+	esac
+	config_get_bool grok_web_plain_http main grok_web_plain_http 0
+	case "$grok_web_plain_http" in
+		''|*[!01]*) grok_web_plain_http=0 ;;
+	esac
 	config_get trusted_proxies main trusted_proxies ''
 	config_get log_level main log_level ''
 	# A log file the gateway writes itself, next to the database. procd already
@@ -659,6 +678,21 @@ start_service() {
 	# pair; the default exports nothing and leaves the cookie as it was.
 	if [ "$auth_cookie_secure" -eq 1 ]; then
 		procd_set_param env AUTH_COOKIE_SECURE="true"
+	fi
+	# The three web stealth executors' plain-HTTP switches. The gateway
+	# compares the variable against the exact "1", so the export is the
+	# literal 1 and every other state is "unset": no variable is the state
+	# every box ships in, and a plain HTTP request is what the operator asks
+	# for with the flag on. Exported here beside the other opt-ins so the
+	# one block that decides what the gateway sees carries all of them.
+	if [ "$gemini_web_plain_http" -eq 1 ]; then
+		procd_set_param env GEMINI_WEB_PLAIN_HTTP="1"
+	fi
+	if [ "$deepseek_web_plain_http" -eq 1 ]; then
+		procd_set_param env DEEPSEEK_WEB_PLAIN_HTTP="1"
+	fi
+	if [ "$grok_web_plain_http" -eq 1 ]; then
+		procd_set_param env GROK_WEB_PLAIN_HTTP="1"
 	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup

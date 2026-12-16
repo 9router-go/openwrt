@@ -229,6 +229,12 @@ uci set 9router-go.main.max_json_body_mb='0'
 # only a non-empty http(s) origin is exported; a value carrying whitespace, a path or any other byte exports nothing (see External origin)
 uci set 9router-go.main.base_url=''
 uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
+# the three web stealth executors' plain-HTTP switches, all default 0: 1
+# exports GEMINI_WEB_PLAIN_HTTP / DEEPSEEK_WEB_PLAIN_HTTP /
+# GROK_WEB_PLAIN_HTTP=1 (see Web stealth executors)
+uci set 9router-go.main.gemini_web_plain_http='0'
+uci set 9router-go.main.deepseek_web_plain_http='0'
+uci set 9router-go.main.grok_web_plain_http='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -621,6 +627,35 @@ attempt bucket and the client-IP log get spoofed. The default is off, and
 turning it on is for a proxy you control that sets the header: enable
 `trust_proxy` only with a reverse proxy in front of the gateway, and prefer
 naming that proxy's address in `trusted_proxies`.
+
+## Web stealth executors
+
+```sh
+uci set 9router-go.main.gemini_web_plain_http='0'     # default 0: exports nothing
+uci set 9router-go.main.deepseek_web_plain_http='0'   # default 0: exports nothing
+uci set 9router-go.main.grok_web_plain_http='0'       # default 0: exports nothing
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway proxies the three web executors (`gemini-web`, `deepseek-web`,
+`grok-web`) through a stealth transport that imitates a real browser's TLS
+fingerprint. Each has a plain-HTTP escape hatch behind its own flag:
+`gemini_web_plain_http`, `deepseek_web_plain_http` and `grok_web_plain_http`,
+each exported only when it reads `1`, as
+`GEMINI_WEB_PLAIN_HTTP=1` / `DEEPSEEK_WEB_PLAIN_HTTP=1` /
+`GROK_WEB_PLAIN_HTTP=1`. The gateway compares each variable against the exact
+`"1"`, so `0` (the packaged default) and any other spelling export nothing and
+the stealth transport stays in place — an option no script can misread into a
+half-enabled state.
+
+Turn one on when its executor cannot reach its provider at all: a provider
+that refuses the stealth transport's fingerprint otherwise makes that provider
+unreachable, and plain HTTP is the transport that still works. It is a
+fail-open, not a hardening — the request leaves the box without the browser
+imitation — so each flag stays off until the operator's own provider forces
+the choice. The three are independent: one executor's flag has no effect on
+the other two.
 
 ## External origin (SSO)
 

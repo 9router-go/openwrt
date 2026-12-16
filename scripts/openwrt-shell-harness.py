@@ -3450,6 +3450,68 @@ def main():
             case("auth_cookie_secure %r leaves stderr clean" % flag,
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 9b. the three web stealth executors' plain-HTTP switches reach procd
+        # as GEMINI_WEB_PLAIN_HTTP / DEEPSEEK_WEB_PLAIN_HTTP /
+        # GROK_WEB_PLAIN_HTTP, and only when the operator asks for them. The
+        # gateway reads each one with `os.Getenv(...) == "1"`
+        # (gemini_web_stealth.go, deepseek_web_transport.go,
+        # grok_web_transport.go), so the export is the literal 1 and the
+        # default is off: no export leaves the stealth transport the gateway
+        # was built with in place. Self-contained recorder, the same shape as
+        # the cookie block above.
+        plain_http_vars = (
+            ("gemini_web_plain_http", "GEMINI_WEB_PLAIN_HTTP"),
+            ("deepseek_web_plain_http", "DEEPSEEK_WEB_PLAIN_HTTP"),
+            ("grok_web_plain_http", "GROK_WEB_PLAIN_HTTP"),
+        )
+
+        def start_plain(option, value):
+            captured = os.path.join(tmp, "procd_plain.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_plain.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in plain_http_vars:
+            r = start_plain(option, "1")
+            case("%s 1 becomes %s=1" % (option, env_name),
+                 ("env %s=1" % env_name) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s 1 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default and every other spelling export nothing: the gateway
+            # compares against the exact "1", so anything else leaves the
+            # stealth transport alone. The read is an arithmetic compare, so
+            # this is the same guard every boolean option in the file carries:
+            # a present-but-empty option is a value, not an absent one, and an
+            # empty operand is an error in ash ("bad number") that takes the
+            # branch on the error status instead of on a value.
+            for flag in ("0", "", "true", "yes", "on", "1 "):
+                r = start_plain(option, flag)
+                case("%s %r exports nothing" % (option, flag),
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %r leaves stderr clean" % (option, flag),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
