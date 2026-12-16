@@ -394,6 +394,20 @@ local github_copilot_cli_version github_copilot_machine_id
 	case "$grok_web_plain_http" in
 		''|*[!01]*) grok_web_plain_http=0 ;;
 	esac
+	# The opencode executor's two stealth switches. The gateway compares each
+	# variable against the exact "1" (opencode_stealth.go), so the export is
+	# the literal 1 and absent is off: no export is the state every box ships
+	# in. Same arithmetic guard as the booleans above: an empty or non-boolean
+	# read must be this option's default (off), not a shell error that happens
+	# to land on it.
+	config_get_bool opencode_plain_http main opencode_plain_http 0
+	case "$opencode_plain_http" in
+		''|*[!01]*) opencode_plain_http=0 ;;
+	esac
+	config_get_bool opencode_v2_reference_fingerprint main opencode_v2_reference_fingerprint 0
+	case "$opencode_v2_reference_fingerprint" in
+		''|*[!01]*) opencode_v2_reference_fingerprint=0 ;;
+	esac
 	# The Antigravity OAuth app override pair. The gateway reads each with
 	# os.Getenv (handlers/oauth/antigravity.go) and keeps the packaged app
 	# while the value is empty or absent, so "unset" is the state every box
@@ -860,6 +874,16 @@ local github_copilot_cli_version github_copilot_machine_id
 	fi
 	if [ "$grok_web_plain_http" -eq 1 ]; then
 		procd_set_param env GROK_WEB_PLAIN_HTTP="1"
+	fi
+	# The opencode executor's two stealth switches. The gateway compares the
+	# variable against the exact "1" (opencode_stealth.go), so the export is
+	# the literal 1 and every other state is "unset": no variable is the state
+	# every box ships in. Exported here beside the other opt-ins.
+	if [ "$opencode_plain_http" -eq 1 ]; then
+		procd_set_param env OPENCODE_PLAIN_HTTP="1"
+	fi
+	if [ "$opencode_v2_reference_fingerprint" -eq 1 ]; then
+		procd_set_param env OPENCODE_V2_REFERENCE_FINGERPRINT="1"
 	fi
 	# The Antigravity OAuth app override pair, exported only when set. The
 	# gateway takes the packaged app while either variable is empty or absent

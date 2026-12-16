@@ -489,6 +489,15 @@ o.default = "0"
 o = s:option(Flag, "grok_web_plain_http", translate("Grok web: plain HTTP"),
 	translate("Send grok-web requests as plain HTTP instead of through the stealth transport. Off unless grok-web cannot reach the provider at all."))
 o.default = "0"
+-- The opencode executor's two stealth switches. The gateway reads each with
+-- os.Getenv(...) == "1" (opencode_stealth.go), so off (the default) exports
+-- nothing and leaves the executor's reference transport in place.
+o = s:option(Flag, "opencode_plain_http", translate("OpenCode: plain HTTP"),
+	translate("Send opencode requests as plain HTTP instead of through the stealth transport. Off unless opencode cannot reach the provider at all."))
+o.default = "0"
+o = s:option(Flag, "opencode_v2_reference_fingerprint", translate("OpenCode v2: reference fingerprint"),
+	translate("Send opencode v2 requests with the reference fingerprint instead of the stealth transport. Off unless the provider refuses the stealth fingerprint outright."))
+o.default = "0"
 -- Two mirror base URLs for the jailbreak importer's GitHub reads. The
 -- gateway reads GITHUB_API_MIRROR / GITHUB_RAW_MIRROR as the base in front
 -- of api.github.com and raw.githubusercontent.com (jailbreak_import.go),

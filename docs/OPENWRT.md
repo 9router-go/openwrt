@@ -242,6 +242,10 @@ uci set 9router-go.main.reserved_api_key=''
 uci set 9router-go.main.gemini_web_plain_http='0'
 uci set 9router-go.main.deepseek_web_plain_http='0'
 uci set 9router-go.main.grok_web_plain_http='0'
+# the opencode executor's two stealth switches, both default 0: 1 exports
+# OPENCODE_PLAIN_HTTP / OPENCODE_V2_REFERENCE_FINGERPRINT=1 (see Web stealth executors)
+uci set 9router-go.main.opencode_plain_http='0'
+uci set 9router-go.main.opencode_v2_reference_fingerprint='0'
 # only an http(s) URL up to 512 bytes is exported; empty (default) keeps GitHub in place (see GitHub mirrors)
 uci set 9router-go.main.github_api_mirror=''
 uci set 9router-go.main.github_raw_mirror=''
@@ -716,6 +720,8 @@ service exports.
 uci set 9router-go.main.gemini_web_plain_http='0'     # default 0: exports nothing
 uci set 9router-go.main.deepseek_web_plain_http='0'   # default 0: exports nothing
 uci set 9router-go.main.grok_web_plain_http='0'       # default 0: exports nothing
+uci set 9router-go.main.opencode_plain_http='0'          # default 0: exports nothing
+uci set 9router-go.main.opencode_v2_reference_fingerprint='0'  # default 0: exports nothing
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -738,6 +744,16 @@ fail-open, not a hardening — the request leaves the box without the browser
 imitation — so each flag stays off until the operator's own provider forces
 the choice. The three are independent: one executor's flag has no effect on
 the other two.
+
+The opencode executor carries the same pair of switches for itself:
+`opencode_plain_http` and `opencode_v2_reference_fingerprint`, each exported
+only when it reads `1`, as `OPENCODE_PLAIN_HTTP=1` /
+`OPENCODE_V2_REFERENCE_FINGERPRINT=1` (both default `0`; every other spelling
+exports nothing). The first sends the executor's requests as plain HTTP; the
+second moves its v2 transport to the reference fingerprint. The same rule as
+the three above: each is a fail-open an operator turns on only when its own
+provider refuses the stealth fingerprint outright, and each is independent of
+the others.
 
 ## GitHub mirrors (jailbreak import)
 

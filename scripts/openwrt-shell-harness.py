@@ -7020,6 +7020,41 @@ def main():
                      "exit %d, stderr %r, logger %r"
                      % (r.returncode, r.stderr[-200:],
                         open(logger_file).read()[-200:]))
+        # 26. the opencode executor's two stealth switches reach procd as
+        # OPENCODE_PLAIN_HTTP / OPENCODE_V2_REFERENCE_FINGERPRINT, and only
+        # when the operator asks for them. The gateway reads each with
+        # `os.Getenv(...) == "1"` (opencode_stealth.go), so the export is
+        # the literal 1 and the default is off: no export leaves the
+        # executor's reference transport in place. Recorder is start_plain
+        # above — the same shape the web stealth flags already use.
+        opencode_vars = (
+            ("opencode_plain_http", "OPENCODE_PLAIN_HTTP"),
+            ("opencode_v2_reference_fingerprint",
+             "OPENCODE_V2_REFERENCE_FINGERPRINT"),
+        )
+        for option, env_name in opencode_vars:
+            r = start_plain(option, "1")
+            case("%s 1 becomes %s=1" % (option, env_name),
+                 ("env %s=1" % env_name) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s 1 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default and every other spelling export nothing: the gateway
+            # compares against the exact "1", so anything else leaves the
+            # stealth transport alone. The read is an arithmetic compare, so
+            # this is the same guard every boolean option in the file carries:
+            # a present-but-empty option is a value, not an absent one, and
+            # an empty operand is an error in ash ("bad number") that takes
+            # the branch on the error status instead of on a value.
+            for flag in ("0", "", "true", "yes", "on", "1 "):
+                r = start_plain(option, flag)
+                case("%s %r exports nothing" % (option, flag),
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s %r leaves stderr clean" % (option, flag),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
