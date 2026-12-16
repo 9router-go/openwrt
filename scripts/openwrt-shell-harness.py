@@ -4498,6 +4498,93 @@ def main():
              % (r.returncode, r.stderr[-200:],
                 open(zcode_logger).read()[-200:]))
 
+        # 9i. The seven OAuth app override pairs reach procd as
+        # <PROVIDER>_OAUTH_CLIENT_ID / <PROVIDER>_OAUTH_CLIENT_SECRET, and
+        # only when set: the gateway reads each with os.Getenv
+        # (providers/oauth.go: codex, github, gemini-cli, xai, qoder,
+        # qoder-cn, qoder-team) and keeps the app it ships with while the
+        # variable is empty or absent, so empty — the packaged default —
+        # exports nothing and the gateway's own app stays in use. A pasted
+        # blob is refused whole: no OAuth app credential is anywhere near
+        # 256 bytes, so that is the one bound. Self-contained recorder, the
+        # same shape as the Azure block above.
+        oauth_vars = (
+            ("codex_oauth_client_id", "CODEX_OAUTH_CLIENT_ID"),
+            ("codex_oauth_client_secret", "CODEX_OAUTH_CLIENT_SECRET"),
+            ("github_oauth_client_id", "GITHUB_OAUTH_CLIENT_ID"),
+            ("github_oauth_client_secret", "GITHUB_OAUTH_CLIENT_SECRET"),
+            ("gemini_cli_oauth_client_id", "GEMINI_CLI_OAUTH_CLIENT_ID"),
+            ("gemini_cli_oauth_client_secret",
+             "GEMINI_CLI_OAUTH_CLIENT_SECRET"),
+            ("xai_oauth_client_id", "XAI_OAUTH_CLIENT_ID"),
+            ("xai_oauth_client_secret", "XAI_OAUTH_CLIENT_SECRET"),
+            ("qoder_oauth_client_id", "QODER_OAUTH_CLIENT_ID"),
+            ("qoder_oauth_client_secret", "QODER_OAUTH_CLIENT_SECRET"),
+            ("qoder_cn_oauth_client_id", "QODER_CN_OAUTH_CLIENT_ID"),
+            ("qoder_cn_oauth_client_secret", "QODER_CN_OAUTH_CLIENT_SECRET"),
+            ("qoder_team_oauth_client_id", "QODER_TEAM_OAUTH_CLIENT_ID"),
+            ("qoder_team_oauth_client_secret",
+             "QODER_TEAM_OAUTH_CLIENT_SECRET"),
+        )
+
+        def start_oauth(option, value):
+            captured = os.path.join(tmp, "procd_oauth.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_oauth.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in oauth_vars:
+            # A value an operator would actually paste: an issued app id and
+            # its secret.
+            value = ("app-1234567890abcdef.apps.googleusercontent.com"
+                     if env_name.endswith("_ID") else "GOCSPX...alue")
+            r = start_oauth(option, value)
+            case("%s becomes %s" % (option, env_name),
+                 ("env %s=%s" % (env_name, value)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default: empty exports nothing. The gateway keeps its
+            # packaged app while the variable is absent, and an empty
+            # variable would be read the same way — the export keeps the
+            # two states distinct so a deliberately blanked option keeps
+            # the gateway's own app exactly as an absent option does.
+            r = start_oauth(option, "")
+            case("empty %s exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("empty %s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The one bound: no OAuth app credential is anywhere near 256
+            # bytes, so a pasted blob that long is refused whole and logged
+            # rather than exported.
+            r = start_oauth(option, "a" * 257)
+            case("%s past 256 bytes exports nothing" % option,
+                 env_name not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

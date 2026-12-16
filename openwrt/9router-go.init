@@ -276,6 +276,13 @@ local github_copilot_cli_version github_copilot_machine_id
 	local cloudflare_account_id
 	local db_path
 	local zcode_oauth_origin zcode_plan_jwt
+	local codex_oauth_client_id codex_oauth_client_secret
+	local github_oauth_client_id github_oauth_client_secret
+	local gemini_cli_oauth_client_id gemini_cli_oauth_client_secret
+	local xai_oauth_client_id xai_oauth_client_secret
+	local qoder_oauth_client_id qoder_oauth_client_secret
+	local qoder_cn_oauth_client_id qoder_cn_oauth_client_secret
+	local qoder_team_oauth_client_id qoder_team_oauth_client_secret
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -1106,6 +1113,132 @@ local github_copilot_cli_version github_copilot_machine_id
 	esac
 	if [ "$agy_acp_pool" -eq 0 ]; then
 		procd_set_param env AGY_ACP_POOL="false"
+	fi
+	# The seven OAuth app override pairs (providers/oauth.go in the gateway:
+	# codex, github, gemini-cli, xai, qoder, qoder-cn, qoder-team). The
+	# gateway reads each variable with os.Getenv and keeps the app it ships
+	# with while it is empty or absent — codex defaults to
+	# app_EMoamEEZ73f0CkXaXp7hrann, github to Iv1.b507a08c87ecfe98, gemini-cli
+	# and xai to their own — so empty (the packaged default) exports nothing
+	# rather than an empty variable the gateway reads the same way: "unset" is
+	# the state every box ships in, and a deliberately blanked option keeps
+	# the packaged app exactly as an absent one does. qoder, qoder-cn and
+	# qoder-team ship no app of their own at all, so those three pairs carry
+	# nothing but what an option names here. A length bound stands before
+	# each export: no OAuth app credential is anywhere near 256 bytes, a
+	# pasted blob that long is a config error, and the refusal is logged
+	# naming the option the way the Antigravity pair above names theirs.
+	config_get codex_oauth_client_id main codex_oauth_client_id ''
+	if [ -n "$codex_oauth_client_id" ]; then
+		if [ "${#codex_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "codex_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env CODEX_OAUTH_CLIENT_ID="$codex_oauth_client_id"
+		fi
+	fi
+	config_get codex_oauth_client_secret main codex_oauth_client_secret ''
+	if [ -n "$codex_oauth_client_secret" ]; then
+		if [ "${#codex_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "codex_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env CODEX_OAUTH_CLIENT_SECRET="$codex_oauth_client_secret"
+		fi
+	fi
+	config_get github_oauth_client_id main github_oauth_client_id ''
+	if [ -n "$github_oauth_client_id" ]; then
+		if [ "${#github_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "github_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env GITHUB_OAUTH_CLIENT_ID="$github_oauth_client_id"
+		fi
+	fi
+	config_get github_oauth_client_secret main github_oauth_client_secret ''
+	if [ -n "$github_oauth_client_secret" ]; then
+		if [ "${#github_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "github_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env GITHUB_OAUTH_CLIENT_SECRET="$github_oauth_client_secret"
+		fi
+	fi
+	config_get gemini_cli_oauth_client_id main gemini_cli_oauth_client_id ''
+	if [ -n "$gemini_cli_oauth_client_id" ]; then
+		if [ "${#gemini_cli_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "gemini_cli_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env GEMINI_CLI_OAUTH_CLIENT_ID="$gemini_cli_oauth_client_id"
+		fi
+	fi
+	config_get gemini_cli_oauth_client_secret main gemini_cli_oauth_client_secret ''
+	if [ -n "$gemini_cli_oauth_client_secret" ]; then
+		if [ "${#gemini_cli_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "gemini_cli_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env GEMINI_CLI_OAUTH_CLIENT_SECRET="$gemini_cli_oauth_client_secret"
+		fi
+	fi
+	config_get xai_oauth_client_id main xai_oauth_client_id ''
+	if [ -n "$xai_oauth_client_id" ]; then
+		if [ "${#xai_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "xai_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env XAI_OAUTH_CLIENT_ID="$xai_oauth_client_id"
+		fi
+	fi
+	config_get xai_oauth_client_secret main xai_oauth_client_secret ''
+	if [ -n "$xai_oauth_client_secret" ]; then
+		if [ "${#xai_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "xai_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env XAI_OAUTH_CLIENT_SECRET="$xai_oauth_client_secret"
+		fi
+	fi
+	config_get qoder_oauth_client_id main qoder_oauth_client_id ''
+	if [ -n "$qoder_oauth_client_id" ]; then
+		if [ "${#qoder_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_OAUTH_CLIENT_ID="$qoder_oauth_client_id"
+		fi
+	fi
+	config_get qoder_oauth_client_secret main qoder_oauth_client_secret ''
+	if [ -n "$qoder_oauth_client_secret" ]; then
+		if [ "${#qoder_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_OAUTH_CLIENT_SECRET="$qoder_oauth_client_secret"
+		fi
+	fi
+	config_get qoder_cn_oauth_client_id main qoder_cn_oauth_client_id ''
+	if [ -n "$qoder_cn_oauth_client_id" ]; then
+		if [ "${#qoder_cn_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_cn_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_CN_OAUTH_CLIENT_ID="$qoder_cn_oauth_client_id"
+		fi
+	fi
+	config_get qoder_cn_oauth_client_secret main qoder_cn_oauth_client_secret ''
+	if [ -n "$qoder_cn_oauth_client_secret" ]; then
+		if [ "${#qoder_cn_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_cn_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_CN_OAUTH_CLIENT_SECRET="$qoder_cn_oauth_client_secret"
+		fi
+	fi
+	config_get qoder_team_oauth_client_id main qoder_team_oauth_client_id ''
+	if [ -n "$qoder_team_oauth_client_id" ]; then
+		if [ "${#qoder_team_oauth_client_id}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_team_oauth_client_id is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_TEAM_OAUTH_CLIENT_ID="$qoder_team_oauth_client_id"
+		fi
+	fi
+	config_get qoder_team_oauth_client_secret main qoder_team_oauth_client_secret ''
+	if [ -n "$qoder_team_oauth_client_secret" ]; then
+		if [ "${#qoder_team_oauth_client_secret}" -gt 256 ]; then
+			logger -t "$NAME" "qoder_team_oauth_client_secret is longer than 256 bytes, exporting nothing"
+		else
+			procd_set_param env QODER_TEAM_OAUTH_CLIENT_SECRET="$qoder_team_oauth_client_secret"
+		fi
 	fi
 	# The two ZCode plan settings. The device-code OAuth flow reads
 	# ZCODE_OAUTH_ORIGIN as the base of the z.ai endpoints it calls

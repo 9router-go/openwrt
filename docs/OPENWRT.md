@@ -272,6 +272,24 @@ uci set 9router-go.main.github_copilot_machine_id=''
 uci set 9router-go.main.agy_path=''
 uci set 9router-go.main.agy_acp_data_dir=''
 uci set 9router-go.main.agy_acp_pool='1'
+# the seven OAuth app override pairs, all default empty: a set client id or
+# secret up to 256 bytes exports <PROVIDER>_OAUTH_CLIENT_ID /
+# <PROVIDER>_OAUTH_CLIENT_SECRET; empty exports nothing and the gateway keeps
+# the app it ships with (see OAuth app overrides)
+uci set 9router-go.main.codex_oauth_client_id=''
+uci set 9router-go.main.codex_oauth_client_secret=''
+uci set 9router-go.main.github_oauth_client_id=''
+uci set 9router-go.main.github_oauth_client_secret=''
+uci set 9router-go.main.gemini_cli_oauth_client_id=''
+uci set 9router-go.main.gemini_cli_oauth_client_secret=''
+uci set 9router-go.main.xai_oauth_client_id=''
+uci set 9router-go.main.xai_oauth_client_secret=''
+uci set 9router-go.main.qoder_oauth_client_id=''
+uci set 9router-go.main.qoder_oauth_client_secret=''
+uci set 9router-go.main.qoder_cn_oauth_client_id=''
+uci set 9router-go.main.qoder_cn_oauth_client_secret=''
+uci set 9router-go.main.qoder_team_oauth_client_id=''
+uci set 9router-go.main.qoder_team_oauth_client_secret=''
 # the gateway's prompt-injection guard, the one option that ships on: 0
 # (not the default) exports INJECTION_GUARD_DISABLED and stops the screening
 # (see Prompt injection guard)
@@ -911,6 +929,23 @@ being stored.
 
 ```sh
 uci set 9router-go.main.jailbreak_import_allow_private='1'
+## OAuth app overrides
+
+```sh
+uci set 9router-go.main.codex_oauth_client_id='<client id>'
+uci set 9router-go.main.codex_oauth_client_secret='<client secret>'
+uci set 9router-go.main.github_oauth_client_id='<client id>'
+uci set 9router-go.main.github_oauth_client_secret='<client secret>'
+uci set 9router-go.main.gemini_cli_oauth_client_id='<client id>'
+uci set 9router-go.main.gemini_cli_oauth_client_secret='<client secret>'
+uci set 9router-go.main.xai_oauth_client_id='<client id>'
+uci set 9router-go.main.xai_oauth_client_secret='<client secret>'
+uci set 9router-go.main.qoder_oauth_client_id='<client id>'
+uci set 9router-go.main.qoder_oauth_client_secret='<client secret>'
+uci set 9router-go.main.qoder_cn_oauth_client_id='<client id>'
+uci set 9router-go.main.qoder_cn_oauth_client_secret='<client secret>'
+uci set 9router-go.main.qoder_team_oauth_client_id='<client id>'
+uci set 9router-go.main.qoder_team_oauth_client_secret='<client secret>'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -988,6 +1023,34 @@ pasted value with whitespace, a query string or any other byte exports
 nothing and leaves a line in the log naming it, rather than being written
 into a client config. A URL longer than 256 bytes is refused on the same
 rule: it is a paste, not a loopback address.
+The gateway reads each pair as `<PROVIDER>_OAUTH_CLIENT_ID` /
+`<PROVIDER>_OAUTH_CLIENT_SECRET` with `os.Getenv`
+(`internal/providers/oauth.go`: codex, github, gemini-cli, xai, qoder,
+qoder-cn, qoder-team) and keeps the app it ships with while the variable is
+empty or absent. On OpenWrt, where there is no `.env` and no environment
+file, these fourteen UCI options are the only way to point a provider at an
+OAuth app of your own.
+
+The app each pair overrides, so you can tell an override from the default:
+codex ships `app_EMoamEEZ73f0CkXaXp7hrann` with no secret, github ships
+`Iv1.b507a08c87ecfe98` with no secret, gemini-cli ships its own
+`681255809395-….apps.googleusercontent.com` id and secret, and xai ships its
+own UUID id with no secret. qoder, qoder-cn and qoder-team ship no app at
+all — the gateway reads their variables with an empty fallback — so these
+fourteen options are the only place on OpenWrt an app for any of the seven
+providers can be named.
+
+Each pair defaults to empty, which exports nothing and keeps the packaged
+app: an empty option and an absent one are the same state to the gateway,
+so a LuCI form that never wrote the field reads the same way. Both halves
+are read independently, so setting only the id still swaps that half. No
+OAuth app credential is anywhere near 256 bytes long, so that is the bound
+the service carries: a longer value is refused whole, exports nothing, and
+is logged naming the option. The client id names the app and is not a
+secret; the secret is the credential, and it sits in
+`/etc/config/9router-go` in plain text — set it from the shell, not over a
+channel that logs commands. The LuCI page carries the same bound beside each
+field.
 
 ## Antigravity Code
 
