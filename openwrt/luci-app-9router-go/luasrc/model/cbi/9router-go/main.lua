@@ -467,6 +467,22 @@ o.default = "0"
 o = s:option(Flag, "grok_web_plain_http", translate("Grok web: plain HTTP"),
 	translate("Send grok-web requests as plain HTTP instead of through the stealth transport. Off unless grok-web cannot reach the provider at all."))
 o.default = "0"
+-- Two mirror base URLs for the jailbreak importer's GitHub reads. The
+-- gateway reads GITHUB_API_MIRROR / GITHUB_RAW_MIRROR as the base in front
+-- of api.github.com and raw.githubusercontent.com (jailbreak_import.go),
+-- defaulting to GitHub, so an empty field keeps those hosts in place. A
+-- mirror base is a URL, not necessarily an origin: a gh-proxy base carries
+-- the upstream path behind its host. The service exports only an http(s)
+-- value up to 512 bytes and logs a refusal naming the value, so a field that
+-- cannot be used reaches the operator as a log line, not silence.
+o = s:option(Value, "github_api_mirror", translate("API mirror (GITHUB_API_MIRROR)"),
+	translate("Mirror base URL for api.github.com, for example https://mirror.example.com. Empty keeps GitHub. A path behind the host is allowed."))
+o.datatype = "string"
+o.placeholder = "https://mirror.example.com"
+o = s:option(Value, "github_raw_mirror", translate("Raw mirror (GITHUB_RAW_MIRROR)"),
+	translate("Mirror base URL for raw.githubusercontent.com, for example https://mirror.example.com. Empty keeps GitHub. A path behind the host is allowed."))
+o.datatype = "string"
+o.placeholder = "https://mirror.example.com"
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"
