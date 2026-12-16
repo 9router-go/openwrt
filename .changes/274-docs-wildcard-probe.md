@@ -1,3 +1,0 @@
-### A wildcard `host` is probed on loopback, not bracketed
-
-The doc promised an operator who set `host='::'` for dual-stack that the watchdog probes `http://[::]:port/health`, while the shipped probe maps `''`, `0.0.0.0` and `'::'` to `127.0.0.1` — the documented URL was the one the script never fetched, and `0.0.0.0` was not documented at all. The configuration section now names all three wildcard spellings and says the probe reaches them on loopback, and two harness cases plus a doc ratchet hold it.

@@ -1,3 +1,0 @@
-### `open_lan=0` no longer reads as a closed door
-
-Three files said the default kept LAN access closed, while the init script's rule only ever **adds** an ACCEPT rule: with the default `host=''` the listener binds every interface, so the dashboard is reachable wherever the `lan` zone accepts input — OpenWrt's default. `docs/OPENWRT.md` and `openwrt/9router-go.config` now say `open_lan=0` writes no rule of its own and closes nothing, and name `host=127.0.0.1` (or a tunnel address) as the switch that keeps the listener off the LAN.

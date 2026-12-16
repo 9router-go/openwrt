@@ -1,3 +1,0 @@
-### The documented firewall rule matches the script
-
-The doc listed `src`, `proto`, `dest_port` and `target` and omitted `enabled`, which the init script sets on every rule it owns — a hand-written rule that leaves it out is silently disabled. The rule now carries `enabled=1` and names the shape the script writes: an anonymous section matched by `name`, repaired in place rather than duplicated. A ratchet reads the option names out of the script, so an option added there fails until the doc names it.

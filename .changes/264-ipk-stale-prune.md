@@ -1,3 +1,0 @@
-### A rebuild no longer leaves the previous version's `.ipk` beside the new index
-
-A rebuild into an existing `-out` left both versions' packages in the arch directory while the index named one, and `scripts/collect-ipk-assets.sh` copies every `*.ipk` in that directory into the release — so a tag pushed from a dirty tree shipped two versions of both packages. The build now prunes the `.ipk` files its own packages supersede, per architecture, before writing the index.
