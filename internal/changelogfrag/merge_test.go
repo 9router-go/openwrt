@@ -195,11 +195,74 @@ func TestMerge(t *testing.T) {
 // so a crash between the two leaves an entry inlined while the fragment
 // survives. The next fold renders it twice, and the reader sees one release
 // printing the same line back to back.
+//
+// The fold target is the section this merge writes into, so the crash case
+// is a re-fold of the tag that was being released: the entry sits under
+// `## [v1.9.10]` and the fold is v1.9.10's own. A body sitting only under
+// an older tag is a different situation — see the test below.
 func TestMergeSkipsAFragmentAlreadyInlined(t *testing.T) {
 	root := newRepo(t, map[string]string{
 		"CHANGELOG.md":           "# Changelog\n\n## [v1.9.10] - 2026-11-01\n\n### chat fix\n\n## [v1.9.9] - 2026-10-01\n\n- initial\n",
 		".changes/220-chat.md":   "### chat fix",
 		".changes/219-policy.md": "### policy fix",
+	})
+
+	stderr := captureStderr(t)
+	got, err := Merge(root, "v1.9.10", mergeTime)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	said := stderr()
+
+	if n := strings.Count(got, "### chat fix"); n != 1 {
+		t.Fatalf("entry rendered %d times, want 1:\n%s", n, got)
+	}
+	if !strings.Contains(got, "### policy fix") {
+		t.Errorf("the pending entry was dropped:\n%s", got)
+	}
+	if !strings.Contains(said, "220-chat.md") {
+		t.Errorf("the skipped fragment was not reported, want it named:\n%s", said)
+	}
+}
+
+// A fragment body that also sits under an OLDER release is work this
+// release still needs: the whole-file "already inlined" search treated that
+// copy as the fragment's own entry and skipped it, so the entry never
+// reached the new section and the heading was stamped with nothing under
+// it. The older release keeps its copy; the new section gets one too.
+func TestMergeMatchesAnInlinedFragmentWithinItsSection(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		"CHANGELOG.md":         "# Changelog\n\n## [v1.9.16] - 2026-11-20\n\n- bump the version\n\n## [v1.9.15] - 2026-11-10\n\n- initial\n",
+		".changes/400-bump.md": "- bump the version",
+	})
+
+	stderr := captureStderr(t)
+	got, err := Merge(root, "v1.9.17", mergeTime)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	said := stderr()
+
+	if n := strings.Count(got, "- bump the version"); n != 2 {
+		t.Fatalf("entry rendered %d times, want 2 (once under v1.9.16, once under the new heading):\n%s", n, got)
+	}
+	assertOrder(t, got, []string{
+		"## [v1.9.17] - 2026-12-02",
+		"- bump the version",
+		"## [v1.9.16] - 2026-11-20",
+	})
+	if strings.Contains(said, "400-bump.md") {
+		t.Errorf("the fragment was skipped as an already-inlined duplicate:\n%s", said)
+	}
+}
+
+// The `[Unreleased]` body ships with this release, so it is part of the fold
+// target too: a fragment whose entry already sits there would otherwise be
+// rendered a second time under the new heading.
+func TestMergeSkipsAFragmentAlreadyInUnreleased(t *testing.T) {
+	root := newRepo(t, map[string]string{
+		"CHANGELOG.md":         "# Changelog\n\n## [Unreleased]\n\n### chat fix\n\n## [v1.9.9] - 2026-10-01\n\n- initial\n",
+		".changes/220-chat.md": "### chat fix",
 	})
 
 	stderr := captureStderr(t)
@@ -211,9 +274,6 @@ func TestMergeSkipsAFragmentAlreadyInlined(t *testing.T) {
 
 	if n := strings.Count(got, "### chat fix"); n != 1 {
 		t.Fatalf("entry rendered %d times, want 1:\n%s", n, got)
-	}
-	if !strings.Contains(got, "### policy fix") {
-		t.Errorf("the pending entry was dropped:\n%s", got)
 	}
 	if !strings.Contains(said, "220-chat.md") {
 		t.Errorf("the skipped fragment was not reported, want it named:\n%s", said)
