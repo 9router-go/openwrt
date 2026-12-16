@@ -493,6 +493,26 @@ o.default = "0"
 o = s:option(Flag, "grok_web_plain_http", translate("Grok web: plain HTTP"),
 	translate("Send grok-web requests as plain HTTP instead of through the stealth transport. Off unless grok-web cannot reach the provider at all."))
 o.default = "0"
+-- The four output-mode flags. The gateway reads RTK_ENABLED as a tripwire
+-- (params.go: RTK_ENABLED != "false"), so it ships on and only its own '0'
+-- exports the exact RTK_ENABLED=false; the other three are enabled only by the
+-- exact "true", so '1' exports CAVEMAN_ENABLED / PONYTAIL_ENABLED /
+-- ADHD_ENABLED and '0' (the packaged default) exports nothing — absent is
+-- off. Output modes change the shape of the gateway's answers, not which
+-- provider is reachable, so every one of them is safe to flip without a
+-- reachability side.
+o = s:option(Flag, "output_rtk", translate("RTK output mode"),
+	translate("The gateway's terse-response mode, on by default. Turning it off exports RTK_ENABLED=false; an empty or non-boolean value reads as the packaged 1."))
+o.default = "1"
+o = s:option(Flag, "output_caveman", translate("Caveman output mode"),
+	translate("Cavestyle answers: short, blunt sentences. Off by default and exports nothing until it reads 1."))
+o.default = "0"
+o = s:option(Flag, "output_ponytail", translate("Ponytail output mode"),
+	translate("Ponytail-style answers: minimal footer per message. Off by default and exports nothing until it reads 1."))
+o.default = "0"
+o = s:option(Flag, "output_adhd", translate("ADHD output mode"),
+	translate("Action-first formatting: the next step leads. Off by default and exports nothing until it reads 1."))
+o.default = "0"
 -- The opencode executor's two stealth switches. The gateway reads each with
 -- os.Getenv(...) == "1" (opencode_stealth.go), so off (the default) exports
 -- nothing and leaves the executor's reference transport in place.

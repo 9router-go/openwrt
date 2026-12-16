@@ -4166,6 +4166,96 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+        # 9m. the four output-mode flags reach procd as RTK_ENABLED /
+        # CAVEMAN_ENABLED / PONYTAIL_ENABLED / ADHD_ENABLED. The gateway
+        # reads them in params.go: RTK_ENABLED is a tripwire — anything but
+        # the exact "false" is enabled, so it ships on — while CAVEMAN,
+        # PONYTAIL and ADHD are enabled only by the exact "true" and ship
+        # off. So output_rtk's '0' must export the exact "false" (an unset
+        # variable is the on state the tripwire defaults to), and the other
+        # three's '0' leaves the variable unset: unset is the state every box
+        # ships in for those. Self-contained recorder, the same shape as the
+        # blocks above.
+        output_modes = (
+            ("output_rtk", "RTK_ENABLED"),
+            ("output_caveman", "CAVEMAN_ENABLED"),
+            ("output_ponytail", "PONYTAIL_ENABLED"),
+            ("output_adhd", "ADHD_ENABLED"),
+        )
+
+        def start_mode(option, value):
+            captured = os.path.join(tmp, "procd_mode.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_mode.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in output_modes:
+            tripwire = env_name == "RTK_ENABLED"
+            # '1' is the enabling state for all four: RTK_ENABLED=true is
+            # what the tripwire reads as on, and the exact "true" is what
+            # enables the other three.
+            r = start_mode(option, "1")
+            case("%s 1 becomes %s=true" % (option, env_name),
+                 ("env %s=true" % env_name) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s 1 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # '0' is the disabling state, and the two env shapes are not the
+            # same: the tripwire treats an unset variable as on, so the
+            # export must be the exact "false"; the other three compare
+            # against "true", so unset is off and exporting nothing is the
+            # state a box with the flag off ships in.
+            r = start_mode(option, "0")
+            if tripwire:
+                case("%s 0 becomes %s=false" % (option, env_name),
+                     ("env %s=false" % env_name) in r.procd,
+                     "procd params: %r" % (r.procd,))
+            else:
+                case("%s 0 exports nothing" % option,
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+            case("%s 0 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The arithmetic guard: a present-but-empty option is a value,
+            # not an absent one, and an empty operand is an error in ash
+            # that takes the branch on the error status instead of on a
+            # value. Each option's own default stands — 1 for the tripwire
+            # (RTK ships on), 0 for the other three.
+            for flag in ("", "true", "yes", "on", "1 "):
+                r = start_mode(option, flag)
+                if tripwire:
+                    case("%s %r reads as its default 1" % (option, flag),
+                         "env RTK_ENABLED=true" in r.procd
+                         and r.returncode == 0,
+                         "procd params: %r" % (r.procd,))
+                else:
+                    case("%s %r exports nothing" % (option, flag),
+                         env_name not in r.procd
+                         and r.returncode == 0,
+                         "procd params: %r" % (r.procd,))
+                case("%s %r leaves stderr clean" % (option, flag),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9f. the jailbreak importer's private-network switch reaches procd as
         # JAILBREAK_IMPORT_ALLOW_PRIVATE, and only when the operator asks for
         # it. The gateway compares the variable against the exact "1"
