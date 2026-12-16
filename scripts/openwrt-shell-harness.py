@@ -4386,6 +4386,118 @@ def main():
             case("injection_guard %r leaves stderr clean" % flag,
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 9h. the two ZCode plan settings reach procd as ZCODE_OAUTH_ORIGIN
+        # and ZCODE_PLAN_JWT, and only when the operator names them. The
+        # device-code OAuth flow reads ZCODE_OAUTH_ORIGIN as the base of the
+        # z.ai endpoints it calls (handlers/oauth/zcode_device.go:
+        # zcodeOAuthOrigin, defaulting to https://zcode.z.ai while the
+        # variable is empty or absent), and the executor reads ZCODE_PLAN_JWT
+        # as the bearer token it sends when no dashboard connection carries
+        # one (executor/zcode.go: zcodeResolveJWT). Both default to empty and
+        # export nothing, so a fresh box keeps the gateway's own origin and
+        # the "add a zcode connection via the dashboard" answer - which is
+        # what an unset variable already means to the gateway.
+        # zcode_oauth_origin is an origin, the same rule base_url carries:
+        # http:// or https:// and a host charset, no path, no whitespace. The
+        # plan JWT is an opaque bearer token the executor writes into an
+        # Authorization header verbatim (zcodeDoRequest:
+        # headers["authorization"] = "Bearer " + jwt), so its only guard is
+        # the magnitude bound every other secret in this file carries.
+        # Self-contained recorder, the antigravity one's shape with a
+        # private LOGGER_FILE: the refusals log a line naming the value, and
+        # that text must not land in the shared log other cases count.
+        zcode_strings = (
+            ("zcode_oauth_origin", "ZCODE_OAUTH_ORIGIN"),
+            ("zcode_plan_jwt", "ZCODE_PLAN_JWT"),
+        )
+        zcode_logger = os.path.join(tmp, "zcode_logger.log")
+
+        def start_zcode(option, value):
+            captured = os.path.join(tmp, "procd_zcode.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_zcode.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            zcode_env = dict(env)
+            zcode_env["LOGGER_FILE"] = zcode_logger
+            r = run([sh, path], zcode_env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in zcode_strings:
+            # The default: empty exports nothing. The gateway keeps its own
+            # packaged value while the variable is absent, and an empty
+            # variable would be read the same way - the export keeps the
+            # two states distinct.
+            r = start_zcode(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The origin's own values, and the refusals: the scheme arm, an
+        # empty host, a path, and a value carrying a byte an origin may not.
+        for good in ('https://zcode.z.ai', 'http://127.0.0.1:8443',
+                     'https://zai.example.com'):
+            r = start_zcode("zcode_oauth_origin", good)
+            case("zcode_oauth_origin (%s) becomes ZCODE_OAUTH_ORIGIN" % good,
+                 ("env ZCODE_OAUTH_ORIGIN=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        for bad in ('zcode.z.ai', 'ftp://zcode.z.ai', 'http://',
+                    'http://zcode.z.ai/api/v1', 'http://zcode z.ai'):
+            r = start_zcode("zcode_oauth_origin", bad)
+            case("zcode_oauth_origin (%r) exports nothing" % bad,
+                 "ZCODE_OAUTH_ORIGIN" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        open(zcode_logger, "w").close()
+        r = start_zcode("zcode_oauth_origin", "zcode.z.ai")
+        zcode_logged = open(zcode_logger).read()
+        case("a refused zcode_oauth_origin is logged, naming the value",
+             "zcode.z.ai" in zcode_logged
+             and "is not an http(s) origin" in zcode_logged,
+             "logger: %r" % (zcode_logged,))
+        # The plan JWT is an opaque bearer token: the shape a device flow
+        # hands back, exported verbatim.
+        jwt_value = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoiMTIzNDU2In0.abc123def456"
+        r = start_zcode("zcode_plan_jwt", jwt_value)
+        case("zcode_plan_jwt (a plan JWT) becomes ZCODE_PLAN_JWT",
+             ("env ZCODE_PLAN_JWT=%s" % jwt_value) in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("zcode_plan_jwt does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The bound: 256 bytes is longer than any plan JWT, so a longer
+        # value is a pasted blob, refused whole and logged.
+        open(zcode_logger, "w").close()
+        r = start_zcode("zcode_plan_jwt", "x" * 257)
+        case("a zcode_plan_jwt longer than 256 bytes exports nothing",
+             "ZCODE_PLAN_JWT" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a long zcode_plan_jwt is logged and does not abort start",
+             r.returncode == 0 and r.stderr.strip() == ""
+             and "is longer than 256 bytes" in open(zcode_logger).read(),
+             "exit %d, stderr %r, logger %r"
+             % (r.returncode, r.stderr[-200:],
+                open(zcode_logger).read()[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

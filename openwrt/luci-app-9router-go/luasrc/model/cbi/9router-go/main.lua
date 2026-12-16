@@ -1157,4 +1157,48 @@ o.placeholder = translate("kept from install")
 secret_o("cline_oauth_client_secret", "Cline OAuth client secret",
 	"OAuth client secret for cline. Empty keeps the app the gateway ships with.")
 
+-- The two ZCode plan settings. The device-code OAuth flow reads
+-- ZCODE_OAUTH_ORIGIN as the base of the z.ai endpoints it calls
+-- (handlers/oauth/zcode_device.go: zcodeOAuthOrigin, defaulting to
+-- https://zcode.z.ai while the variable is empty or absent), and the
+-- executor reads ZCODE_PLAN_JWT as the bearer token it sends when no
+-- dashboard connection carries one (executor/zcode.go: zcodeResolveJWT).
+-- Both default to empty and export nothing, and the service applies the
+-- same rules here at export time, so what the page accepts is what the
+-- service exports.
+local function parse_zcode_origin(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no origin" rather than as a value to refuse
+		return submitted
+	end
+	local host = submitted:match("^https?://(.*)$")
+	if not host then
+		return nil,
+			translate("ZCode origin must be an http:// or https:// origin: ")
+			.. submitted
+	end
+	if host == "" or host:match("[^0-9A-Za-z.:-]") then
+		return nil,
+			translate("ZCode origin carries a byte an origin may not: ")
+			.. submitted
+	end
+	return submitted
+end
+
+o = s:option(Value, "zcode_oauth_origin", translate("ZCode OAuth origin (ZCODE_OAUTH_ORIGIN)"),
+	translate("Origin of the z.ai endpoints the ZCode device-code login calls, for example https://zcode.z.ai. An origin only: no path and no trailing slash. Empty keeps the gateway's own default."))
+o.datatype = "string"
+o.placeholder = "https://zcode.z.ai"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_zcode_origin(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+secret_field("zcode_plan_jwt", "ZCode plan JWT",
+	"Bearer token the gateway sends to the ZCode plan endpoint when no dashboard connection carries one, exported as ZCODE_PLAN_JWT. Leave this empty to keep the stored token.")
+
 return m
