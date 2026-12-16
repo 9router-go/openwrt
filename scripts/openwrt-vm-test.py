@@ -615,6 +615,26 @@ def main():
             check("gateway answers /health",
                   ok and "OK=1" in out, out)
 
+            # --- the dashboard answers where an operator's browser sits ---
+            # Everything above polls loopback, and the bind host, the port and
+            # the LAN firewall rule are each asserted in isolation elsewhere:
+            # the three together - which is what reachability is - were never
+            # proven. An init script that exports a hardcoded HOST=127.0.0.1
+            # keeps every one of those checks green: the value binds, the port
+            # answers on loopback, and the rule is still installed, while the
+            # dashboard is unreachable from the LAN. The guest's br-lan was
+            # moved onto the slirp subnet above, so 10.0.2.15 is the address
+            # an operator on that network would use. The count is asserted
+            # rather than a substring of the body: the console echoes the
+            # command line, the echoed line carries the grep pattern itself,
+            # and only grep -c's own number can fail.
+            ok, out = ser.command(
+                "wget -qO- http://10.0.2.15:%s/health 2>/dev/null "
+                "| grep -c '\"status\":\"ok\"'" % args.port,
+                "#")
+            check("the dashboard answers on the guest's LAN address",
+                  ok and last_line(out).strip() == "1", out)
+
             # --- UCI config was created by postinst ---
             ok, out = ser.command("uci get 9router-go.main.port", "#")
             check("uci config present",
