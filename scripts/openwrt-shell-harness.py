@@ -5252,6 +5252,37 @@ def main():
                  and "== OpenWrt 18.06.9 ==" not in (r.stdout or ""),
                  "exit %d, stderr=%r" % (
                      r.returncode, (r.stderr or "")[-300:]))
+
+            # A red kiri run reported its FAIL lines with nothing beside
+            # them: check_cmd ran "$@" >/dev/null 2>&1, so the opkg output,
+            # the logread line and the /health answer the failing command
+            # produced were discarded. The VM suite prints the captured
+            # output of every failed check (scripts/openwrt-vm-test.py
+            # check()) for exactly this reason, and check_cmd now does the
+            # same. The stub below fails one check with a named reason and
+            # passes everything the run needs to reach it.
+            bindir3 = os.path.join(tmp, "bin-kiri-fail")
+            os.makedirs(bindir3, exist_ok=True)
+            kiri_fail_stub = os.path.join(bindir3, "kiri")
+            write(kiri_fail_stub,
+                  "#!/bin/sh\n"
+                  "case \"$*\" in\n"
+                  '  *"/etc/init.d/9router-go status"*)\n'
+                  '    echo "kiri: exec failed: /etc/init.d/9router-go status: '
+                  'not running" >&2\n'
+                  "    exit 1 ;;\n"
+                  '  *"openwrt_release"*) echo 18.06.9 ;;\n'
+                  "esac\n"
+                  "exit 0\n", 0o755)
+            kiri_fail_env = dict(os.environ)
+            kiri_fail_env["PATH"] = bindir3 + os.pathsep + kiri_fail_env["PATH"]
+            r = run([bash, kiri_script, "--ipk-dir", ipk_dir,
+                     "--versions", "18.06.9"], kiri_fail_env, cwd=tree)
+            case("a failed kiri check prints the command's output",
+                 "FAIL  service reports running" in (r.stdout or "")
+                 and "kiri: exec failed: /etc/init.d/9router-go status: not running"
+                 in (r.stdout or ""),
+                 "exit %d, stdout=%r" % (r.returncode, (r.stdout or "")[-400:]))
         # 10. bump-version.sh must refuse a version that is not newer than
         # VERSION, and must not write anything before the manifest edit is
         # validated. It checked shape only and wrote VERSION first:
