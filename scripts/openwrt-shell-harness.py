@@ -32,6 +32,7 @@ candidate that resolves back to itself, so that form terminates.
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -5750,6 +5751,26 @@ def main():
                             "/etc/9router-go/sysupgrade-data-dir",
                             "/opt/9router/db", "/opt/9router/uploads"],
              "keep list: %r" % (keep_paths,))
+        # An ACL file grant is a promise about a path the session touches: a
+        # read grant on a path no shipped Lua reads is a read grant a local
+        # user can abuse, because rpcd opens whatever the ACL names.
+        acl = json.loads(open(os.path.join(src, "luci-app-9router-go/acl.json")).read())
+        app = acl["luci-app-9router-go"]
+        grants = sorted(set(app["read"]["file"]) | set(app["write"]["file"]))
+        touched = set()
+        for name in ("luci-app-9router-go/luasrc/controller/9router-go.lua",
+                     "luci-app-9router-go/luasrc/view/9router-go/overview.htm"):
+            for line in open(os.path.join(src, name)).read().splitlines():
+                if re.search(r"fs\.readfile|io\.popen|os\.execute", line):
+                    for literal in re.findall(r'"(/[^"]*)"', line):
+                        token = literal.split()[0] if literal.split() else ""
+                        if token.startswith("/"):
+                            touched.add(token)
+        unbacked = [p for p in grants if p not in touched]
+        case("every ACL file grant is a path the shipped controller or overview touches",
+             not unbacked,
+             "grants no shipped file touches: %r (touched: %r)"
+             % (unbacked, sorted(touched)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
