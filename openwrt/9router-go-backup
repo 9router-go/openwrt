@@ -145,7 +145,16 @@ take_lock() {
 		fi
 	fi
 	printf '%s\n' "$$" > "$lock/pid"
-	trap 'rm -rf "$lock"' EXIT INT TERM
+	# A signal ends the run. The INT TERM arm used to be the EXIT handler
+	# (`rm -rf` with no exit), so a TERM during the copy released the lock while
+	# the copy was still writing and the script then carried on to print
+	# "saved ..." and exit 0: a second backup starting in that window took the
+	# same target with two writers, the corruption the lock exists to prevent.
+	# The removal stays on EXIT, which an `exit` from a trap still runs, so the
+	# lock is held until the process is gone and a signalled copy answers
+	# non-zero.
+	trap 'rm -rf "$lock"' EXIT
+	trap 'exit 1' INT TERM
 }
 
 # copy_state writes the database, its uncheckpointed -wal, and the uploads

@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -3465,6 +3466,56 @@ def main():
              and "data-keep-forever.sqlite" in left
              and len(scheduled) == 7,
              "left: %r" % (left,))
+        # 8k. the lock is released on EXIT only. The INT TERM arm ran the same
+        # handler as EXIT — `rm -rf "$lock"` with no exit — so a SIGTERM during
+        # the copy dropped the lock while the copy was still writing and the
+        # script then carried on to print "saved ..." and exit 0: a cron run or
+        # the LuCI Backup now button that started in that window took the same
+        # target with two writers, the exact corruption the lock exists to
+        # prevent, and the operator was told the interrupted copy had succeeded.
+        # A signal now ends the run (`exit 1`), with the removal kept on EXIT,
+        # so the lock is held until the process is gone and the answer is
+        # non-zero.
+        lingering_cp = os.path.join(tmp, "cp-lingers")
+        write(lingering_cp,
+              '#!/bin/sh\n# A copy that takes 3s, so the signal lands mid-copy.\n'
+              'sleep 3\n'
+              'exec cp -f "$@"\n', 0o755)
+        signal_out = os.path.join(tmp, "signal-target.sqlite")
+        write(db_file, "checkpointed\n", 0o644)
+        for sibling in (db_file + "-wal", db_file + "-shm"):
+            if os.path.exists(sibling):
+                os.remove(sibling)
+        # No pid file: was_running is 0, so the drain wait and the restart after
+        # the copy stay out of this case's timing.
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
+        bk_signal = os.path.join(tmp, "9router-go-backup-signal")
+        write(bk_signal,
+              retarget_helper(open(os.path.join(src, "9router-go-backup")).read())
+              .replace("cp -f ", '"%s" ' % sh_path(lingering_cp)))
+        proc = subprocess.Popen([sh, bk_signal, "save", signal_out],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, cwd=tmp, env=helper_env)
+        # POSIX defers a trap until the command it interrupted has completed, so
+        # the 0.6s mark sits inside the stub's sleep on every shell this suite
+        # and the VM job run under.
+        time.sleep(0.6)
+        os.kill(proc.pid, signal.SIGTERM)
+        case("a signalled copy holds the lock until the copy finishes",
+             os.path.isdir(lock_dir),
+             "lock removed mid-copy: %s" % (not os.path.isdir(lock_dir),))
+        out_signal, err_signal = proc.communicate(timeout=60)
+        case("a SIGTERM during the copy answers non-zero and prints no saved line",
+             proc.returncode != 0 and "saved" not in out_signal,
+             "exit %d, stdout %r, stderr %r" % (
+                 proc.returncode, out_signal[-200:], err_signal[-200:]))
+        # The removal is kept on EXIT, so the signalled run still frees the
+        # lock: a signal must not cost every later backup its turn.
+        case("a signalled copy still releases the lock once the process is gone",
+             not os.path.isdir(lock_dir),
+             "lock left: %s" % (os.path.isdir(lock_dir),))
+        shutil.rmtree(lock_dir, ignore_errors=True)
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is

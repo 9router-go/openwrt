@@ -930,7 +930,10 @@ mkdir and the pid write — is backed off from rather than stolen: it is a
 holder that is still starting, not one that died. `restore` obeys the same
 lock before it stages or deletes
 anything: it is a fourth writer of the live database, and a restore over a copy
-in flight takes that copy's `-wal` with it.
+in flight takes that copy's `-wal` with it. A `SIGTERM` or `SIGINT` during the
+copy ends the run and answers non-zero rather than reporting a saved backup,
+and the lock is held until the process is gone: nothing takes the target while
+an interrupted copy is still writing it.
 
 ```sh
 uci set 9router-go.main.backup_schedule='daily'   # off (default) | daily | weekly
