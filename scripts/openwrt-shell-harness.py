@@ -3761,6 +3761,112 @@ def main():
             case("reserved_api_key %r does not abort start" % bad,
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 9c. The three Azure OpenAI options reach procd as AZURE_ENDPOINT /
+        # AZURE_API_VERSION / AZURE_DEPLOYMENT, and only when set: the
+        # gateway reads each from the environment (provider_azure.go:
+        # AZURE_ENDPOINT with api.openai.com as its own fallback,
+        # AZURE_API_VERSION with 2024-10-01-preview, AZURE_DEPLOYMENT with
+        # the model's name), so empty — the packaged default — exports
+        # nothing and keeps the gateway's own values. A value the guard
+        # refuses is exported nowhere, so the page can never show a stored
+        # Azure setting the service drops. Self-contained recorder, the
+        # same shape as the plain-HTTP block above.
+        azure_strings = (
+            ("azure_endpoint", "AZURE_ENDPOINT"),
+            ("azure_api_version", "AZURE_API_VERSION"),
+            ("azure_deployment", "AZURE_DEPLOYMENT"),
+        )
+
+        def start_azure(option, value):
+            captured = os.path.join(tmp, "procd_azure.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_azure.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in azure_strings:
+            # Empty is the packaged default and exports nothing: an empty
+            # variable in the environment is not the same contract as an
+            # unset one, because the gateway reads "" and keeps its own
+            # default either way but a set-but-empty value is what a page
+            # that cleared its field leaves behind.
+            r = start_azure(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_azure("azure_endpoint",
+                        "https://my-resource.openai.azure.com")
+        case("azure_endpoint becomes AZURE_ENDPOINT",
+             "env AZURE_ENDPOINT=https://my-resource.openai.azure.com"
+             in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("azure_endpoint does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # A path is part of an Azure endpoint (an API-management gateway
+        # prefixes one), so the byte set carries the separator a URL needs
+        # and refuses what is neither: a scheme-less value, whitespace, a
+        # query string's '?' and '#'.
+        for good in ('http://127.0.0.1:20130',
+                     'https://res.openai.azure.com/openai',
+                     'https://9router.lan'):
+            r = start_azure("azure_endpoint", good)
+            case("azure_endpoint (%s) is exported" % good,
+                 ("env AZURE_ENDPOINT=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+        for bad in ('my-resource.openai.azure.com', 'ftp://x.invalid',
+                    'https://res.openai.azure.com?api-version=2024',
+                    'https://res openai azure com', 'https://'):
+            r = start_azure("azure_endpoint", bad)
+            case("azure_endpoint (%r) exports nothing" % (bad,),
+                 "AZURE_ENDPOINT" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The two bounded strings: exported verbatim when they fit, and
+        # exported nothing when they do not. 64 characters is Azure's own
+        # limit for a deployment name, so a longer value is a copy-paste
+        # error the gateway would build into a URL it cannot call.
+        for option, env_name in (
+                ("azure_api_version", "AZURE_API_VERSION"),
+                ("azure_deployment", "AZURE_DEPLOYMENT")):
+            for value in ('2024-10-01-preview', 'gpt-4', 'a' * 64):
+                ok = 1 if len(value) <= 64 else 0
+                r = start_azure(option, value)
+                case("%s (%d chars) is %s" % (option, len(value),
+                                              "exported" if ok else
+                                              "refused"),
+                     ("env %s=%s" % (env_name, value) in r.procd) == bool(ok)
+                     and r.returncode == 0 and r.stderr.strip() == "",
+                     "procd params: %r, exit %d, stderr %r"
+                     % (r.procd, r.returncode, r.stderr[-200:]))
+            r = start_azure(option, 'a' * 65)
+            case("%s (65 chars) exports nothing" % option,
+                 env_name not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

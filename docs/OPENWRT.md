@@ -240,6 +240,13 @@ uci set 9router-go.main.grok_web_plain_http='0'
 # only an http(s) URL up to 512 bytes is exported; empty (default) keeps GitHub in place (see GitHub mirrors)
 uci set 9router-go.main.github_api_mirror=''
 uci set 9router-go.main.github_raw_mirror=''
+# the three Azure OpenAI settings, all default empty: an http(s) URL exports
+# AZURE_ENDPOINT, and a value up to 64 characters exports AZURE_API_VERSION /
+# AZURE_DEPLOYMENT; empty or a refused value exports nothing and the gateway
+# keeps its own defaults (see Azure OpenAI)
+uci set 9router-go.main.azure_endpoint=''
+uci set 9router-go.main.azure_api_version=''
+uci set 9router-go.main.azure_deployment=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -741,6 +748,16 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
+## Azure OpenAI
+
+```sh
+uci set 9router-go.main.azure_endpoint='https://my-resource.openai.azure.com'
+uci set 9router-go.main.azure_api_version='2024-10-01-preview'
+uci set 9router-go.main.azure_deployment='gpt-4'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 The gateway reads `ANTIGRAVITY_OAUTH_CLIENT_ID` and
 `ANTIGRAVITY_OAUTH_CLIENT_SECRET` with `os.Getenv`
 (`internal/handlers/oauth/antigravity.go`) and keeps the OAuth app it ships
@@ -754,6 +771,30 @@ the service carries: a longer value is refused whole, exports nothing, and is
 logged naming the option. The client id names the app and is not a secret; the
 secret is the credential, and it sits in `/etc/config/9router-go` in plain
 text — set it from the shell, not over a channel that logs commands.
+
+The gateway reads the three Azure OpenAI settings from the environment
+(`provider_azure.go`: `AZURE_ENDPOINT`, `AZURE_API_VERSION`,
+`AZURE_DEPLOYMENT`) and applies its own fallback when a variable is unset —
+`https://api.openai.com` for the endpoint, `2024-10-01-preview` for the
+api-version, and the model's own name for the deployment. On OpenWrt, where
+there is no `.env` and no environment file, these three UCI options are the
+only way to name them, so an operator with an Azure account had no way to
+point the executor at their resource at all.
+
+All three default to empty, which exports nothing and keeps the gateway's own
+values — the state a box with no Azure account ships in, and one a LuCI form
+that never wrote the field reads the same way. The endpoint is exported only
+when it is an `http://` or `https://` URL whose bytes are the ones a URL
+carries — letters, digits, `.`, `-`, `:` and the `/` an API-management
+gateway prefixes — so a scheme-less value, a scheme with no host, whitespace
+or a query string's `?` exports nothing and leaves a line in the log naming
+it. The api-version and the deployment are bounded at 64 characters, Azure's
+own limit for a deployment name, and a longer value exports nothing the same
+way: the two go
+into the request's query string and path segment, so a value wider than a
+real one is a URL nobody can call. The LuCI page carries the same rules, so
+a spelling the service would drop is refused beside the field instead of
+being stored.
 
 ## Database on a USB mount
 

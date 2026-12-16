@@ -483,6 +483,63 @@ o = s:option(Value, "github_raw_mirror", translate("Raw mirror (GITHUB_RAW_MIRRO
 	translate("Mirror base URL for raw.githubusercontent.com, for example https://mirror.example.com. Empty keeps GitHub. A path behind the host is allowed."))
 o.datatype = "string"
 o.placeholder = "https://mirror.example.com"
+-- The three Azure OpenAI settings. The gateway reads each from the environment
+-- (provider_azure.go: AZURE_ENDPOINT, AZURE_API_VERSION, AZURE_DEPLOYMENT) and
+-- applies its own fallback when a variable is unset, so empty exports nothing
+-- and keeps the gateway's own values — the state a box with no Azure account
+-- ships in. The endpoint is validated with the export's own rule and the other
+-- two are bounded at 64 characters, Azure's own limit for a deployment name,
+-- so what the page stores is what the service exports.
+local function parse_azure_endpoint(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no endpoint" rather than as a value to refuse
+		return submitted
+	end
+	local rest = submitted:match("^https?://(.*)$")
+	if not rest or rest == "" or rest:match("[^0-9A-Za-z.:/]") then
+		return nil,
+			translate("Azure endpoint must be an http(s) URL: ")
+			.. submitted
+	end
+	return submitted
+end
+
+local function azure_bounded(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value > 64 then
+		return nil,
+			translate("Value is longer than 64 characters: ")
+			.. value
+	end
+	return value
+end
+
+o = s:option(Value, "azure_endpoint", translate("Azure endpoint (AZURE_ENDPOINT)"),
+	translate("Base URL of the Azure OpenAI resource, for example https://my-resource.openai.azure.com. Leave empty to use the gateway's own default."))
+o.datatype = "string"
+o.placeholder = "https://my-resource.openai.azure.com"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_azure_endpoint(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "azure_api_version", translate("Azure api-version (AZURE_API_VERSION)"),
+	translate("Azure OpenAI api-version the gateway calls, for example 2024-10-01-preview. Leave empty for the gateway's own default."))
+o.datatype = "string"
+o.placeholder = "2024-10-01-preview"
+o.validate = azure_bounded
+
+o = s:option(Value, "azure_deployment", translate("Azure deployment (AZURE_DEPLOYMENT)"),
+	translate("Name of the Azure OpenAI deployment the gateway calls. Leave empty for the gateway's own default."))
+o.datatype = "string"
+o.placeholder = "gpt-4"
+o.validate = azure_bounded
 o = s:option(Value, "trusted_proxies", translate("Trusted proxy ranges"),
 	translate("Comma-separated CIDR ranges whose forwarded headers are trusted. Read before the flag above."))
 o.datatype = "string"
