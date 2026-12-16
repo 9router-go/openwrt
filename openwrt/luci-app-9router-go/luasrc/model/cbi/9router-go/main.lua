@@ -1294,6 +1294,40 @@ o.validate = function(self, value, section)
 	end
 	return normalized or value
 end
+-- The extra CA bundle, exported as NODE_EXTRA_CA_CERTS. The gateway reads
+-- the variable as a plain present/absent switch (proxy/gzip_request.go,
+-- freebuff_identity.go): non-empty means a bundle is on disk, and the value
+-- is that bundle's own path, so an empty field exports nothing and the
+-- system roots stand. The gateway opens the bundle once at startup, so the
+-- page stores only an absolute path under the configured data_dir or /etc —
+-- the export refuses the same spellings, so what the page stores is what
+-- the service exports.
+local function parse_extra_ca_certs(value)
+	if value == nil or value == "" then
+		return value
+	end
+	if not value:match("^/") or value:match("%s") then
+		return nil,
+			translate("Must be an absolute path: ") .. value
+	end
+	if #value > 256 then
+		return nil,
+			translate("Must be at most 256 bytes") .. ": " .. value
+	end
+	return value
+end
+
+o = s:option(Value, "extra_ca_certs", translate("Extra CA bundle (NODE_EXTRA_CA_CERTS)"),
+	translate("Absolute path of an extra CA bundle the gateway loads beside the system roots, under the configured data_dir or /etc. Leave empty for the system roots alone."))
+o.datatype = "string"
+o.placeholder = "/etc/9router-go/extra-ca.pem"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_extra_ca_certs(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
 
 secret_field("zcode_plan_jwt", "ZCode plan JWT",
 	"Bearer token the gateway sends to the ZCode plan endpoint when no dashboard connection carries one, exported as ZCODE_PLAN_JWT. Leave this empty to keep the stored token.")

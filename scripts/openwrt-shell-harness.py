@@ -7479,6 +7479,91 @@ def main():
                  "exit %d, stderr %r, logger %r"
                  % (r.returncode, r.stderr[-200:],
                     open(logger_file).read()[-200:]))
+
+        # 25b. the extra CA bundle reaches procd as NODE_EXTRA_CA_CERTS.
+        # The gateway reads the variable as a plain present/absent switch
+        # (proxy/gzip_request.go, freebuff_identity.go): non-empty means an
+        # extra CA bundle is on disk, and the value is the bundle's own
+        # path. An image with a private-CA upstream is the case that needs
+        # it, and on OpenWrt there is no .env and no environment file, so
+        # this UCI option is the only way to name the bundle. The value is
+        # bound the way log_file is: an absolute path under the configured
+        # data_dir or /etc, plus a length bound that keeps a paste out of an
+        # environment variable. Empty (the packaged default) exports
+        # nothing, which is the state an unset variable already means to
+        # the gateway.
+        ca_good = ("/etc/9router-go/extra-ca.pem",
+                   "/etc/ssl/certs/my-ca.crt",
+                   data_dir + "/extra-ca.pem")
+        # /opt/9router is the DEFAULT data_dir, not this run's: the
+        # recorder injects the harness's own data_dir, so a bundle under
+        # the default directory is refused here exactly as a router with a
+        # custom data_dir refuses it.
+        ca_bad = ("extra-ca.pem", "./extra-ca.pem", "/tmp/extra-ca.pem",
+                  "/opt/9router/extra-ca.pem", "/etcssl/extra-ca.pem")
+        ca_long = "/etc/" + ("a" * 252)
+        ca_logger = os.path.join(tmp, "ca_logger.log")
+
+        def start_ca(option, value):
+            captured = os.path.join(tmp, "procd_ca.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_ca.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            # A private LOGGER_FILE: the refusal cases below drive values
+            # the guard logs, and those lines must not land in the shared
+            # log — the log_file case counts every "not an absolute path"
+            # line the whole run wrote, and a refused CA path is logged
+            # the same kind of line.
+            ca_env = dict(env)
+            ca_env["LOGGER_FILE"] = ca_logger
+            open(ca_logger, "w").close()
+            r = run([sh, path], ca_env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_ca("extra_ca_certs", "")
+        case("extra_ca_certs '' exports nothing",
+             "NODE_EXTRA_CA_CERTS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("extra_ca_certs '' does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for good in ca_good:
+            r = start_ca("extra_ca_certs", good)
+            case("extra_ca_certs %s becomes NODE_EXTRA_CA_CERTS" % good,
+                 ("env NODE_EXTRA_CA_CERTS=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("extra_ca_certs %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ca_bad + (ca_long,):
+            short = bad[:40] + ("..." if len(bad) > 40 else "")
+            r = start_ca("extra_ca_certs", bad)
+            case("extra_ca_certs %r exports nothing" % short,
+                 "NODE_EXTRA_CA_CERTS" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("extra_ca_certs %r is logged and does not abort start" % short,
+                 r.returncode == 0 and r.stderr.strip() == ""
+                 and "extra_ca_certs" in open(ca_logger).read()
+                 and "exporting nothing" in open(ca_logger).read(),
+                 "exit %d, stderr %r, logger %r"
+                 % (r.returncode, r.stderr[-200:],
+                    open(ca_logger).read()[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

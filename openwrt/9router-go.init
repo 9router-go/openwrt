@@ -1321,6 +1321,41 @@ local github_copilot_cli_version github_copilot_machine_id
 				fi ;;
 		esac
 	fi
+	# The extra CA bundle the gateway loads beside the system roots. The
+	# gateway reads NODE_EXTRA_CA_CERTS as a plain present/absent switch
+	# (proxy/gzip_request.go, freebuff_identity.go): non-empty means an
+	# extra bundle is on disk, and the value is that bundle's own path.
+	# An image whose upstreams use a private CA is the case that needs
+	# it, and on OpenWrt there is no .env and no environment file, so
+	# this option is the only way to name the bundle. Empty — the
+	# packaged default — exports nothing, which is the state an unset
+	# variable already means to the gateway.
+	config_get extra_ca_certs main extra_ca_certs ''
+	# The gateway opens the bundle once at startup, so the value is bound
+	# the way log_file is, plus the two directories an operator can write
+	# to without leaving the overlay: an absolute path under the
+	# configured data_dir or /etc. A value anywhere else is refused whole
+	# — /tmp included, which is RAM and gone on reboot — because the miss
+	# would surface as a TLS failure far from the option, with nothing
+	# naming the path that was dropped.
+	ca_base="${data_dir%/}"
+	case "$extra_ca_certs" in
+		'') ;;
+		"$ca_base"/*|/etc/*)
+			# A length bound too: the value travels in an environment
+			# variable, and a paste past 256 bytes is not a path.
+			if [ "${#extra_ca_certs}" -gt 256 ]; then
+				logger -t "$NAME" "extra_ca_certs '$extra_ca_certs' is longer than 256 bytes, exporting nothing"
+				extra_ca_certs=''
+			fi
+			;;
+		*)
+			logger -t "$NAME" "extra_ca_certs '$extra_ca_certs' is not a bundle path under data_dir or /etc, exporting nothing"
+			extra_ca_certs='' ;;
+	esac
+	if [ -n "$extra_ca_certs" ]; then
+		procd_set_param env NODE_EXTRA_CA_CERTS="$extra_ca_certs"
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
