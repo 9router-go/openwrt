@@ -237,6 +237,7 @@ uci set 9router-go.main.reserved_api_key=''
 uci set 9router-go.main.gemini_web_plain_http='0'
 uci set 9router-go.main.deepseek_web_plain_http='0'
 uci set 9router-go.main.grok_web_plain_http='0'
+# only an http(s) URL up to 512 bytes is exported; empty (default) keeps GitHub in place (see GitHub mirrors)
 uci set 9router-go.main.github_api_mirror=''
 uci set 9router-go.main.github_raw_mirror=''
 # the three Azure OpenAI settings, all default empty: an http(s) URL exports
