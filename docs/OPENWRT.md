@@ -615,6 +615,9 @@ uci get 9router-go.main.healthcheck_timeout   # seconds per probe, 5
 # 0 (or any out-of-range value) is not a timeout: it is read as the shipped 5
 # before wget is called, so a stored 0 cannot give the probe a zero deadline.
 uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart, 0
+# a value wider than six digits is not a backoff: it is read as 0 (the default)
+# before the quiet window is computed — the same clamp shape the threshold and
+# timeout rows above describe.
 ```
 
 Every boolean option — `enabled`, `healthcheck`, `auto_update`, `open_lan`,
@@ -653,7 +656,10 @@ the restart that reaches the threshold writes the expiry epoch
 failure counter, and every run before it exits `0` quietly without probing. A
 probe that succeeds clears the marker, so a gateway that came up early is
 monitored again from the next minute. A non-numeric value is ignored, exactly as
-`healthcheck_threshold` and `healthcheck_timeout` already are.
+`healthcheck_threshold` and `healthcheck_timeout` already are. The magnitude
+bound has the same shape: a value wider than six digits is read as `0` (the
+default) — the same clamp the threshold and timeout rows describe — so a stuck
+key cannot arm a window the expiry compare cannot parse.
 
 The gate reads `/etc/init.d/9router-go status` and skips only on a verdict that
 names the service stopped (`not running` or `stopped`). Anything else — including
