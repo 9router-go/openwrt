@@ -957,6 +957,13 @@ def main():
         n = rules_named(db, "9router-go-allow-lan")
         case("open_lan=0 removes the rule", n == 0, "found %d rules" % n)
 
+        # '01' passes the character guard and the switch below reads it as 1:
+        # a zero-padded spelling turned the LAN rule on. The read is an exact
+        # '0'/'1' match now, so '01' takes the option's default (off).
+        start('01', "20130")
+        n = rules_named(db, "9router-go-allow-lan")
+        case("a zero-padded open_lan creates no rule", n == 0, "found %d rules" % n)
+
         # 4. duplicates left by an older package are all removed
         with open(db, "a") as fh:
             fh.write("cfg9000.name=9router-go-allow-lan\n")
@@ -1209,6 +1216,13 @@ def main():
              "procd params: %r" % (r.procd,))
         case("trust_proxy=0 does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # '01' passes the character guard and the switch below reads it as 1:
+        # a zero-padded spelling exported TRUST_PROXY=true. The read is an
+        # exact '0'/'1' match now, so '01' takes the default (off).
+        r = start(0, "20130", trust_proxy='01')
+        case("a zero-padded trust_proxy exports nothing",
+             "env TRUST_PROXY=true" not in r.procd,
+             "procd params: %r" % (r.procd,))
         # A list is only honoured when it is set: the gateway reads
         # TRUSTED_PROXIES first and falls back to TRUST_PROXY, so an empty
         # list must not shadow it either.
@@ -1410,6 +1424,16 @@ def main():
             case("an empty %s does not make the shell complain" % label,
                  res.stderr.strip() == "",
                  "stderr: %r" % res.stderr[-200:])
+
+        # The character guard passes the zero-padded spellings through, and the
+        # arithmetic tests then read '00' as 0 and '01' as 1: a config carrying
+        # `option enabled '00'` stopped a service whose default is on. Each
+        # boolean read is now an exact '0'/'1' match - only those two spellings
+        # keep their values, every other one takes the option's default.
+        r = start(0, "20131", enabled='00')
+        case("a zero-padded enabled still starts the service",
+             "env PORT=20131" in r.procd and r.stderr.strip() == "",
+             "procd params: %r, stderr %r" % (r.procd, r.stderr[-200:]))
 
         # 4b'''. the two booleans that only gate an export and a firewall rule
         # were read straight into `[ ... -eq 1 ]` with no guard at all, while
@@ -1843,6 +1867,12 @@ def main():
              len(probe) == 1, "lines: %r" % (cron_lines(),))
         start(0, "20130", healthcheck='1')
         case("start_service reconciles the probe line idempotently",
+             len(owned("healthcheck")) == 1, "lines: %r" % (cron_lines(),))
+        # '00' passes the character guard and the switch below reads it as
+        # arithmetic off, dropping the probe line the option's default keeps.
+        # The read is exact now, so '00' takes the default (on) the way '' does.
+        start(0, "20130", healthcheck='00')
+        case("a zero-padded healthcheck still installs the probe line",
              len(owned("healthcheck")) == 1, "lines: %r" % (cron_lines(),))
         # The backup owner: the shipped call passed the values to a function
         # that does not exist, so a schedule change never reached cron at boot.

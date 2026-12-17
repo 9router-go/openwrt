@@ -289,9 +289,13 @@ local github_copilot_cli_version github_copilot_machine_id
 	# The switch below is arithmetic, and an empty or non-boolean operand is an
 	# error in ash ("out of range"), not a value: the read that produced it fails
 	# the test and takes the branch. Guard it the way port and the limits below
-	# are guarded, so anything that is not 0 or 1 is this option's default.
+	# are guarded, so anything that is not 0 or 1 is this option's default. The
+	# match is on the exact spellings: '00' and '01' pass a character class but
+	# the arithmetic tests read '00' as 0 and '01' as 1, so only '0' and '1'
+	# keep their values and every other spelling takes the default.
 	case "$enabled" in
-		''|*[!01]*) enabled=1 ;;
+		0) ;;
+		*) enabled=1 ;;
 	esac
 	config_get port main port '20130'
 	# A port the gateway cannot bind is a respawn loop: procd restarts, the
@@ -332,7 +336,8 @@ local github_copilot_cli_version github_copilot_machine_id
 	# Same arithmetic guard: an empty or non-boolean read must be this option's
 	# default (off), not a shell error that happens to land on it.
 	case "$auto_update" in
-		''|*[!01]*) auto_update=0 ;;
+		1) ;;
+		*) auto_update=0 ;;
 	esac
 	config_get auto_update_interval_hours main auto_update_interval_hours '0'
 	config_get jwt_secret main jwt_secret ''
@@ -344,7 +349,8 @@ local github_copilot_cli_version github_copilot_machine_id
 	# an empty or non-boolean read would take the off branch and drop the
 	# once-a-minute probe this package installs by default.
 	case "$healthcheck" in
-		''|*[!01]*) healthcheck=1 ;;
+		0) ;;
+		*) healthcheck=1 ;;
 	esac
 	config_get_bool open_lan main open_lan 0
 	config_get_bool trust_proxy main trust_proxy 0
@@ -361,7 +367,8 @@ local github_copilot_cli_version github_copilot_machine_id
 	# error that happens to land on it.
 	config_get_bool auth_cookie_secure main auth_cookie_secure 0
 	case "$auth_cookie_secure" in
-		''|*[!01]*) auth_cookie_secure=0 ;;
+		1) ;;
+		*) auth_cookie_secure=0 ;;
 	esac
 	config_get_bool trust_cloudflare main trust_cloudflare 0
 	# The same arithmetic guard the three options above carry, for the two
@@ -375,13 +382,16 @@ local github_copilot_cli_version github_copilot_machine_id
 	# gateway's own TRUST_PROXY=true answered `[: bad number` on every start
 	# and took the branch on the error status instead of on a value.
 	case "$open_lan" in
-		''|*[!01]*) open_lan=0 ;;
+		1) ;;
+		*) open_lan=0 ;;
 	esac
 	case "$trust_proxy" in
-		''|*[!01]*) trust_proxy=0 ;;
+		1) ;;
+		*) trust_proxy=0 ;;
 	esac
 	case "$trust_cloudflare" in
-		''|*[!01]*) trust_cloudflare=0 ;;
+		1) ;;
+		*) trust_cloudflare=0 ;;
 	esac
 	# The three web stealth executors' plain-HTTP switches. The gateway reads
 	# each with os.Getenv(...) == "1" (gemini_web_stealth.go,
