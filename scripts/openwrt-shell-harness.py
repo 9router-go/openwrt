@@ -4968,6 +4968,115 @@ def main():
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
 
+        # 9h. seat_attempt_budget_ms reaches procd as SEAT_ATTEMPT_BUDGET_MS,
+        # and only for a positive whole number of milliseconds within the
+        # 600000 ceiling: the gateway's seat retry loop reads a positive int
+        # and falls back to its own default for everything else
+        # (basechk/internal/proxy/retry.go, default 0), so 0 — the shipped
+        # default — exports nothing rather than exporting a variable that
+        # looks chosen and means the default. The numeric read takes the
+        # shared ''|*[!0-9]* guard and the magnitude is bounded before the
+        # range test, the same shape mem_limit carries. Self-contained
+        # recorder, the same shape as the minimax block above.
+
+        def start_seat(value):
+            captured = os.path.join(tmp, "procd_seat.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_seat_attempt_budget_ms=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_seat.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for value in ("", "0"):
+            r = start_seat(value)
+            case("seat_attempt_budget_ms %r exports nothing" % value,
+                 "SEAT_ATTEMPT_BUDGET_MS" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("seat_attempt_budget_ms %r does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_seat("abc")
+        case("a non-numeric seat_attempt_budget_ms exports nothing",
+             "SEAT_ATTEMPT_BUDGET_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a non-numeric seat_attempt_budget_ms does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_seat("25000")
+        case("seat_attempt_budget_ms 25000 reaches the gateway",
+             "env SEAT_ATTEMPT_BUDGET_MS=25000" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("seat_attempt_budget_ms 25000 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The ceiling: only positive values up to 600000 are exported, so a
+        # value above it — and a paste longer than six digits, which the
+        # length bound catches before the range test — is refused with a log
+        # line naming the option instead of reaching the retry loop. Private
+        # LOGGER_FILE: the refusal logs a line naming the value, and that
+        # text must not land in the shared log other cases count.
+        seat_logger = os.path.join(tmp, "seat_logger.log")
+
+        def start_seat_logged(value):
+            captured = os.path.join(tmp, "procd_seat_logged.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_seat_attempt_budget_ms=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_seat_logged.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            seat_env = dict(env)
+            seat_env["LOGGER_FILE"] = seat_logger
+            r = run([sh, path], seat_env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        open(seat_logger, "w").close()
+        r = start_seat_logged("600001")
+        case("seat_attempt_budget_ms above the 600000 ceiling exports nothing",
+             "SEAT_ATTEMPT_BUDGET_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("an over-ceiling seat_attempt_budget_ms is logged",
+             r.returncode == 0
+             and "is above the 600000 ceiling" in open(seat_logger).read(),
+             "exit %d, stderr %r, logger %r"
+             % (r.returncode, r.stderr[-200:], open(seat_logger).read()[-200:]))
+        r = start_seat("1234567")
+        case("a seven-digit seat_attempt_budget_ms exports nothing",
+             "SEAT_ATTEMPT_BUDGET_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a seven-digit seat_attempt_budget_ms does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

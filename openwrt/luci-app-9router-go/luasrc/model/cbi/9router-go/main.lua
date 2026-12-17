@@ -1464,4 +1464,13 @@ o.placeholder = "0"
 -- the export drops zero entirely.
 o.validate = numeric_cap(9999999, 1)
 
+o = s:option(Value, "seat_attempt_budget_ms", translate("Seat attempt budget (ms)"),
+	translate("How long one seat attempt may keep retrying before the gateway gives it up, in milliseconds. 0 keeps the gateway's own budget."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+-- The init exports only positive values up to 600000 and refuses anything
+-- larger with a log line, so the page must not store a value the export
+-- then drops; the floor is 1 because the export drops zero entirely.
+o.validate = numeric_cap(600000, 1)
+
 return m
