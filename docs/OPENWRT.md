@@ -614,6 +614,9 @@ uci get 9router-go.main.healthcheck_threshold # failures before restart, 3
 uci get 9router-go.main.healthcheck_timeout   # seconds per probe, 5
 # 0 (or any out-of-range value) is not a timeout: it is read as the shipped 5
 # before wget is called, so a stored 0 cannot give the probe a zero deadline.
+# A probe may not run longer than the cron interval: any value above 60 is
+# read as 60, so a long timeout can never block the scheduled backup
+# behind the probe in crond's one-at-a-time queue.
 uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart, 0
 ```
 

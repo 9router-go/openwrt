@@ -8031,6 +8031,34 @@ def main():
                      and r.returncode == 0 and r.stderr.strip() == "",
                      "procd params: %r, exit %d, stderr %r"
                      % (r.procd, r.returncode, r.stderr[-200:]))
+
+        # 28. The docs gate for healthcheck_timeout's 60-second ceiling.
+        # 9router-go-healthcheck clamps any timeout above 60 to the cron
+        # interval - busybox crond runs its jobs one at a time, so a longer
+        # probe can block the scheduled backup behind it - but the
+        # Service-control block documented only the 0 floor: an operator who
+        # set 300 saw a 5-or-60-second probe with no stated reason. The doc
+        # must carry the ceiling beside the floor sentence.
+        docs_path = os.path.join(os.path.dirname(src), "docs", "OPENWRT.md")
+        docs_lines = (text_of(docs_path) or "").splitlines()
+        row = next((i for i, line in enumerate(docs_lines)
+                    if "uci get 9router-go.main.healthcheck_timeout" in line),
+                   None)
+        # The timeout row's own comment block: the lines from the row down to
+        # the next `uci get` row, so the assertion cannot be satisfied by a
+        # "60" that belongs to the backoff paragraph.
+        block = []
+        if row is not None:
+            for line in docs_lines[row + 1:]:
+                if "uci get" in line:
+                    break
+                block.append(line)
+        block_text = "\n".join(block)
+        case("the healthcheck_timeout row names the 60-second cron ceiling",
+             row is not None
+             and "read as the shipped 5" in block_text
+             and "60" in block_text and "cron" in block_text,
+             "docs/OPENWRT.md timeout block: %r" % (block_text,))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
