@@ -6695,6 +6695,7 @@ def main():
                 ("healthcheck_threshold", 9999),
                 ("healthcheck_timeout", 99999),
                 ("max_json_body_mb", 1024),
+                ("healthcheck_backoff", 999999),
             ]:
                 f = cbi_round(field, "99999999")
                 case("luci %s refuses a value its reader clamps away" % field,
@@ -6725,7 +6726,7 @@ def main():
             # "the gateway's own interval" and both limits' "disabled" /
             # "system default".
             for field in ("auto_update_interval_hours", "mem_limit",
-                          "nofile_limit"):
+                          "nofile_limit", "healthcheck_backoff"):
                 f = cbi_round(field, "0")
                 case("luci %s stores 0, the value its reader documents"
                      % field,
