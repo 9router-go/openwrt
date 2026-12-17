@@ -36,14 +36,14 @@ db_path=$(uci -q get 9router-go.main.db_path)
 # present in a default build; an image that ships none of them leaves the option
 # empty, which the gateway reads as "generate one per start". Nothing is
 # committed as "" in that case, so a later install can still fill it in.
+# base64 is no third branch: it is not an 18.06 default applet (AGENTS.md's
+# userspace floor), so a build without both hashers does not have it either.
 generate_secret() {
 	[ -r /dev/urandom ] || return 1
 	if command -v sha256sum >/dev/null 2>&1; then
 		dd if=/dev/urandom bs=32 count=1 2>/dev/null | sha256sum | cut -d' ' -f1
 	elif command -v md5sum >/dev/null 2>&1; then
 		dd if=/dev/urandom bs=32 count=1 2>/dev/null | md5sum | cut -d' ' -f1
-	elif command -v base64 >/dev/null 2>&1; then
-		dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n'
 	else
 		return 1
 	fi

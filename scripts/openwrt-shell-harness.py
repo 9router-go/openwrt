@@ -5590,6 +5590,67 @@ def main():
              and not os.path.exists(record),
              "lines: %r, record: %r" % (lines, text_of(record)))
 
+        # 8c. the secret generator's floor: sha256sum and md5sum are the only
+        # generators postinst may reach for. base64 sat between them and the
+        # return-1 arm as a third branch, but base64 is not an 18.06 default
+        # applet (AGENTS.md's userspace floor), so a build that lacks both
+        # hashers lacks it too — the branch could only run where it pretended
+        # a generator exists. A PATH with neither hasher must name every
+        # ungenerated secret and still complete the install, committing
+        # nothing: the gateway reads an absent option as "generate one per
+        # start", so a later install can still fill the options in. The
+        # tree-wide ratchet the deletion buys: base64 stays callable only by
+        # the guarded router-master-key use — the key's required shape IS the
+        # base64 of 32 bytes, which no other 18.06 applet produces.
+        gen_bindir = os.path.join(tmp, "bin-nogen")
+        os.makedirs(gen_bindir, exist_ok=True)
+        for tool in ("sed", "grep", "cat", "cp", "mv", "rm", "mkdir", "dd",
+                     "tr", "tail", "base64"):
+            host_tool = shutil.which(tool)
+            if host_tool:
+                os.symlink(host_tool, os.path.join(gen_bindir, tool))
+        nogen_env = dict(env)
+        nogen_env["PATH"] = gen_bindir
+        nogen_env["LOGGER_FILE"] = os.path.join(tmp, "nogen-logger.log")
+        d = fresh_pkg("pkg-data-nogen")
+        write(db, "".join("%s\n" % r for r in pkg_rows(d)), 0o644)
+        path = os.path.join(tmp, "pkg-nogen.sh")
+        write(path, postinst_text)
+        r = run([sh, path], nogen_env, cwd=tmp)
+        gen_log = text_of(nogen_env["LOGGER_FILE"]) or ""
+        case("a PATH with neither hasher names the ungenerated secrets",
+             r.returncode == 0
+             and "could not generate a JWT secret; the gateway will use a per-start one" in gen_log
+             and "could not generate api_key_secret; the gateway will use its default" in gen_log
+             and "could not generate machine_id_salt; the gateway will use its default" in gen_log
+             and "installed @VERSION@" in gen_log
+             and "9router-go @VERSION@ installed." in (r.stdout or ""),
+             "exit %d, log: %r, stderr: %r" % (
+                 r.returncode, gen_log[-400:], r.stderr[-200:]))
+        case("a PATH with neither hasher commits no secret",
+             sections(db).get("main", {}).get("jwt_secret", "") == ""
+             and sections(db).get("main", {}).get("api_key_secret", "") == ""
+             and sections(db).get("main", {}).get("machine_id_salt", "") == "",
+             "jwt: %r, api_key: %r, salt: %r" % (
+                 sections(db).get("main", {}).get("jwt_secret"),
+                 sections(db).get("main", {}).get("api_key_secret"),
+                 sections(db).get("main", {}).get("machine_id_salt")))
+        calls = []
+        for name in sorted(os.listdir(src)):
+            p = os.path.join(src, name)
+            if not os.path.isfile(p):
+                continue
+            for i, line in enumerate(open(p).read().splitlines(), 1):
+                s = line.strip()
+                if s.startswith("#"):
+                    continue
+                if re.search(r"(?:^|[|;&]|\$\()\s*base64\b", line):
+                    calls.append("%s:%d %s" % (name, i, s))
+        case("no shipped script calls base64 outside the master-key use",
+             len(calls) == 1 and calls[0].startswith("postinst:")
+             and "router_master_key=$(dd" in calls[0],
+             "calls: %r" % (calls,))
+
         # 5. `opkg upgrade` keeps the old service running until the new one
         # starts; prerm must not stop it, and must not start removing things
         # postinst is about to rewrite.
