@@ -1026,6 +1026,34 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ "$jailbreak_import_allow_private" -eq 1 ]; then
 		procd_set_param env JAILBREAK_IMPORT_ALLOW_PRIVATE="1"
 	fi
+
+	# The two Kiro executor settings, each exported only when it names a
+	# value the executor itself enumerates. The mode is read from
+	# NINEROUTER_KIRO_CREATE_RESPONSE then KIRO_CREATE_RESPONSE and every
+	# spelling outside {always, off} is mapped back to the executor's own
+	# default, auto (kiro_createresponse.go), so a mode word the executor
+	# would silently read as auto is exported nothing here: a variable that
+	# looks chosen and means the default is what this refuses. The
+	# integrity gate is read from KIRO_INTEGRITY_GATE and stays on unless
+	# the value names one of the executor's own off words
+	# (kiro_normalize.go), so the option is a disable switch and empty —
+	# the packaged default — exports nothing and keeps the gate on the
+	# executor ships. Both spellings are exact: the executor lowercases
+	# its own read, and a capitalised spelling refused here is one the
+	# executor would accept, so the page and this file both carry the
+	# lowercase set.
+	config_get kiro_create_response main kiro_create_response ''
+	case "$kiro_create_response" in
+		auto|always|off)
+			procd_set_param env KIRO_CREATE_RESPONSE="$kiro_create_response"
+			;;
+	esac
+	config_get kiro_integrity_gate main kiro_integrity_gate ''
+	case "$kiro_integrity_gate" in
+		off|0|false|no|disabled)
+			procd_set_param env KIRO_INTEGRITY_GATE="$kiro_integrity_gate"
+			;;
+	esac
 	# The two GitHub Copilot profile overrides. Both values the gateway reads
 	# land in request headers it sets toward the Copilot endpoints
 	# (github_copilot_profile.go): GITHUB_COPILOT_CLI_VERSION is the

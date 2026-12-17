@@ -4702,6 +4702,83 @@ def main():
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
 
+        # 9h. The two Kiro executor settings reach procd as
+        # KIRO_CREATE_RESPONSE and KIRO_INTEGRITY_GATE, and only when they
+        # name a value the executor itself enumerates. The mode is read from
+        # NINEROUTER_KIRO_CREATE_RESPONSE then KIRO_CREATE_RESPONSE and
+        # anything outside {always, off} is mapped back to the executor's
+        # own default, auto (kiro_createresponse.go); the integrity gate is
+        # read from KIRO_INTEGRITY_GATE and stays on unless the value names
+        # one of the executor's own off words (kiro_normalize.go). Empty —
+        # the packaged default — exports nothing for either, and a value the
+        # executor would silently map to its default exports nothing too:
+        # a variable that looks set and means the default is what this
+        # refuses. Self-contained recorder, the same shape as the Azure
+        # block above.
+        kiro_strings = (
+            ("kiro_create_response", "KIRO_CREATE_RESPONSE",
+             ("auto", "always", "off")),
+            ("kiro_integrity_gate", "KIRO_INTEGRITY_GATE",
+             ("off", "0", "false", "no", "disabled")),
+        )
+
+        def start_kiro(option, value):
+            captured = os.path.join(tmp, "procd_kiro.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_kiro.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name, enumerated in kiro_strings:
+            # Empty is the packaged default and exports nothing: an empty
+            # variable in the environment is not the same contract as an
+            # unset one, the way every "only when set" sibling reads it.
+            r = start_kiro(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # Every value the executor enumerates is exported verbatim.
+            for value in enumerated:
+                r = start_kiro(option, value)
+                case("%s (%s) is exported" % (option, value),
+                     ("env %s=%s" % (env_name, value)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s (%s) does not abort start" % (option, value),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # A value outside the executor's own set exports nothing: the
+            # executor maps it to its default, so exporting it would be a
+            # setting that looks chosen and means the default. The gateway
+            # lowercases its own read, so a capitalised spelling is one of
+            # those values here.
+            for bad in ("sometimes", "on", "Always"):
+                r = start_kiro(option, bad)
+                case("%s (%r) exports nothing" % (option, bad),
+                     env_name not in r.procd
+                     and r.returncode == 0 and r.stderr.strip() == "",
+                     "procd params: %r, exit %d, stderr %r"
+                     % (r.procd, r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support

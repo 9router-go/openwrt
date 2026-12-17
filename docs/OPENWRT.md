@@ -258,6 +258,13 @@ uci set 9router-go.main.azure_api_version=''
 uci set 9router-go.main.azure_deployment=''
 # only 1 exports JAILBREAK_IMPORT_ALLOW_PRIVATE=1; 0 (default) and any other value export nothing (see Jailbreak import)
 uci set 9router-go.main.jailbreak_import_allow_private='0'
+
+# only auto/always/off is exported; empty (default) keeps the executor's own
+# auto, and any other spelling exports nothing (see Kiro)
+uci set 9router-go.main.kiro_create_response=''
+# only the executor's own off words (off/0/false/no/disabled) are exported;
+# empty (default) keeps the integrity gate on (see Kiro)
+uci set 9router-go.main.kiro_integrity_gate=''
 # the two GitHub Copilot profile overrides, both default empty: a version
 # token (leading letter or digit, then letters, digits, '.', '_' or '-', up
 # to 32 characters) exports GITHUB_COPILOT_CLI_VERSION and a UUID exports
@@ -1071,6 +1078,15 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
+## Kiro
+
+```sh
+uci set 9router-go.main.kiro_create_response='auto'
+uci set 9router-go.main.kiro_integrity_gate='off'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 The gateway's CLI-tools page reads `ANTHROPIC_BASE_URL` and `NINEROUTER_URL`
 to report whether a tool is configured to use the gateway
 (`claudeHas9Router`, `internal/handlers/media/clitools.go` in the gateway:
@@ -1291,6 +1307,32 @@ nothing, so a LuCI field that never wrote the value leaves the default in
 place. A value above the gateway's 30-minute ceiling clamps there rather
 than failing, which is why the init passes the number through — and why the
 LuCI page refuses a larger number beside the field.
+
+## Kiro
+
+The Kiro executor reads two variables from the environment, and on OpenWrt
+— where there is no `.env` and no environment file — these two UCI options
+are the only way to name them.
+
+`KIRO_CREATE_RESPONSE` decides how the executor speaks the CreateResponse
+API. It is read after `NINEROUTER_KIRO_CREATE_RESPONSE`
+(`kiro_createresponse.go`) and takes `auto` (the executor's own default),
+`always` or `off`; every other spelling is mapped back to `auto` by the
+executor itself. Empty — the default — exports nothing and keeps `auto`,
+and the init script exports only the three mode words above: a value the
+executor would silently read as its default is refused here rather than
+exported as a variable that looks chosen and means the default. The LuCI
+field is a list of exactly those three spellings.
+
+`KIRO_INTEGRITY_GATE` decides whether a Kiro turn is buffered to the end
+before its tool calls are emitted (`kiro_normalize.go`). The gate exists
+because Kiro fragments one tool call across frames, so the arguments are
+only complete at end of stream; buffering costs the whole turn's latency
+before the client sees a tool call. The gate is on by default, so
+`kiro_integrity_gate` is a disable switch: empty exports nothing and keeps
+it on, and the init script exports only the executor's own off words —
+`off`, `0`, `false`, `no` and `disabled`, all of which the executor reads
+the same way. The LuCI field lists those spellings.
 
 ## Database on a USB mount
 
