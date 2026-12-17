@@ -1,5 +1,487 @@
 # Changelog
 
+## [v1.9.20-exp.2] - 2026-12-17
+
+### Configuration
+
+- The JWT secret and the two generated secrets now have exactly two install-time generators, `sha256sum` and `md5sum`: postinst no longer falls back to `base64`, which is not an 18.06 default applet, so an image with neither hasher logs `could not generate ...` per option and leaves the options empty for a later install to fill in, instead of pretending a generator exists.
+
+### The pid-file paragraph stops quoting a builtin
+
+- docs/OPENWRT.md's pid-file paragraph said the launcher writes `/var/run/9router-go.pid` with `echo $$` before `exec`, but openwrt/9router-go.wrapper writes it with `printf '%s\n' "$$"`; the paragraph now names the write without pinning a builtin ("written by the launcher before it exec's the binary") and keeps its `procd_set_param pidfile` contrast
+- A docs-gate harness case pins the paragraph: it must keep naming the launcher as the writer and must not quote `echo $$`
+
+### Configuration
+
+- Add the `qoder_model_queue_max_wait_ms` UCI option: `QODER_MODEL_QUEUE_MAX_WAIT_MS` is exported only for a positive whole number of milliseconds — 0, empty and non-numeric keep the gateway's own model-queue bound, and a value past seven digits is refused — with a LuCI field and docs, so an operator can bound how long a Qoder request waits for a free model slot.
+
+### Export PPROF_ENABLED for the profiling endpoint
+
+The gateway registers `/debug/pprof` only when `PPROF_ENABLED` reads
+`"true"` (`basechk/internal/handlers/router.go`, `EqualFold`), and no
+shipped script exported it, so the profiling endpoint was unreachable from
+OpenWrt no matter what the operator set. The new `pprof` UCI option (`'0'`
+default) is read with the shared boolean guard: `'1'` exports
+`PPROF_ENABLED=true`, and `'0'` — the default — exports nothing and leaves
+the endpoint unregistered, because the profiles it hands out are readable
+by anyone who can reach the gateway. The LuCI page carries the same flag
+with a localhost warning, and the docs name the Profiling section beside
+the Configuration block.
+
+### Documentation
+
+- Document `healthcheck_timeout`'s 60-second ceiling beside the existing 0-floor note: the healthcheck clamps any value above 60 to the cron interval, so a long timeout can never block the scheduled backup behind the probe in crond's one-at-a-time queue — with the same bound in the option's comment in `openwrt/9router-go.config`.
+
+### Export SEAT_ATTEMPT_BUDGET_MS as a UCI option
+
+The gateway's seat retry loop reads a positive number of milliseconds from
+`SEAT_ATTEMPT_BUDGET_MS`
+(`basechk/internal/proxy/retry.go`, default 0), and no shipped script
+exported it, so the setting had no way to reach the gateway from a router.
+The new `seat_attempt_budget_ms` UCI option (`'0'` default) is read with the
+shared numeric guard and a length bound before the range test: a positive
+value up to 600000 (ten minutes per seat attempt) is exported, `0` and every
+refused value export nothing, and an over-ceiling value is refused with a
+log line naming the option. The LuCI field range-validates the same ceiling,
+so the page and the service can never disagree, and the docs name the
+contract beside the option.
+
+### The docs say what log_level does with an unknown value
+
+- The `log_level` row in docs/OPENWRT.md names the four spellings the LuCI page and the gateway have (debug, info, warn, error) and states that anything else exports nothing, mirroring the `log_format` row beside it. A harness docs-gate case pins the row's text.
+
+### Configuration
+
+- State the `healthcheck_backoff` magnitude bound wherever the option is documented: a value wider than six digits is read as `0` (the default), the same clamp shape the threshold and timeout rows describe. The script already clamped the value; the Service-control row, the backoff paragraph and the `9router-go.config` comment named only the non-numeric refusal, and harness cases now pin all three.
+
+### Configuration
+
+- Add the `extra_ca_certs` UCI option: `NODE_EXTRA_CA_CERTS` is exported only when set and only as an absolute path under the configured `data_dir` or `/etc` (256-byte bound), so an image whose upstreams use a private CA can name the extra CA bundle the gateway loads beside the system roots — with a LuCI field and docs — where there is no `.env` and no environment file.
+
+### Router master key: the retired key is a UCI option
+
+- `router_master_key_previous` (default empty) exports `ROUTER_MASTER_KEY_PREVIOUS` only for a base64 32-byte key (44 characters of the base64 alphabet plus one trailing `=` pad); a wrong length, a missing or mid-string pad, a byte outside the alphabet or whitespace is refused with a log line naming the option
+- Empty exports nothing: a rotation stays one-way until the operator restores the old value, and moving the new key back into `ROUTER_MASTER_KEY` with the old one here is the whole rollback
+- The LuCI page carries the masked, read-only field and docs/OPENWRT.md ("Router master key") names the revert path; the rotate-then-clear sequence is a CLI one
+
+### Config
+
+- Add the opencode executor's two stealth switches as UCI options: `opencode_plain_http` and `opencode_v2_reference_fingerprint`, both default `0`. Each is exported to the service only when it reads `1` (`OPENCODE_PLAIN_HTTP=1` / `OPENCODE_V2_REFERENCE_FINGERPRINT=1`), matching the gateway's exact-`"1"` comparison, and every other spelling exports nothing. Covered by LuCI Flag fields, docs/OPENWRT.md rows, and a shell-harness case asserting both the `1` export and the six non-`1` spellings that stay unset.
+
+### ZCode plan reachable from UCI and LuCI
+
+- `zcode_oauth_origin` and `zcode_plan_jwt` (both default `''`) export `ZCODE_OAUTH_ORIGIN` and `ZCODE_PLAN_JWT` — the base the device-code OAuth flow calls and the bearer token the plan executor sends — only when set: the origin for an http(s) origin (scheme, host charset, no path, no whitespace), the JWT for a value up to 256 bytes. Empty exports nothing, so a fresh box keeps the gateway's own origin and the dashboard connections, and a refused value is logged naming the option instead of reaching the gateway
+- The LuCI page carries an origin field with the same guard plus a secret field for the token, and docs/OPENWRT.md names each export, the rule and the empty default
+
+### Export FORCE_FALLBACK_ON_ALL_UNAVAILABLE for the force-fallback switch
+
+The gateway answers the fallback message only when
+`FORCE_FALLBACK_ON_ALL_UNAVAILABLE` reads `"true"`
+(`basechk/internal/handlers/chat/force_fallback.go`, `EqualFold`), and no
+shipped script exported it, so the setting had no way to reach the gateway
+from a router. The new `force_fallback` UCI option (`'0'` default) is read
+with the shared boolean guard: `'1'` exports
+`FORCE_FALLBACK_ON_ALL_UNAVAILABLE=true`, `'0'` exports `false`, and a value
+outside the boolean set reads as the default. The LuCI page carries the same
+flag, and the docs name the exact spelling the gateway compares against.
+
+### Configuration
+
+- Add the `no_install_ca` UCI option (default `0`), exported as `NO_INSTALL_CA=1` only when the option is exactly `1`, so the gateway skips installing its MITM root CA into the system trust store — a step that cannot succeed on a router, which has neither `/usr/local/share/ca-certificates` nor `sudo`. The gateway still generates and saves the CA; only the system-wide trust step is skipped, and every other spelling of the option exports nothing.
+
+### Configuration
+
+- Add the `minimax_headers_timeout_ms` UCI option (milliseconds, `0` = the gateway's own bound): a positive whole number is exported as `MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS`, raising the response-header wait for the two MiniMax Code regions alone instead of weakening it for every provider, with a LuCI field and docs (Closes #422).
+
+### Harness
+
+- Assert that the installed health-check cron entry actually executes: the VM suite stages `/var/run/9router-go-healthcheck.failures`, waits one cron interval and requires the marker gone, so an entry that installs, counts right and fires nothing no longer reports a green pass on either CI image.
+
+### Desktop app paths reach the service
+
+- `minimax_desktop_data_dir` exports `MINIMAX_DESKTOP_DATA_DIR` and `autoclaw_snapshot` exports `AUTOCLAW_SNAPSHOT`, each only when set: empty — the packaged default — exports nothing and the gateway keeps its own defaults (the default desktop install location, and the collector's own snapshot path)
+- Both are paths the gateway resolves on its own, so only an absolute value up to 256 bytes is exported; a relative one (read against the process's working directory) or a longer one exports nothing and leaves a log line naming the option
+- The LuCI page carries the two fields with the same rule, so a spelling the service drops is refused beside the field instead of stored, and docs/OPENWRT.md names each variable, its gateway fallback and the refusal behaviour
+
+### The VM suite proves the dashboard answers on the LAN address
+
+- The QEMU walkthrough moves the guest's LAN onto the slirp subnet so
+  packages can be served, then probed the gateway only on loopback, so
+  the bind host, the port and the LAN firewall rule were each asserted
+  in isolation and never together: a service that answered only on
+  `127.0.0.1` left the dashboard unreachable where an operator's
+  browser sits with every check on both images green. The new check
+  fetches `/health` over the guest's own LAN address from inside the
+  guest and asserts the status body, and a hardcoded loopback `HOST`
+  export in `start_service` makes it fail naming the refused
+  connection.
+
+### A GitHub token is settable as a UCI option, to leave the anonymous api.github.com quota
+
+The jailbreak importer and the dashboard's skills search both read
+`GITHUB_TOKEN` from the environment (each with a `TrimSpace` around the
+variable) to leave the anonymous 60-requests-per-hour `api.github.com` quota,
+and on OpenWrt there is no `.env` file, so a router could not set it: a box
+that followed several jailbreak collections, or ran a skills search, exhausted
+the anonymous quota and every source after that answered `403` with nothing
+the operator could change.
+
+The package now carries the `github_token` option, exported as `GITHUB_TOKEN`
+only when it is set: empty (the default) exports nothing and every call stays
+anonymous rather than raising an empty variable whose operator reads the quota
+as raised. The bound is the token alphabet plus a length — letters, digits,
+`.`, `_` and `-` up to 256 bytes, far above every token GitHub issues — and a
+value outside it is refused and logged naming the option, because a token
+carrying a stray byte fails with `401` on every call. The LuCI page carries the
+option as a password field with the same empty-submission guard the generated
+secrets use.
+
+### The Kiro executor's two settings are UCI options
+
+- Added `kiro_create_response` and `kiro_integrity_gate` to
+  `openwrt/9router-go.config`, exported by `openwrt/9router-go.init` only when
+  set: `KIRO_CREATE_RESPONSE` for the mode words `auto`/`always`/`off`, and
+  `KIRO_INTEGRITY_GATE` for the executor's own off words
+  `off`/`0`/`false`/`no`/`disabled`. On OpenWrt these two variables previously
+  had no surface at all — the executor reads
+  `NINEROUTER_KIRO_CREATE_RESPONSE` then `KIRO_CREATE_RESPONSE` and maps every
+  other spelling back to its default `auto`, and keeps the integrity gate on
+  unless it names one of those off words — so an operator had no way to name
+  either. A spelling outside the exported set is refused rather than exported
+  as a variable that looks chosen and means a default.
+- The LuCI page carries a list of exactly the exported spellings, and
+  `docs/OPENWRT.md` documents both variables in a `## Kiro` section.
+- The shell harness drives `start_service` with each option and asserts the
+  empty, every enumerated and the refused spellings across both variables.
+
+### Added
+
+- `injection_guard` UCI option (`1` default): the only export of
+  `INJECTION_GUARD_DISABLED=true` happens on `0`; every other spelling exports
+  nothing and the gateway's prompt-injection guard stays armed.
+- LuCI flag and the `## Prompt injection guard` docs section naming the
+  inversion and the fail-open it controls.
+- Harness case pinning the export and its absence for `1`, empty, `off` and
+  a trailing-space `0 `.
+
+### GitHub Copilot profile: two overrides reachable from UCI and LuCI
+
+- `github_copilot_cli_version` and `github_copilot_machine_id` (both default `''`) export `GITHUB_COPILOT_CLI_VERSION` and `GITHUB_COPILOT_MACHINE_ID` — the `copilot/<version>` user agent and the `x-client-machine-id` device id the gateway sends toward the Copilot endpoints — only for a version token (leading letter or digit, then letters, digits, `.`, `_` or `-`, up to 32 characters) and a UUID (36 characters in the 8-4-4-4-12 groups); empty or a refused value exports nothing and is logged
+- The LuCI page carries both fields with the same guard, and docs/OPENWRT.md ("GitHub Copilot profile") names the gateway reads, both guards and the refused-value log line
+
+### Configuration
+
+- Add the `jailbreak_import_allow_private` UCI option (default `0`), exported as `JAILBREAK_IMPORT_ALLOW_PRIVATE=1` only when the option is exactly `1`, so a jailbreak repository hosted inside the router's own networks can be imported; every other value exports nothing and the gateway's private-network refusal stands.
+
+### Added
+
+- UCI option `router_master_key`, filled once by postinst with the base64 of 32 random bytes; the service exports it as `ROUTER_MASTER_KEY` only in that shape (44 base64 characters decoding to 32 bytes), and the LuCI page carries it as a masked read-only secret field.
+
+### The seven provider OAuth app pairs are UCI options
+
+- Added fourteen options — `codex_`, `github_`, `gemini_cli_`, `xai_`,
+  `qoder_`, `qoder_cn_` and `qoder_team_` `oauth_client_id` /
+  `oauth_client_secret` — exported by the init script as
+  `<PROVIDER>_OAUTH_CLIENT_ID` / `<PROVIDER>_OAUTH_CLIENT_SECRET` only when
+  set, bounded at 256 bytes, with the matching LuCI fields and
+  docs/OPENWRT.md rows.
+- The gateway reads those variables with `os.Getenv`
+  (`internal/providers/oauth.go`) and keeps its packaged app while they are
+  absent, so empty (the default) exports nothing; qoder, qoder-cn and
+  qoder-team ship no app at all, so the options are the only place an app
+  for them can be named.
+- The shell harness asserts each pair: a set value reaches procd, the empty
+  default exports nothing, and a value past 256 bytes is refused whole.
+
+### Configuration
+
+- Add the `agy_path`, `agy_acp_data_dir` and `agy_acp_pool` UCI options: `AGY_PATH` and `AGY_ACP_DATA_DIR` are exported only when set and only as absolute paths, and `AGY_ACP_POOL=false` only when the option is `0`, so the ACP settings the gateway reads from the environment now have a UCI surface (with LuCI fields and docs) where there is no `.env` and no environment file.
+
+### A backup no longer leaves the gateway down when the pid file is empty
+
+`9router-go-backup` decided whether to restart the gateway after the copy from
+the pid file alone, and the window `start_service` leaves - the init truncates
+the file before procd spawns, the launcher writes the new pid only after exec -
+made that read "not running": the save stopped the gateway for the copy and
+reported success without ever starting it again. Liveness now falls back to
+`/etc/init.d/9router-go status`, the verdict the healthcheck's stop-gate already
+reads, and only a clear `running` counts, so a gateway the operator stopped is
+still never restarted by a backup.
+
+### fix(backup): exit non-zero on a signalled copy and keep the lock
+
+- `take_lock` installed one handler for EXIT, INT and TERM
+  (`trap 'rm -rf "$lock"' EXIT INT TERM`). The handler removed the lock without
+  exiting, so a TERM during the copy released the lock while the copy was still
+  writing and the helper then printed `saved ...` and exited 0: a cron run or the
+  LuCI **Backup now** button starting in that window took the same target with
+  two writers, the corruption the lock exists to prevent, and the operator was
+  told the interrupted copy had succeeded. `trap 'exit 1' INT TERM` now ends the
+  run with the removal kept on `trap 'rm -rf "$lock"' EXIT`, which an `exit` from
+  a trap still runs, so the lock is held until the process is gone and released
+  once it is.
+- Harness: the backup group starts the helper in the background against a
+  lingering `cp` stub, sends SIGTERM mid-copy and asserts the lock is still held
+  while the copy finishes, that the run answers non-zero with no `saved` line on
+  stdout, and that the lock is released once the process is gone.
+
+### Added
+
+- Six OAuth app override options for the CodeBuddy (CN and INTL) and Cline
+  token exchanges: `codebuddy_cn_oauth_client_id` /
+  `codebuddy_cn_oauth_client_secret`, `codebuddy_intl_oauth_client_id` /
+  `codebuddy_intl_oauth_client_secret`, `cline_oauth_client_id` /
+  `cline_oauth_client_secret`. Each is exported verbatim only when set, up to
+  256 bytes; a longer value exports nothing and is logged. Empty (the default)
+  exports nothing and the gateway keeps the app it ships with. The options and
+  the export rules are documented in `docs/OPENWRT.md`, and the LuCI page
+  carries the same fields.
+
+### Harness
+
+- Assert the init script's `service_triggers` registers a procd reload trigger for `9router-go`, so deleting the call no longer ships green (a UCI change would then need a manual restart).
+
+### test(kiri): name the release that failed in the run summary
+
+- The kiri suite's closing line said only `FAILED: at least one release did
+  not pass`, so with six releases in the default list the reader could not tell
+  which one failed without scrolling the whole log, while the shell harness and
+  the VM suite both name their failures.
+- `scripts/openwrt-kiri-test.sh` now accumulates the failing release names and
+  prints them after the colon (`FAILED: 19.07.10`), and ends every run with a
+  one-line `PASS`/`FAIL` tally for each release in the order `--versions`
+  named them.
+- A shell-harness case (`the kiri summary names the release that failed`)
+  drives the suite against a stub `kiri` that runs a green release and a red
+  one, so the summary must name the failing release, tally both, and exit 1.
+
+### test(harness): cover detect_arch's total failure
+
+- The opkg stub's `print-architecture` answer is now `OPKG_ARCH_OUT`, defaulting to the previous bytes, so a case can name a box whose opkg reports only `all`/`noarch` or nothing.
+- "the opkg fallback skips the all and noarch entries" pins the awk filter's skip and the real-arch answer.
+- "no arch from either source refuses and writes nothing" reaches `detect_arch`'s `return 1` and `do_add`'s "cannot determine the OpenWrt architecture." refusal, which the constant stub answer made unreachable.
+
+### test(ipkbuild): assert no @VERSION@ placeholder survives in data.tar.gz
+
+- `withVersion` substitutes `@VERSION@` only in the control archive (deliberately
+  control-only), and `TestVersionPlaceholderIsSubstitutedInEveryControlMember`
+  pinned that half — but nothing read `data.tar.gz` back, so a data member that
+  names the placeholder (a new helper script, a LuCI template) shipped the
+  literal token and the leak AGENTS.md §7's landmine table names survived every
+  suite. The test now untars `members[2]["data.tar.gz"]` of both packages and
+  fails on any member still carrying the placeholder, so the shipped tree passes
+  and the day a data script wants the version the run fails naming the member.
+- No production change: the shipped tree names the placeholder in
+  `openwrt/postinst` only, a control member.
+
+### Test ratchets final newlines under luci-app-9router-go
+
+- `TestTextFilesEndWithOneNewline` enumerated `openwrt/` with `os.ReadDir`
+  and skipped directories, so nothing under `luci-app-9router-go/` was
+  ratcheted: `postrm` ended `exit 0` with no final newline, where the next
+  appended line lands as `exit 0rm -f ...` and the removal side stops
+  clearing the LuCI caches. The test now walks the whole tree with
+  `filepath.WalkDir`, and `postrm` carries the missing newline
+  (Closes #560)
+
+### The harness pins `9router-go-feed add`'s `FEED_BASE` path
+
+- Every feed case passed the URL as an argument, so `do_add`'s `base="${1:-$FEED_BASE}"` was driven by nothing: an env-only registration could regress to a doubled slash, to an unrefused schemeless URL, or to preferring the environment over the argument the operator typed, with the whole suite green
+- Three cases beside the existing feed cases now cover the form the helper's own header advertises: `FEED_BASE` with a trailing slash registers one slash, a schemeless `FEED_BASE` is refused with the conf byte-identical, and an argument overrides `FEED_BASE` (Closes #557)
+
+### test(ipkbuild): fail when a packaging asset is missing from the manifest
+
+- `loadAssets`' file list is hand-maintained: a file added under `openwrt/`
+  that nobody adds to `files` shipped in no package — the build installed
+  without it and no test, doc or message said so. `TestIpkArchiveLayout` and
+  `TestIpkMemberModes` read only the members the list already produces.
+- `TestEveryFileInThePackagingTreeIsPacked` walks `openwrt/` and fails when a
+  regular file maps to no dest in that list. `control.in` is named shipped (the
+  control template, read before the list); `notShipped` holds the deliberate
+  exceptions once, each with its reason — the tree has none today.
+- The walk's bite is permanent in-test: dropping a
+  `luci-app-9router-go/README.md` into a copy of the tree must be reported as
+  unpacked (Closes #559)
+
+### fix(wrapper): silence uci's error on a box with no config
+
+- The launcher reads `data_dir` as `uci -q get 9router-go.main.data_dir 2>/dev/null`, matching every other script in the package, so a box with no `/etc/config/9router-go` no longer prints uci's "Entry not found" to stderr on every CLI call or into logd as a service error
+
+### release.sh counts fragments the way the changelog reader folds them
+
+- `has_pending_fragments` used to plan a fold for any non-README name under `.changes/*.md`, including a directory or an unreadable file, while `internal/changelogfrag` folds only regular, readable, non-empty fragments — so a stray `.changes/<name>.md` directory ran `make changelog-merge`, which answered "no fragments to merge" and exited 1 after bump-version.sh had already rewritten VERSION and version.json
+- The presence test now counts only a readable fragment with a non-blank body, and a `check_fragments` preflight refuses a `.changes/` entry no reader can fold, naming the entry before anything is bumped
+
+### The release watcher checks the asset's machine, not only its ELF class
+
+`assets_ok()` read five bytes of each release asset and verified the ELF
+magic and `EI_CLASS=2`, so a release whose published binary is a 64-bit ELF
+for the wrong machine passed the watcher and the tracker opened for a
+version `make ipk-bins` cannot fetch. The check now range-reads the 20-byte
+ELF header and compares `e_machine` beside the class (62 for
+`linux-amd64`, 183 for `linux-arm64`), deferring the channel as "assets
+pending" and naming the asset and machine when they disagree.
+
+### test(harness): cover `9router-go-backup list`, the one verb with no case
+
+- The shell harness drove save, scheduled, prune and restore but never `list`, so a regression that broke the verb an operator reaches for first — a missing `BACKUP_DIR` guard, an `ls` failure under `set -e`, or the verb dropped from the dispatch — shipped with every case green.
+- Two cases beside the backup block: `list` on a state with no backup directory prints its no-backups line, writes nothing to stderr and exits 0; `list` after a save names the file the copy wrote.
+
+### test(ci): fail when a PR diff touches CHANGELOG.md
+
+- AGENTS.md §5.B and §7 call a `CHANGELOG.md` hunk in a PR "a violation,
+  not a nit" and name the machine-checkable rule
+  (`git diff --name-only | grep -x CHANGELOG.md`), but no workflow ran it:
+  the one hunk the `.changes/` fragments exist to prevent was re-created by
+  concurrent PRs while gofmt, vet and the test suite stayed green.
+- The build-ipk.yml test job carries a step that, on `pull_request` only,
+  diffs the base ref by name and fails naming the file, the
+  `.changes/<pr-number>-<slug>.md` fragment path to use instead and the
+  revert command.
+- A Go test in `tools/ipkbuild` pins the gate: it walks the test job's steps
+  and requires one naming both `CHANGELOG.md` and `.changes/` with an `if:`
+  restricted to `github.event_name == 'pull_request'`.
+
+### fix(kiri): a failed check prints the command's output
+
+- `check_cmd` in `scripts/openwrt-kiri-test.sh` captured nothing: it ran
+  `"$@" >/dev/null 2>&1` and printed only `  FAIL  <desc>`, so a red run
+  reported its failures with no opkg output, no logread line and no `/health`
+  answer beside them. It now captures the output and prints its last five
+  lines beneath the FAIL line, matching what the QEMU suite already prints
+  for every failed check.
+- The per-check non-fatal behaviour, the per-release rollup and the
+  exit-1-on-FAILED contract are unchanged.
+- A shell-harness case (`a failed kiri check prints the command's output`)
+  drives the suite against a stub `kiri` that fails one check with a named
+  reason and asserts the reason reaches the run's output.
+- `docs/OPENWRT.md`'s kiri section states the new report shape.
+
+### `make -n ipk` hands ipkbuild the right-hand side the shell reads
+
+`IPK_ARCH_ARGS` split an `IPK_ARCHES` entry with
+`$(word 2,$(subst =, ,…))`, which answers with the segment between an entry's
+first and second `=`, so the two readers of one entry disagreed: with
+`IPK_ARCHES='x86_64=dist=a/b'` the dry run handed ipkbuild
+`-arch x86_64=dist/ipk-bin/dist` while `ipk-bins` — which cuts at the first
+`=` — read the operator's whole value and refused it. The right-hand side is
+now cut at the first `=` wherever `IPK_ARCH_ARGS` reads it, an `=`-carrying or
+path-shaped suffix is handed on whole, and
+`TestIpkArchArgsReadsTheSameRightHandSideTheShellReads` pins the `-arch` value
+for both shapes beside the asset-suffix rewrite the default build uses.
+
+### postinst warns about a missing cron on the install path too
+
+`start_service` warned - log plus echo, once per boot - when the image has
+no cron package: the package writes both cron entries and neither fires.
+That echo runs under procd, so an `opkg install` printed nothing about
+cron while postinst's own stdout carried the banner and the CA-bundle
+warning. postinst now calls the init script's `warn_cron_absent` (a new
+`EXTRA_COMMANDS` verb) after the `sync_cron` calls, so the install session
+names the loss. The check, the rc.d guard and the once-per-boot marker
+stay owned by the init script, so the install path cannot drift from the
+boot path.
+
+### `make test` runs the whole unit suite, not one package
+
+- The `test:` recipe was `go test ./tools/ipkbuild/`, so the local gate AGENTS.md documents as the shorthand for the Definition of Done's `go test ./...` never exercised `internal/changelogfrag` or `cmd/changelog-merge` — the two packages that decide the release notes — while build-ipk.yml ran them on every PR
+- The recipe is now `go test ./...`, and `TestMakeTestRunsEveryPackage` reads it back out of the Makefile so the scope cannot narrow again with nothing failing (Closes #550)
+
+### The LuCI db_path field refuses a path the keep set cannot follow
+
+- The LuCI `db_path` field accepted any string: a relative value was stored and exported verbatim as `DB_PATH`, resolved by the gateway against its procd cwd (`/`) and left out of the sysupgrade keep set, because postinst's keep_dirs follows only a `/*/*` spelling — the page showed a saved path nothing used.
+- The field now applies the same absolute-path rule `data_dir` already carries, with an error naming the expected form, and the empty submission still clears the option so the packaged layout stands.
+- The shell harness pins the refusal: a relative or whitespace-carrying submission stores nothing and reports an error, a refusal keeps the stored path, and clearing the field deletes the option.
+
+### feat(config): CLOUDFLARE_ACCOUNT_ID as UCI option
+
+- Adds the `cloudflare_account_id` option, exported as `CLOUDFLARE_ACCOUNT_ID`
+  only for a 32-hex-character value; every other spelling exports nothing and
+  logs the refusal.
+- Ships the option in `9router-go.config`, a same-rule `Value` field on the
+  LuCI page, and a Cloudflare Workers AI section in `docs/OPENWRT.md`.
+- Pins the export with harness cases: exported for 32-hex in either case,
+  unset for empty, non-hex and wrong-length values.
+
+### CLI tools: loopback URL reachable from UCI and LuCI
+
+- `anthropic_base_url` and `ninerouter_url` (both default `''`) export `ANTHROPIC_BASE_URL` and `NINEROUTER_URL` — the loopback URLs the gateway's CLI-tools page and the connect flow read — only for a non-empty http(s) URL (scheme, host-port-path charset, 256-byte bound); empty exports nothing and a refused value is logged, not handed to the gateway
+- The LuCI page carries both fields with the same guard, and docs/OPENWRT.md names each export, the rule and the empty default
+
+### Azure OpenAI settings reach the service
+
+- `azure_endpoint` exports `AZURE_ENDPOINT` only for an `http://`/`https://` URL whose bytes are the ones a URL carries; `azure_api_version` and `azure_deployment` export their variables for any value up to 64 characters (Azure's own deployment-name limit). Empty — the packaged default — exports nothing and the gateway keeps its own defaults (`https://api.openai.com`, `2024-10-01-preview`, the model's own name)
+- The LuCI page carries the three fields with the same rules, so a spelling the service drops is refused beside the field instead of stored, and docs/OPENWRT.md names each variable, its gateway fallback and the refusal behaviour
+
+### Reserved API key: the gateway's reserved key reaches the service
+
+- `reserved_api_key` (default empty) is exported as `9ROUTER_API_KEY`, the key the gateway reserves for the operator and whose import it refuses to duplicate into a second row
+- Only a value in the importer's own shape is exported — 32..256 characters of letters, digits, `_` and `-`; whitespace, an out-of-alphabet byte or an out-of-range length is refused with a log line instead of exported as a variable that matches nothing
+- The LuCI page carries the field with the same empty-submission guard as the other secrets, and docs/OPENWRT.md names the export, the shape bound and the reservation semantics
+
+### Jailbreak import: GitHub mirrors are UCI options
+
+- `github_api_mirror` and `github_raw_mirror` (both default empty) export `GITHUB_API_MIRROR` / `GITHUB_RAW_MIRROR` only for a non-empty `http://`/`https://` value of at most 512 bytes; a refused value leaves a log line naming it and empty keeps GitHub itself in place
+- The LuCI page carries the two fields and docs/OPENWRT.md ("GitHub mirrors (jailbreak import)") names the gateway reads and why a gh-proxy base with a path behind its host stays allowed
+
+### feat(config): Antigravity OAuth app overrides as UCI options
+
+- `antigravity_oauth_client_id` and `antigravity_oauth_client_secret`
+  (empty default) export `ANTIGRAVITY_OAUTH_CLIENT_ID` /
+  `ANTIGRAVITY_OAUTH_CLIENT_SECRET` only when set; the gateway keeps the app
+  it ships with while either variable is absent.
+- A value longer than 256 bytes is refused whole and logged, keeping a pasted
+  blob out of the gateway's environment.
+- LuCI fields for both, the secret masked with the same empty-submission
+  guard the generated secrets carry; docs/OPENWRT.md gains an "Antigravity
+  OAuth app" section.
+
+### Web stealth executors: plain-HTTP flags reach the service
+
+- `gemini_web_plain_http`, `deepseek_web_plain_http` and `grok_web_plain_http` (all default `0`) export `GEMINI_WEB_PLAIN_HTTP=1` / `DEEPSEEK_WEB_PLAIN_HTTP=1` / `GROK_WEB_PLAIN_HTTP=1` only when the option reads exactly `1`, matching the gateway's `os.Getenv(...) == "1"` reads
+- The LuCI page carries the three flags and docs/OPENWRT.md names each export, the exact-`"1"` comparison and the fail-open nature of the switch
+
+### test
+
+- test(vm): prove the upgrade path with two package versions — after the feed reinstall the suite builds a bumped-version package from the shipped binary, installs it over the first with `opkg install`, and asserts the runtime copy is replaced, the new version is recorded and the service still answers `/health`; a parse gate keeps the block from being dropped (Closes #538)
+
+### fix(changelogfrag): match an inlined fragment within its section
+
+- `Merge` decided "already inlined" with a whole-file `strings.Contains`, so a fragment body that also sits under an older release was skipped as a duplicate: the entry never reached the new section and the release heading could be stamped with nothing under it.
+- The skip now matches only against the section the merge folds into — the `[Unreleased]` body plus this tag's released section — so an entry quoted by an older release still gets its new entry, while a crash between the changelog write and the fragment removal (a same-tag re-fold) still dedupes.
+
+### The LuCI ACL grants only paths a shipped file opens
+
+- Dropped the `/tmp/9router-go-backup.out` read grant from
+  `luci-app-9router-go/acl.json`: the controller captures the backup
+  helper's output through a pipe, and the overview template reads only
+  the pid file and the runtime-version file, so the entry was a read on a
+  predictable `/tmp` path nothing reads.
+- The shell harness now collects every path the shipped controller and
+  overview touch and asserts the ACL's file grants are a subset of them,
+  so a grant cannot outlive the code that reads it.
+
+### The ELF identity guard covers a mixed-case architecture name
+
+`archNameShape` is case-insensitive while the `archELFIdentity` table it feeds
+is lowercase-keyed, so an `IPK_ARCHES` value that differed only in case passed
+the shape check, missed the table and its payload was never read at all: the
+build shipped a package with an unchecked binary under an architecture name
+opkg can never match. `validateBinaryForArch` now folds the name to the table's
+spelling before the lookup, and the mixed-case rows in
+`TestRefusesPayloadForTheWrongArchitecture` refuse a 32-bit payload under
+`X86_64` / `AArch64_Generic` while a mixed-case name with the matching payload
+still builds.
+
+### A colliding fragment number is reported beside a colliding body
+
+`duplicateFragmentErrors` returned from inside the entry loop on the first
+duplicate body, so a `.changes/` tree that collided on both kinds at once
+reported only one: the operator renamed a file, re-ran the release, and met the
+second collision at the tag step - after the version had already been bumped.
+The loop now collects the body collision and keeps scanning, and a test case
+pins both collisions arriving in one report.
+
 ## [v1.9.20-exp.1] - 2026-12-16
 
 ### The README gate job survives a runner with no Lua
