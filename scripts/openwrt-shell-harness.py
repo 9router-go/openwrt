@@ -8242,6 +8242,30 @@ def main():
              "does not abort start",
              r.returncode == 0 and r.stderr.strip() == "",
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # Docs gate: the pid-file paragraph. openwrt/9router-go.wrapper writes
+        # the pid with `printf '%s\n' "$$"`, but the paragraph quoted
+        # `echo $$` before `exec` — an implementation the script no longer
+        # matches — and the line is what an operator reads to reason about
+        # the pid file's ownership. The paragraph must keep naming the
+        # launcher as the writer without pinning a builtin the wrapper is
+        # free to change; the `procd_set_param pidfile` contrast stays.
+        docs_path = os.path.join(os.path.dirname(src), "docs", "OPENWRT.md")
+        docs = text_of(docs_path)
+        paras = [" ".join(p.split()) for p in (docs or "").split("\n\n")
+                 if "pid file" in " ".join(p.split())
+                 and "procd_set_param pidfile" in " ".join(p.split())]
+        if docs is None:
+            detail = "docs/OPENWRT.md not found at %s" % docs_path
+        elif len(paras) != 1:
+            detail = ("expected exactly one pid-file paragraph in "
+                      "docs/OPENWRT.md, found %d" % len(paras))
+        else:
+            detail = ("the pid-file paragraph still quotes a builtin: %s"
+                      % paras[0][:140])
+        case("the pid-file paragraph names the launcher without quoting `echo $$`",
+             docs is not None and len(paras) == 1 and "echo $$" not in paras[0],
+             detail)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -163,7 +163,7 @@ default and both the pair and the record go away. Hand-written lines in
 `/etc/sysupgrade.conf` are never touched. `/tmp` and `/var` are still not preserved, which is why the
 database is not there.
 
-The pid file is written by the launcher (`echo $$` before `exec`), not by
+The pid file is written by the launcher before it exec's the binary, not by
 `procd_set_param pidfile`: that parameter does not exist in every procd release
 18.06 and later ship, and an unknown parameter makes procd.sh warn on every
 boot.
