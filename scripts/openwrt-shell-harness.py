@@ -3131,6 +3131,18 @@ def main():
         case("save drops a stale uploads archive",
              not os.path.exists(arch),
              "stale archive still present after the media was removed")
+        # The save verb answers usage for arguments it cannot use: do_save
+        # writes to $1 and would silently drop anything after it, so a stray
+        # second argument is an operator error the helper must name instead
+        # of ignoring — the same refusal every other verb in the file makes.
+        stray_out = os.path.join(tmp, "stray-target.sqlite")
+        r = run([sh, bk_path, "save", stray_out, "stray-extra"], helper_env, cwd=tmp)
+        case("save refuses a second argument and names the usage",
+             r.returncode == 1
+             and "usage" in r.stderr and "save [file]" in r.stderr
+             and not os.path.exists(stray_out),
+             "exit %d, stderr %r, target written: %s" % (
+                 r.returncode, r.stderr[-200:], os.path.exists(stray_out)))
         # c. restore drops the -wal and -shm of the database it replaces.
         write(db_file, "previous-database\n", 0o644)
         write(db_file + "-wal", "frames-for-the-previous-database\n", 0o644)
