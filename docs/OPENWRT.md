@@ -325,6 +325,8 @@ uci set 9router-go.main.extra_ca_certs=''
 # the gateway's own bound, a positive whole number is exported as
 # MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS (see MiniMax Code timeouts)
 uci set 9router-go.main.minimax_headers_timeout_ms='0'
+# filled once by postinst with the base64 of 32 random bytes; only that shape is exported, anything else is refused (see Router master key)
+uci set 9router-go.main.router_master_key=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -481,7 +483,28 @@ spelling for `/opt/9router` — is mapped to the default, so the page refuses a
 submission that does not begin with `/` or that carries whitespace, with an
 error naming the expected form. A relative path stored nothing the runtime could
 use: postinst's `mkdir -p` ran it relative to `/`, and the keep-set pair named a
-path `sysupgrade` cannot reach.
+a path `sysupgrade` cannot reach.
+
+## Router master key (ROUTER_MASTER_KEY)
+
+The gateway encrypts stored provider credentials with envelope encryption
+when `ROUTER_MASTER_KEY` holds a key: a random data-encryption key per
+credential, wrapped under the master key
+(`basechk/internal/vault/vault.go`). postinst fills `router_master_key`
+once at install with the base64 of 32 random bytes — the KEK's own length
+— and the init script exports it in exactly that shape: 44 base64
+characters that decode to 32 bytes. Anything else — a key of another
+length, a byte outside base64, a blob pasted from somewhere — is refused
+with a line in `logread -e 9router-go`, because the gateway reads a
+wrong-length key as unusable and would store credentials in plaintext
+while the option looked set.
+
+There is no fallback: with the option empty the vault stays disabled and
+credentials are written in plaintext, and with a key that is lost every
+sealed credential is permanently unrecoverable. Back the key up together
+with the database it protects: `9router-go-backup` covers the database,
+the key lives in `/etc/config/9router-go`, which a keep-settings
+`sysupgrade` preserves.
 
 ## Updates: two paths, one version
 

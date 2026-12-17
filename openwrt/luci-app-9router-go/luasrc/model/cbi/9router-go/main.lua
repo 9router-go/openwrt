@@ -1142,6 +1142,14 @@ end
 o = s:option(Flag, "no_install_ca", translate("MITM CA: skip system install"),
 	translate("Do not install the gateway's MITM root CA into the system trust store. The gateway still generates and saves it; the install step (sudo cp into /usr/local/share/ca-certificates plus update-ca-certificates) fails on every OpenWrt boot anyway."))
 o.default = "0"
+-- The vault's key-encryption key. postinst fills it once from
+-- /dev/urandom and the gateway never mints one itself: empty leaves the
+-- vault disabled and provider credentials in plaintext, and replacing a
+-- key that already sealed rows leaves those rows unopenable for good.
+-- secret_field's guard is what makes the page read-only for it — an
+-- untouched Save submits empty and keeps the stored key.
+secret_field("router_master_key", "Router master key",
+	"Encrypts the provider credentials the gateway stores. Replacing a key that already sealed rows makes those rows unopenable — leave this empty to keep the stored key.")
 
 -- The prompt-injection guard, the one flag that ships on. The gateway reads
 -- it inverted (internal/app/params.go: NoInjectionGuard =
