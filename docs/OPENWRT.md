@@ -1537,6 +1537,9 @@ keep set never follows it.
 9router-go-backup list
 ```
 
+`save` writes to the one file argument it is given: a second argument is refused
+with the usage line and exit status 1, before anything is copied.
+
 `restore` rotates the rollback instead of overwriting it: the replaced database
 lands in `<db>.before-restore` and the one it replaced in
 `<db>.before-restore.1`, so a second restore from another wrong backup leaves

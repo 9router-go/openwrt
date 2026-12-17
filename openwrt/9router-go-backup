@@ -114,6 +114,13 @@ file_size() {
 }
 
 do_save() {
+	# The verb answers usage for arguments it cannot use: a stray second
+	# argument used to be silently dropped while the copy wrote to $1, so
+	# the operator's typo went unnamed.
+	if [ "$#" -gt 1 ]; then
+		echo "usage: 9router-go-backup {save [file] | scheduled | prune | restore [file] | list}" >&2
+		exit 1
+	fi
 	out="${1:-$DEFAULT_FILE}"
 	copy_state "$out"
 }
