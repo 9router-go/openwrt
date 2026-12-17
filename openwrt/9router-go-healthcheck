@@ -320,6 +320,16 @@ running*) : ;;
 	exit 0 ;;
 *) : ;;
 esac
+# Logging is best-effort: a stripped image can ship without logger, the same
+# class of absence as the wget guard below, and under `set -e` the first
+# unguarded `logger -t` would exit 127 — after the failure counter is written
+# but before the threshold compare and the restart branch — so a wedged
+# gateway is never restarted and the death never reaches anyone (cron discards
+# the error). An overriding no-op keeps every log line quiet and the restart
+# path alive; every other optional applet in the package is guarded the same
+# way (the backup helper's du and tar, the feed's opkg). The guard stands
+# before the first call site, so the host-refusal line below is covered too.
+command -v logger >/dev/null 2>&1 || logger() { :; }
 host=$(uci -q get 9router-go.main.host 2>/dev/null || true)
 case "$host" in
 	''|0.0.0.0|'::') host=127.0.0.1 ;;
