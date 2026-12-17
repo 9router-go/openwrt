@@ -334,6 +334,11 @@ uci set 9router-go.main.extra_ca_certs=''
 uci set 9router-go.main.minimax_headers_timeout_ms='0'
 # filled once by postinst with the base64 of 32 random bytes; only that shape is exported, anything else is refused (see Router master key)
 uci set 9router-go.main.router_master_key=''
+# only an absolute path up to 256 bytes is exported; empty (default) exports
+# nothing and the gateway keeps its own defaults (see Desktop app paths)
+uci set 9router-go.main.minimax_desktop_data_dir=''
+uci set 9router-go.main.autoclaw_snapshot=''
+
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1019,6 +1024,13 @@ uci set 9router-go.main.qoder_cn_oauth_client_id='<client id>'
 uci set 9router-go.main.qoder_cn_oauth_client_secret='<client secret>'
 uci set 9router-go.main.qoder_team_oauth_client_id='<client id>'
 uci set 9router-go.main.qoder_team_oauth_client_secret='<client secret>'
+```
+
+## Desktop app paths
+
+```sh
+uci set 9router-go.main.minimax_desktop_data_dir='/mnt/sda1/9router/desktop'
+uci set 9router-go.main.autoclaw_snapshot='/mnt/sda1/9router/state/autoclaw-credits.json'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1165,6 +1177,31 @@ pool on `"0"` or `"false"` (`acp/agy/pool.go`) and runs it otherwise, so
 `agy_acp_pool '1'` — the default — exports nothing and only `'0'` exports
 `AGY_ACP_POOL=false`. A value that is neither, empty included, reads as the
 default, so the pool an operator never touched keeps running.
+The gateway reads two desktop-app paths from the environment, and on OpenWrt
+— where there is no `.env` and no environment file — these two UCI options are
+the only way to name either.
+
+`MINIMAX_DESKTOP_DATA_DIR` tells mcodelease's `ResolveDataDir`
+(`internal/proxy/executor/mcodelease/mcodelease.go`) which desktop install a
+lease connection borrows its sign-in from. The per-connection override wins,
+then this variable, then the default install location; the value is resolved
+with `filepath.Clean` and a relative one is answered with
+`dataDir must be an absolute path.`, so the lease fails on a value that looks
+almost like a path. Empty — the packaged default — exports nothing and the
+default install location stands.
+
+`AUTOCLAW_SNAPSHOT` tells the dashboard's AutoClaw credits handler
+(`internal/handlers/dashboard/autoclaw_credits.go`) which snapshot file to
+serve; the default is the one the collector writes under the operator's home.
+The endpoint answers 404 when the file is absent, which the dashboard renders
+as "no card", so an unwatched path is a missing card rather than a broken one.
+
+Both are paths the gateway resolves on its own, so the service refuses a
+relative value and one past 256 bytes, logs the refusal naming the option, and
+exports nothing — a procd instance's working directory is `/`, which is where
+a relative value would otherwise be read. The LuCI page carries the same rule,
+so a spelling the service would drop is refused beside the field instead of
+being stored.
 
 ## Prompt injection guard
 

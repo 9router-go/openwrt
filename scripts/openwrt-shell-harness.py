@@ -7825,6 +7825,80 @@ def main():
             case("router_master_key %r does not abort start" % bad[:24],
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # 27. The two desktop-app paths the gateway reads from the
+        # environment. mcodelease's ResolveDataDir reads
+        # MINIMAX_DESKTOP_DATA_DIR to find the desktop install a lease
+        # connection borrows from, and the dashboard's AutoClaw credits
+        # handler reads AUTOCLAW_SNAPSHOT to find the snapshot it serves;
+        # each keeps its own default while the variable is unset, so
+        # empty - the packaged default - must export nothing rather than
+        # a set-but-empty variable. On OpenWrt, with no .env and no
+        # environment file, these two UCI options are the only way to
+        # name either path. Self-contained recorder, the same shape as
+        # the Azure block.
+        desktop_strings = (
+            ("minimax_desktop_data_dir", "MINIMAX_DESKTOP_DATA_DIR"),
+            ("autoclaw_snapshot", "AUTOCLAW_SNAPSHOT"),
+        )
+
+        def start_desktop(option, value):
+            captured = os.path.join(tmp, "procd_desktop.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_desktop.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in desktop_strings:
+            # Empty is the packaged default and exports nothing: a value
+            # a page cleared leaves behind must read as "the gateway's
+            # own default", which is what an absent variable means to it.
+            r = start_desktop(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            for good in ('/mnt/sda1/9router/desktop',
+                         '/opt/9router/state/autoclaw-credits.json'):
+                r = start_desktop(option, good)
+                case("%s (%s) is exported" % (option, good),
+                     ("env %s=%s" % (env_name, good)) in r.procd,
+                     "procd params: %r" % (r.procd,))
+                case("%s (%s) does not abort start" % (option, good),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The gateway resolves each value as a path of its own: a
+            # relative one is read against the process's cwd (which procd
+            # leaves at /) and names nothing the operator pointed at, and
+            # one past 256 bytes is a copy-paste error. Both export
+            # nothing and leave the start otherwise untouched.
+            for bad, label in (('mnt/sda1/9router/desktop',
+                                'a relative path'),
+                               ('a' * 257, 'a value past 256 bytes')):
+                r = start_desktop(option, bad)
+                case("%s refuses %s" % (option, label),
+                     env_name not in r.procd
+                     and r.returncode == 0 and r.stderr.strip() == "",
+                     "procd params: %r, exit %d, stderr %r"
+                     % (r.procd, r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -1233,6 +1233,55 @@ o.datatype = "string"
 o.placeholder = translate("kept from install")
 secret_o("cline_oauth_client_secret", "Cline OAuth client secret",
 	"OAuth client secret for cline. Empty keeps the app the gateway ships with.")
+-- The two desktop-app paths the gateway reads from the environment, exported
+-- only when set. mcodelease's ResolveDataDir reads MINIMAX_DESKTOP_DATA_DIR to
+-- find the desktop install a lease connection borrows from
+-- (proxy/executor/mcodelease/mcodelease.go) and resolves it with an absolute
+-- path or errors out, and the dashboard's AutoClaw credits handler reads
+-- AUTOCLAW_SNAPSHOT to find the credits snapshot it serves
+-- (handlers/dashboard/autoclaw_credits.go) and opens the file it names. Each
+-- keeps its own default while the variable is unset, so empty — the default —
+-- stores and exports nothing. The service refuses a relative value and one
+-- past 256 bytes, so the page carries the same rule: what the page stores is
+-- what the service exports.
+local function parse_desktop_path(value)
+	if value == "" then
+		-- The default spelling, not a path: nothing is exported.
+		return ""
+	end
+	if not value:match("^/") then
+		return nil, translate("Must be an absolute path: ") .. value
+	end
+	if #value > 256 then
+		return nil, translate("Must be 256 bytes or fewer: ") .. #value
+	end
+	return value
+end
+
+o = s:option(Value, "minimax_desktop_data_dir", translate("Desktop data dir (MINIMAX_DESKTOP_DATA_DIR)"),
+	translate("Absolute path of the desktop app's data directory, for a lease connection that borrows its sign-in. Leave empty for the gateway's own default."))
+o.datatype = "string"
+o.placeholder = "/mnt/sda1/9router/desktop"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_desktop_path(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "autoclaw_snapshot", translate("AutoClaw credits snapshot (AUTOCLAW_SNAPSHOT)"),
+	translate("Absolute path of the AutoClaw credits snapshot the dashboard serves. Leave empty for the collector's own location."))
+o.datatype = "string"
+o.placeholder = "/mnt/sda1/9router/state/autoclaw-credits.json"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_desktop_path(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
 
 -- The seven OAuth app override pairs (providers/oauth.go in the gateway:
 -- codex, github, gemini-cli, xai, qoder, qoder-cn, qoder-team). The gateway
