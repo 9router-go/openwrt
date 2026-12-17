@@ -1613,6 +1613,34 @@ local github_copilot_cli_version github_copilot_machine_id
 	else
 		procd_set_param env FORCE_FALLBACK_ON_ALL_UNAVAILABLE="false"
 	fi
+	# The seat retry budget, exported as SEAT_ATTEMPT_BUDGET_MS. The
+	# gateway's seat retry loop reads a positive number of milliseconds and
+	# falls back to its own default for everything else
+	# (basechk/internal/proxy/retry.go: positive int ms, default 0), so 0 —
+	# the shipped default — exports nothing rather than a variable that
+	# looks chosen and means the default. The numeric read takes the shared
+	# ''|*[!0-9]* guard, so a non-numeric option is a value that reads as
+	# the default, not a shell error, and the magnitude is bounded before
+	# the range test the way mem_limit's is: after leading zeros are
+	# stripped, a value longer than six digits is refused without an
+	# arithmetic compare at all, and anything above 600000 (ten minutes per
+	# seat attempt) is refused with a log line naming the option — the same
+	# ceiling the LuCI field enforces, so the page and the service can
+	# never disagree.
+	config_get seat_attempt_budget_ms main seat_attempt_budget_ms '0'
+	case "$seat_attempt_budget_ms" in
+	''|*[!0-9]*) seat_attempt_budget_ms=0 ;;
+	esac
+	while [ "${#seat_attempt_budget_ms}" -gt 1 ] && [ "${seat_attempt_budget_ms#0}" != "$seat_attempt_budget_ms" ]; do
+		seat_attempt_budget_ms="${seat_attempt_budget_ms#0}"
+	done
+	if [ "${#seat_attempt_budget_ms}" -gt 6 ] || [ "$seat_attempt_budget_ms" -gt 600000 ]; then
+		logger -t "$NAME" "seat_attempt_budget_ms=$seat_attempt_budget_ms is above the 600000 ceiling, exporting nothing"
+		seat_attempt_budget_ms=0
+	fi
+	if [ "$seat_attempt_budget_ms" -gt 0 ]; then
+		procd_set_param env SEAT_ATTEMPT_BUDGET_MS="$seat_attempt_budget_ms"
+	fi
 	# The pid file is the one liveness signal shared by procd, the LuCI page and
 	# the backup helper. It is written by the launcher, not by
 	# `procd_set_param pidfile`: that parameter does not exist in every procd

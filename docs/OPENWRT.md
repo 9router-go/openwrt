@@ -357,6 +357,10 @@ uci set 9router-go.main.pprof='0'
 # gateway's own bound, a positive whole number is exported as
 # QODER_MODEL_QUEUE_MAX_WAIT_MS (see Qoder model queue wait)
 uci set 9router-go.main.qoder_model_queue_max_wait_ms='0'
+# the seat retry budget in milliseconds; a positive value up to 600000 is
+# exported as SEAT_ATTEMPT_BUDGET_MS, 0 (default) keeps the gateway's own
+# budget (see Seat attempt budget)
+uci set 9router-go.main.seat_attempt_budget_ms='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1616,6 +1620,28 @@ to the database it replaces before writing the incoming file: SQLite replays
 whatever `-wal` it finds beside a database, and one from a different database
 means corrupted or reverted rows. The `-shm` file is a shared-memory index, never
 data, and is never copied.
+
+## Seat attempt budget
+
+```sh
+uci set 9router-go.main.seat_attempt_budget_ms='25000'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's seat retry loop bounds one seat attempt by
+`SEAT_ATTEMPT_BUDGET_MS`, read as a positive number of milliseconds
+(`basechk/internal/proxy/retry.go`); with the variable unset or non-positive
+the loop keeps its own default. On OpenWrt, where there is no `.env` and no
+environment file, `seat_attempt_budget_ms` is the only way to set it.
+
+`seat_attempt_budget_ms '0'` — the default — exports nothing and keeps the
+gateway's budget. A positive whole number up to 600000 (ten minutes per seat
+attempt) is exported as the variable above. An empty or non-numeric value
+reads as `0` and exports nothing, and a value above the ceiling is refused
+with a log line naming the option rather than exported, which is why the
+LuCI page refuses a larger number beside the field — the page and the
+service can never disagree.
 
 ## Tunnels
 
