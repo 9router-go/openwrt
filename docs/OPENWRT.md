@@ -369,7 +369,10 @@ The log options are opt-in on purpose. The default keeps the process's stdout,
 which procd pipes into logd, so `logread` sees the gateway with no extra file
 anywhere. `log_file` is for operators who want the gateway's own file
 (`tail -f`, logrotate habits, a shared mount); prefer `/tmp` — it is tmpfs, and
-a path on flash is a wear decision the operator should make knowingly.
+a path on flash is a wear decision the operator should make knowingly. It must
+also be an absolute path: the init script refuses a value that does not begin
+with `/`, logs the refusal, and leaves the gateway on stdout only, so a
+relative name never produces a file.
 `log_format` is `text` (what logd and the LuCI log view read) or `json` (for
 shipping the file into a collector). The init script exports `LOG_FORMAT` only
 for those two values; any other value exports nothing, so a typo reads like an

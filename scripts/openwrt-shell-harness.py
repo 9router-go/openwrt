@@ -8430,6 +8430,26 @@ def main():
          opt_i is not None and "six digits" in comment_text,
          "config comment reads %r" % (comment_text[:200],))
 
+    # The docs gate for log_file's absolute-path rule. The init script's
+    # case guard refuses any log_file that does not begin with '/' — it
+    # logs the refusal and clears the value, so the gateway stays on
+    # stdout — but the log-options paragraph described only the empty
+    # default and the /tmp preference: an operator who stored a relative
+    # value got no file and no stated reason. AGENTS.md requires every
+    # shipped bound to be in the doc.
+    docs_path = os.path.join(os.path.dirname(src), "docs", "OPENWRT.md")
+    docs_lines = (text_of(docs_path) or "").splitlines()
+    logpara_i = next((i for i, line in enumerate(docs_lines)
+                      if "The log options are opt-in on purpose" in line), None)
+    logpara_text = ("\n".join(docs_lines[logpara_i:logpara_i + 12])
+                    if logpara_i is not None else "")
+    case("the docs' log-options paragraph names log_file's absolute-path rule",
+         logpara_i is not None
+         and "absolute path" in logpara_text
+         and "stdout only" in logpara_text,
+         "docs paragraph at %s:%s reads %r"
+         % (docs_path, logpara_i, logpara_text[:200]))
+
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
         print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,
