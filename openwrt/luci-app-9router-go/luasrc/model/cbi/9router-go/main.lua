@@ -1059,6 +1059,31 @@ end
 
 secret_field("reserved_api_key", "Reserved API key",
 	"The operator's own client key, exported as 9ROUTER_API_KEY. The gateway refuses to import a second copy of this key — leave this empty to keep the stored one.")
+
+-- The two Kiro executor settings, both empty (the default) exporting
+-- nothing. The executor reads NINEROUTER_KIRO_CREATE_RESPONSE then
+-- KIRO_CREATE_RESPONSE and maps every spelling outside {always, off}
+-- back to its own default, auto (kiro_createresponse.go), so the list
+-- carries exactly the executor's mode words: a value the service would
+-- refuse is not offered here. The integrity gate reads KIRO_INTEGRITY_GATE
+-- and stays on unless the value names one of the executor's own off words
+-- (kiro_normalize.go), so this list is a disable switch and leaving it
+-- unset keeps the gate on.
+o = s:option(ListValue, "kiro_create_response", translate("Kiro CreateResponse mode (KIRO_CREATE_RESPONSE)"),
+	translate("How the Kiro executor speaks the CreateResponse API. Leave empty for the executor's own default, auto."))
+o:value("auto", translate("auto — the executor decides"))
+o:value("always", translate("always — every turn uses CreateResponse"))
+o:value("off", translate("off — never use CreateResponse"))
+o.rmempty = true
+o = s:option(ListValue, "kiro_integrity_gate", translate("Kiro integrity gate (KIRO_INTEGRITY_GATE)"),
+	translate("Disable the full-turn integrity pass: Kiro fragments one tool call across frames, so the arguments are only complete at end of stream. Leave empty to keep the gate on."))
+o:value("off", translate("off — emit what has arrived"))
+o:value("0", translate("0 — emit what has arrived"))
+o:value("false", translate("false — emit what has arrived"))
+o:value("no", translate("no — emit what has arrived"))
+o:value("disabled", translate("disabled — emit what has arrived"))
+o.rmempty = true
+
 -- The three agy settings. The ACP executor reads AGY_PATH and
 -- AGY_ACP_DATA_DIR from the environment (acp/agy/turn.go, agy_acp.go) and
 -- falls back to the image's own binary and state directory while either
