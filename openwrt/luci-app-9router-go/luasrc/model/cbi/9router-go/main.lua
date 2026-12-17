@@ -335,6 +335,10 @@ o = s:option(Value, "healthcheck_backoff", translate("Back off after a restart (
 o.datatype = "uinteger"
 o.placeholder = "0"
 o:depends("healthcheck", "1")
+-- 9router-go-healthcheck rewrites a value wider than six digits back to 0, so
+-- the page must not store one the watchdog then ignores; 0 stays valid because
+-- it is the documented default (probe from the next minute).
+o.validate = numeric_cap(999999)
 
 o = s:option(Flag, "open_lan", translate("Open LAN firewall"),
 	translate("Allow the dashboard to be reached from the LAN. Disable this to keep it accessible only from the router itself."))
