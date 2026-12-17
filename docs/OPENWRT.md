@@ -334,6 +334,10 @@ uci set 9router-go.main.extra_ca_certs=''
 uci set 9router-go.main.minimax_headers_timeout_ms='0'
 # filled once by postinst with the base64 of 32 random bytes; only that shape is exported, anything else is refused (see Router master key)
 uci set 9router-go.main.router_master_key=''
+# the GitHub token: one word of the token alphabet up to 256 bytes exports
+# GITHUB_TOKEN and raises the api.github.com quota; empty (default) exports
+# nothing and keeps the anonymous quota (see GitHub token)
+uci set 9router-go.main.github_token=''
 # only an absolute path up to 256 bytes is exported; empty (default) exports
 # nothing and the gateway keeps its own defaults (see Desktop app paths)
 uci set 9router-go.main.minimax_desktop_data_dir=''
@@ -1057,6 +1061,12 @@ uci set 9router-go.main.codebuddy_intl_oauth_client_id='<client id>'
 uci set 9router-go.main.codebuddy_intl_oauth_client_secret='<client secret>'
 uci set 9router-go.main.cline_oauth_client_id='<client id>'
 uci set 9router-go.main.cline_oauth_client_secret='<client secret>'
+```
+
+## GitHub token
+
+```sh
+uci set 9router-go.main.github_token='ghp_…'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1080,6 +1090,26 @@ secrets; the secrets are the credentials, and they sit in
 channel that logs commands. The LuCI page carries the same rules, so a
 spelling the service would drop is refused beside the field instead of being
 stored.
+
+The dashboard's jailbreak importer and its skills search both read
+`api.github.com` with a bearer token taken from `GITHUB_TOKEN`
+(`jailbreak_import.go:85`, `skills_search.go:126`), each with a
+`TrimSpace` around the variable. The token exists for the quota: the API
+allows 60 anonymous requests an hour and 5,000 with a token, so a library
+that follows several collections exhausts the anonymous quota on the third
+pass and every source after that answers `403`. On OpenWrt, where there is
+no `.env` file, this option is the only way to set it.
+
+Empty — the default — exports nothing and every call stays anonymous. A set
+value is exported only when it is one word of the token alphabet — letters,
+digits, `.`, `_` and `-` — no longer than 256 bytes, which is far above every
+token GitHub issues (a fine-grained `github_pat_` at 93 characters). A value
+carrying whitespace, any other byte or a longer run than 256 exports nothing
+and leaves a line in `logread -e 9router-go` naming it, because a token
+carrying a stray byte fails with `401` on every call — a setting that looks
+enabled and authenticates nothing. The value is a credential and sits in
+`/etc/config/9router-go` in plain text: rotate it from GitHub and clear the
+option afterwards the way `initial_password` is cleared.
 
 ## Loopback URL for CLI tools
 
