@@ -2773,6 +2773,49 @@ def main():
                  r.returncode, open(restart_log).read().strip(), got))
         case("a zero healthcheck_threshold leaves stderr clean",
              r.stderr.strip() == "", "stderr: %r" % (r.stderr[-200:],))
+        # 7j. a stripped image without logger. The script runs under `set -e`
+        # and its `logger -t` calls are unguarded, so on an image whose PATH
+        # has no logger the first one exits 127 — after the failure counter is
+        # written but before the threshold compare and the restart branch —
+        # and the wedge the watchdog exists to catch is never restarted while
+        # the death stays invisible (cron discards the mail). The call sites
+        # here stay the bare `logger -t` a router resolves through PATH (the
+        # harness's retarget() aims them at its own stub), and the run PATH
+        # holds every utility the script needs except logger: the stripped
+        # image, nothing else.
+        backoff_state()
+        no_logger_bin = os.path.join(tmp, "bin-no-logger")
+        os.makedirs(no_logger_bin, exist_ok=True)
+        for tool in ("sed", "head", "date", "cat", "rm", "mkdir", "tail"):
+            resolved = shutil.which(tool)
+            link = os.path.join(no_logger_bin, tool)
+            if resolved and not os.path.exists(link):
+                os.symlink(resolved, link)
+        for tool in ("uci", "wget"):
+            link = os.path.join(no_logger_bin, tool)
+            if not os.path.exists(link):
+                os.symlink(os.path.join(bindir, tool), link)
+        hc_nolog = hc.replace('"%s" -t' % sh_path(logger_stub), "logger -t")
+        hc_nolog_path = os.path.join(tmp, "healthcheck-no-logger.sh")
+        write(hc_nolog_path, hc_nolog)
+        envNL = dict(env2)
+        envNL["PATH"] = sh_path(no_logger_bin)
+        write(status, "1\n", 0o644)
+        open(restart_log, "w").close()
+        for _ in range(2):
+            r = run([sh, hc_nolog_path], envNL)
+        got = open(counter).read().strip() if os.path.exists(counter) else None
+        case("a stripped image without logger counts failures instead of dying",
+             r.returncode == 0 and got == "2",
+             "rc %d, counter %r, stderr %r" % (r.returncode, got,
+                                               r.stderr[-200:]))
+        r = run([sh, hc_nolog_path], envNL)
+        case("a stripped image without logger still restarts the gateway",
+             r.returncode == 0 and "x" in open(restart_log).read()
+             and not os.path.exists(counter),
+             "rc %d, restarted %r, counter %r" % (
+                 r.returncode, open(restart_log).read().strip(),
+                 os.path.exists(counter)))
         backoff_state()
         # 8. 9router-go-backup and the SQLite WAL.
         #
