@@ -1539,7 +1539,12 @@ copy is the size of the database, and a router's flash is the constraint. Neithe
 name matches the prune's glob, so neither is ever counted as a backup. A backup
 with no bytes is refused instead of restored: a zero-byte file is what a copy
 that ran out of disk leaves behind, and moving it over the live database would
-leave the gateway on an empty database while the restore reports success.
+leave the gateway on an empty database while the restore reports success. Bytes
+alone are not identity either: `restore` reads the first 16 bytes of the file
+and refuses anything whose header is not the SQLite magic (`SQLite format 3`),
+naming the file, so a truncated download or a copy of some other file is
+reported as `is not a SQLite database, not restoring` instead of being moved
+over the live database while the restore reports success.
 
 The database is not the only state: uploaded media under `data_dir/uploads` is
 archived to `<file>.uploads.tar` beside it and restored from the same path by

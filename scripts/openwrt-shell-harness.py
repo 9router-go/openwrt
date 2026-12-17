@@ -2956,10 +2956,13 @@ def main():
         # committed transactions the backup had already reported saving. It now
         # takes the same lock copy_state does, before anything is staged or
         # deleted; a held lock leaves the live database and its WAL byte-identical.
+        # Every fixture do_restore is allowed to move now carries the 16-byte
+        # SQLite magic its header check reads.
+        sqlite_head = "SQLite format 3\x00"
         write(db_file, "live-database\n", 0o644)
         write(db_file + "-wal", "uncheckpointed-commits\n", 0o644)
         restore_while_locked = os.path.join(tmp, "incoming-restore.sqlite")
-        write(restore_while_locked, "restore-over-a-live-copy\n", 0o644)
+        write(restore_while_locked, sqlite_head + "restore-over-a-live-copy\n", 0o644)
         os.makedirs(lock_dir, exist_ok=True)
         write(os.path.join(lock_dir, "pid"), "%d\n" % os.getpid(), 0o644)
         live_db, live_wal = open(db_file).read(), open(db_file + "-wal").read()
@@ -3033,19 +3036,19 @@ def main():
         case("save drops a stale uploads archive",
              not os.path.exists(arch),
              "stale archive still present after the media was removed")
-        # c. restore drops the -wal and -shm of the database it replaces
+        # c. restore drops the -wal and -shm of the database it replaces.
         write(db_file, "previous-database\n", 0o644)
         write(db_file + "-wal", "frames-for-the-previous-database\n", 0o644)
         write(db_file + "-shm", "shared-memory-index\n", 0o644)
         incoming = os.path.join(tmp, "incoming.sqlite")
-        write(incoming, "restored-database\n", 0o644)
+        write(incoming, sqlite_head + "restored-database\n", 0o644)
         run([sh, bk_path, "restore", incoming], helper_env, cwd=tmp)
         case("restore drops the replaced database's -wal and -shm",
              not os.path.exists(db_file + "-wal") and not os.path.exists(db_file + "-shm"),
              "wal=%r shm=%r" % (os.path.exists(db_file + "-wal"),
                                 os.path.exists(db_file + "-shm")))
         case("restore writes the incoming database",
-             open(db_file).read() == "restored-database\n",
+             open(db_file).read() == sqlite_head + "restored-database\n",
              "db: %r" % (open(db_file).read()[:40],))
         case("restore keeps the replaced database for rollback",
              os.path.exists(db_file + ".before-restore"),
@@ -3058,22 +3061,22 @@ def main():
         # another wrong one needs both way-backs, and a router's flash is the
         # reason the chain is capped rather than unbounded.
         incoming2 = os.path.join(tmp, "incoming2.sqlite")
-        write(incoming2, "second-restore\n", 0o644)
+        write(incoming2, sqlite_head + "second-restore\n", 0o644)
         run([sh, bk_path, "restore", incoming2], helper_env, cwd=tmp)
         roll1 = db_file + ".before-restore"
         roll2 = db_file + ".before-restore.1"
         case("a second restore rotates the rollback instead of overwriting it",
-             os.path.exists(roll1) and open(roll1).read() == "restored-database\n"
+             os.path.exists(roll1) and open(roll1).read() == sqlite_head + "restored-database\n"
              and os.path.exists(roll2) and open(roll2).read() == "previous-database\n",
              "rollback=%r older=%r" % (peek(roll1), peek(roll2)))
         # and a third restore drops the oldest generation rather than growing
         # without bound on a router's flash.
         incoming3 = os.path.join(tmp, "incoming3.sqlite")
-        write(incoming3, "third-restore\n", 0o644)
+        write(incoming3, sqlite_head + "third-restore\n", 0o644)
         run([sh, bk_path, "restore", incoming3], helper_env, cwd=tmp)
         case("a third restore keeps two generations, not three",
-             peek(roll1) == "second-restore\n"
-             and peek(roll2) == "restored-database\n"
+             peek(roll1) == (sqlite_head + "second-restore\n")[:30]
+             and peek(roll2) == (sqlite_head + "restored-database\n")[:30]
              and not os.path.exists(db_file + ".before-restore.2"),
              "rollback=%r older=%r extra=%r" % (
                  peek(roll1), peek(roll2),
@@ -3170,7 +3173,7 @@ def main():
         # the fix stages and moves, so the `.tmp` name must not wedge the path.
         r = run([sh, bk_path, "restore", incoming], helper_env, cwd=tmp)
         case("a good restore still lands after the failed one",
-             r.returncode == 0 and open(db_file).read() == "restored-database\n",
+             r.returncode == 0 and open(db_file).read() == sqlite_head + "restored-database\n",
              "exit %d, db %r" % (r.returncode, open(db_file).read()))
         # 8h. the undo rotation runs after the undo copy, not before. The
         # rotation used to delete <db>.before-restore.1, rename
@@ -3218,7 +3221,7 @@ def main():
              "stderr: %r" % (r.stderr[-200:],))
         r = run([sh, bk_path, "restore", incoming2], helper_env, cwd=tmp)
         case("a good restore still rotates after the failed undo copy",
-             r.returncode == 0 and peek(db_file) == "second-restore\n"
+             r.returncode == 0 and peek(db_file) == (sqlite_head + "second-restore\n")[:30]
              and peek(roll1) == "live-database\n"
              and peek(roll2) == "previous-undo\n",
              "exit %d, db %r, undo %r, undo.1 %r" % (
@@ -3241,6 +3244,27 @@ def main():
              and "is empty, not restoring" in r.stderr,
              "exit %d, db %r, stderr %r" % (r.returncode, open(db_file).read(),
                                             r.stderr[-120:]))
+        # 8j. bytes without identity: any non-empty file whose first 16 bytes
+        # are not the SQLite magic — a truncated download, a copy of some
+        # other file, a text file an operator pointed at — used to be staged
+        # over the live database and 'restored' with exit 0, leaving the
+        # gateway on a database it cannot open. The header check is the
+        # sibling of the zero-byte refusal above, and runs before the lock so
+        # nothing is staged or deleted first.
+        write(db_file, "good-live-database\n", 0o644)
+        write(db_file + "-wal", "live-uncheckpointed\n", 0o644)
+        text_backup = os.path.join(tmp, "not-a-database.sqlite")
+        write(text_backup, "a text file is not a database\n", 0o644)
+        r = run([sh, bk_path, "restore", text_backup], helper_env, cwd=tmp)
+        case("a backup without the SQLite magic is refused, naming the file",
+             r.returncode != 0
+             and text_of(db_file) == "good-live-database\n"
+             and text_of(db_file + "-wal") == "live-uncheckpointed\n"
+             and not os.path.exists(db_file + ".tmp")
+             and "not a SQLite database" in r.stderr and text_backup in r.stderr,
+             "exit %d, db %r, wal %r, stderr %r" % (
+                 r.returncode, text_of(db_file), text_of(db_file + "-wal"),
+                 r.stderr[-120:]))
         os.remove(restore_cp) if os.path.exists(restore_cp) else None
         # 8e. the scheduled path: one timestamped copy per cron run, then the
         # prune. The copy must be identical in behaviour to `save` (stop, WAL,

@@ -346,6 +346,20 @@ do_restore() {
 	# empty database with nothing anywhere saying so. A backup must carry bytes
 	# before anything is staged over the live one.
 	[ -s "$in" ] || { echo "9router-go-backup: $in is empty, not restoring" >&2; exit 1; }
+	# Bytes are still not identity: a truncated download or a copy of some
+	# other file is non-empty yet not a database, and moving it over the live
+	# one leaves the gateway on a file it cannot open with the restore
+	# reporting success. A SQLite file begins with the 16-byte ASCII magic
+	# "SQLite format 3\0", so read them with head (a busybox applet) and
+	# refuse before anything is staged.
+	magic=$(head -c 16 "$in" 2>/dev/null || true)
+	case "$magic" in
+	"SQLite format 3"*) ;;
+	*)
+		echo "9router-go-backup: $in is not a SQLite database, not restoring" >&2
+		exit 1
+		;;
+	esac
 	# The lock copy_state takes, before anything is staged or deleted:
 	# do_restore is a fourth writer of the live database — it stops the
 	# service, deletes $db-wal and moves a different database over $db — so a
