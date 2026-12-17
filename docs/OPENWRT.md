@@ -642,7 +642,10 @@ uci get 9router-go.main.healthcheck_backoff  # minutes of quiet after a restart,
 Every boolean option — `enabled`, `healthcheck`, `auto_update`, `open_lan`,
 `trust_proxy` — reads as its default when it is absent or empty, so an option a
 LuCI form left blank, or a hand-edited `option enabled ''`, is the default and
-never an error.
+never an error. The read matches the exact spellings: a value that is not
+precisely `0` or `1` — `00`, `01`, `true` — takes the default too, because an
+arithmetic test reads `00` as 0 and `01` as 1 and would answer a zero-padded
+spelling with the opposite of what it says.
 
 `sync_cron` is the only thing that writes the once-a-minute probe into
 `/etc/crontabs/root`: `start_service` calls it on every start, `postinst` after
