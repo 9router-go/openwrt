@@ -8152,6 +8152,35 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # The docs gate for the healthcheck_backoff magnitude bound. The script
+    # clamps a value wider than six digits to 0, and the threshold and timeout
+    # rows each name their bound beside the option, but the backoff row, its
+    # paragraph and the config comment described only the non-numeric
+    # refusal: an operator pasting a stuck 99999999 into the option got a
+    # watchdog that probes every minute, and no text said why.
+    docs_path = os.path.join(os.path.dirname(src), "docs", "OPENWRT.md")
+    docs_lines = (text_of(docs_path) or "").splitlines()
+    row_i = next((i for i, line in enumerate(docs_lines)
+                  if "uci get 9router-go.main.healthcheck_backoff" in line), None)
+    row_text = "\n".join(docs_lines[row_i:row_i + 5]) if row_i is not None else ""
+    case("the docs' healthcheck_backoff row names the six-digit bound",
+         row_i is not None and "six digits" in row_text,
+         "docs row at %s:%s reads %r" % (docs_path, row_i, row_text[:200]))
+    para_i = next((i for i, line in enumerate(docs_lines)
+                   if "healthcheck_backoff` (minutes" in line), None)
+    para_text = "\n".join(docs_lines[para_i:para_i + 14]) if para_i is not None else ""
+    case("the docs' backoff paragraph names the six-digit bound",
+         para_i is not None and "six digits" in para_text,
+         "docs paragraph at %s:%s reads %r"
+         % (docs_path, para_i, para_text[:200]))
+    conf_lines = (text_of(os.path.join(src, "9router-go.config")) or "").splitlines()
+    opt_i = next((i for i, line in enumerate(conf_lines)
+                  if "option healthcheck_backoff" in line), None)
+    comment_text = "\n".join(conf_lines[max(0, opt_i - 8):opt_i]) if opt_i is not None else ""
+    case("the config's healthcheck_backoff comment names the six-digit bound",
+         opt_i is not None and "six digits" in comment_text,
+         "config comment reads %r" % (comment_text[:200],))
+
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
         print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,
