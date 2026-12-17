@@ -1695,6 +1695,23 @@ local github_copilot_cli_version github_copilot_machine_id
 			procd_set_param env CLINE_OAUTH_CLIENT_SECRET="$cline_oauth_client_secret"
 		fi
 	fi
+	# The pprof switch. The gateway registers /debug/pprof only when
+	# PPROF_ENABLED reads "true" case-insensitively (handlers/router.go:
+	# EqualFold), so '1' exports "true" and every other state — the '0'
+	# default included — exports nothing and leaves the endpoint
+	# unregistered. The endpoint hands goroutine, heap and CPU profiles to
+	# anyone who can reach the gateway, so it exists for the one operator
+	# decision to profile a wedged instance, and the read takes the shared
+	# ''|*[!01]* guard: a present-but-empty or non-boolean option must be
+	# the default (off), not a shell error that happens to land on the
+	# branch.
+	config_get_bool pprof main pprof 0
+	case "$pprof" in
+		''|*[!01]*) pprof=0 ;;
+	esac
+	if [ "$pprof" -eq 1 ]; then
+		procd_set_param env PPROF_ENABLED="true"
+	fi
 	procd_close_instance
 
 	# The probe is a separate script; cron must never invoke $PROG, which is
