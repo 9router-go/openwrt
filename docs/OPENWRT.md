@@ -314,6 +314,11 @@ uci set 9router-go.main.zcode_plan_jwt=''
 # '=' pad) is exported; empty (default) and every refused value export
 # nothing (see Router master key)
 uci set 9router-go.main.router_master_key_previous=''
+# the extra CA bundle, default empty: an absolute path under the configured
+# data_dir or /etc exports NODE_EXTRA_CA_CERTS and the gateway loads the
+# bundle beside the system roots; empty or a refused value exports nothing
+# (see Extra CA bundle)
+uci set 9router-go.main.extra_ca_certs=''
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1150,6 +1155,14 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
+## Extra CA bundle
+
+```sh
+uci set 9router-go.main.extra_ca_certs='/etc/9router-go/extra-ca.pem'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 The ZCode device-code login calls the z.ai endpoints, and the plan lane
 sends a bearer token with every request. Two UCI options carry both from
 the router instead of a dashboard connection: the flow reads
@@ -1181,6 +1194,26 @@ only by magnitude: no plan JWT is anywhere near 256 bytes, a pasted blob
 that long is a config error, and the refusal is logged naming the option.
 The LuCI page stores both with the same rules, so what the page accepts is
 what the service exports.
+The gateway loads an extra CA bundle beside the system roots when
+`NODE_EXTRA_CA_CERTS` names one (`proxy/gzip_request.go`,
+`freebuff_identity.go`): the variable is a plain present/absent switch,
+and its value is the bundle's own path. An image whose upstreams use a
+private CA — a corporate proxy's re-signed endpoint, an internal
+registry — needs the bundle named here, and on OpenWrt there is no
+`.env` and no environment file, so this UCI option is the only way to
+name it. The default is empty, which exports nothing and keeps the
+system roots, and a LuCI field that never wrote the value reads the
+same way.
+
+The value must be an absolute path under the configured `data_dir` or
+`/etc` — `/etc/ssl/certs/`, beside the system bundle files, is the
+natural place for a router operator — and at most 256 bytes. `/tmp` is
+refused because it is RAM and the bundle would be gone on reboot. A
+refused value exports nothing and leaves a line in the log naming it,
+and the LuCI page refuses the same spelling beside the field, so what
+the page stores is what the service exports. A bundle outside the keep
+list is not carried by a "keep settings" flash: list its path in
+`/etc/sysupgrade.conf` if it has to survive one.
 
 ## Database on a USB mount
 
