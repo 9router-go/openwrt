@@ -1446,4 +1446,13 @@ o.placeholder = "0"
 -- the operator; the floor is 1 because the export drops zero entirely.
 o.validate = numeric_cap(1800000, 1)
 
+-- The pprof switch. The gateway registers /debug/pprof only when
+-- PPROF_ENABLED reads "true" (handlers/router.go: EqualFold), and the
+-- endpoint hands goroutine, heap and CPU profiles to anyone who can
+-- reach the gateway, so the default is off and the description warns
+-- to keep the bind address on localhost while profiling.
+o = s:option(Flag, "pprof", translate("Expose /debug/pprof profiling"),
+	translate("Register the Go runtime profiling endpoint at /debug/pprof, for diagnosing a wedged gateway. Anyone who can reach the gateway can read its profiles, so keep the bind address on localhost (the default) while this is on. Off — the default — registers nothing."))
+o.default = "0"
+
 return m

@@ -348,6 +348,11 @@ uci set 9router-go.main.autoclaw_snapshot=''
 # FORCE_FALLBACK_ON_ALL_UNAVAILABLE=false, the same behaviour the gateway
 # gives an unset variable (see Force fallback)
 uci set 9router-go.main.force_fallback='0'
+
+# the pprof switch, default '0': '1' exports PPROF_ENABLED=true and
+# registers /debug/pprof; '0' exports nothing and the endpoint stays
+# unregistered (see Profiling)
+uci set 9router-go.main.pprof='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1424,6 +1429,28 @@ before the client sees a tool call. The gate is on by default, so
 it on, and the init script exports only the executor's own off words —
 `off`, `0`, `false`, `no` and `disabled`, all of which the executor reads
 the same way. The LuCI field lists those spellings.
+
+## Profiling
+
+```sh
+uci set 9router-go.main.pprof='0'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway can expose the Go runtime's profiling endpoint at
+`/debug/pprof` — goroutine, heap, block and CPU profiles — which is how a
+wedged instance is told apart from a slow one. It is registered only when
+`PPROF_ENABLED` reads `"true"` (`handlers/router.go`, `EqualFold`), and it
+hands those profiles to anyone who can reach the gateway, so it ships off:
+`pprof '0'` — the default — exports nothing and the endpoint is not
+registered. `'1'` exports `PPROF_ENABLED=true` for one diagnostic session;
+turn it back off afterwards. While it is on, keep the bind address on localhost
+(the default `host ''` binds the loopback) — with `open_lan` set or a
+non-loopback `host`, every device on that network can read the profiles.
+A value that is neither `0` nor `1` reads as the default, and the LuCI
+page carries the same flag, so what the page stores is what the service
+exports.
 
 ## Database on a USB mount
 

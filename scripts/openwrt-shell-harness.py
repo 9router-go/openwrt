@@ -4911,6 +4911,63 @@ def main():
             case("github_token %r does not abort start" % bad[:24],
                  r.returncode == 0 and r.stderr.strip() == "",
                  "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
+        # 9j. the pprof switch reaches procd as PPROF_ENABLED, and only when
+        # the operator asks for it. The gateway registers /debug/pprof only
+        # when the variable reads "true" case-insensitively
+        # (handlers/router.go: EqualFold) — an endpoint that hands goroutine,
+        # heap and CPU profiles to anyone who can reach the gateway, so the
+        # default must stay unregistered: no export leaves the endpoint off,
+        # the state every box ships in. Self-contained recorder, the same
+        # shape as the no_install_ca block above.
+
+        def start_pprof(value):
+            captured = os.path.join(tmp, "procd_pprof.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_pprof=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_pprof.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_pprof("1")
+        case("pprof 1 becomes PPROF_ENABLED=true",
+             "env PPROF_ENABLED=true" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("pprof 1 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default and every other spelling export nothing: the gateway
+        # compares against "true" case-insensitively, so anything else leaves
+        # the endpoint unregistered. The read takes the shared ''|*[!01]*
+        # guard every boolean option in the file carries: a present-but-empty
+        # option is a value, not an absent one, and an empty operand is an
+        # error in ash that takes the branch on the error status instead of
+        # on a value.
+        for flag in ("0", "", "true", "yes", "on", "1 "):
+            r = start_pprof(flag)
+            case("pprof %r exports nothing" % flag,
+                 "PPROF_ENABLED" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("pprof %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
         # The feed is https, and opkg needs a libustream provider plus a CA
         # bundle to fetch it. Without them `opkg update` fails with `SSL support
