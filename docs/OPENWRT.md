@@ -321,6 +321,10 @@ uci set 9router-go.main.router_master_key_previous=''
 # bundle beside the system roots; empty or a refused value exports nothing
 # (see Extra CA bundle)
 uci set 9router-go.main.extra_ca_certs=''
+# the MiniMax Code response-header wait in milliseconds; 0 (default) keeps
+# the gateway's own bound, a positive whole number is exported as
+# MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS (see MiniMax Code timeouts)
+uci set 9router-go.main.minimax_headers_timeout_ms='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1240,6 +1244,30 @@ you install the saved certificate into the client by hand. `0` (the
 default) exports nothing, and any other spelling — `yes`, `true`, an
 empty field — reads as off rather than as an error, so the LuCI page and
 the service agree on what the field stores.
+
+## MiniMax Code timeouts
+
+```sh
+uci set 9router-go.main.minimax_headers_timeout_ms='60000'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The MiniMax Code regions (`minimax-code`, `minimax-code-global`) hold
+response headers until generation finishes, which outlives the shared
+two-minute response-header bound every other provider waits. The gateway
+reads `MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS` — a whole number of
+milliseconds — to raise that wait for those two lanes alone
+(`constants/transport.go`), instead of weakening the bound for every
+provider.
+
+`minimax_headers_timeout_ms '0'` — the default — exports nothing and keeps
+the gateway's own bound; a positive whole number is exported as the
+variable above. An empty or non-numeric value reads as `0` and exports
+nothing, so a LuCI field that never wrote the value leaves the default in
+place. A value above the gateway's 30-minute ceiling clamps there rather
+than failing, which is why the init passes the number through — and why the
+LuCI page refuses a larger number beside the field.
 
 ## Database on a USB mount
 

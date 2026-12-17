@@ -1386,6 +1386,21 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ -n "$extra_ca_certs" ]; then
 		procd_set_param env NODE_EXTRA_CA_CERTS="$extra_ca_certs"
 	fi
+	# The MiniMax Code lanes (minimax-code, minimax-code-global) hold response
+	# headers until generation finishes, which outlives the shared two-minute
+	# bound, so the operator raises the wait for those two regions with this
+	# option. It is a whole number of milliseconds, the unit the gateway
+	# parses: zero, empty and non-numeric all mean "use the gateway default"
+	# and export nothing, the same contract the gateway reads the variable
+	# with. Values above the gateway's own 30-minute ceiling clamp there
+	# rather than failing, so the init passes the number through.
+	config_get minimax_headers_timeout_ms main minimax_headers_timeout_ms '0'
+	case "$minimax_headers_timeout_ms" in
+	''|*[!0-9]*) minimax_headers_timeout_ms=0 ;;
+	esac
+	if [ "$minimax_headers_timeout_ms" -gt 0 ]; then
+		procd_set_param env MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS="$minimax_headers_timeout_ms"
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the

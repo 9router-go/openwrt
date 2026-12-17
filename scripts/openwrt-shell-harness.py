@@ -4287,6 +4287,63 @@ def main():
                  % (r.returncode, r.stderr[-200:],
                     open(logger_file).read()[-200:]))
 
+        # 9h. minimax_headers_timeout_ms reaches procd as
+        # MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS, and only for a whole
+        # number of milliseconds: the MiniMax Code lanes hold response
+        # headers until generation finishes (constants/transport.go), so an
+        # operator raises the wait for those two regions with it. Zero, empty
+        # and non-numeric all mean "use the gateway default" and export
+        # nothing, which is the same contract every timeout option in this
+        # file carries. Self-contained recorder, the same shape as the
+        # Azure and agy blocks above.
+
+        def start_minimax(value):
+            captured = os.path.join(tmp, "procd_minimax.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_minimax_headers_timeout_ms=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_minimax.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], dict(env), cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for value in ("", "0"):
+            r = start_minimax(value)
+            case("minimax_headers_timeout_ms %r exports nothing" % value,
+                 "MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("minimax_headers_timeout_ms %r does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_minimax("lots")
+        case("a non-numeric minimax_headers_timeout_ms exports nothing",
+             "MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a non-numeric minimax_headers_timeout_ms does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_minimax("60000")
+        case("minimax_headers_timeout_ms 60000 reaches the gateway",
+             "env MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS=60000" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("minimax_headers_timeout_ms 60000 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9g. the Cloudflare account id reaches procd as
         # CLOUDFLARE_ACCOUNT_ID, and only for the spelling Cloudflare's own
         # API takes: 32 hex characters. The gateway substitutes the value
