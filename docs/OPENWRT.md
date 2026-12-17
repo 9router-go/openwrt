@@ -290,6 +290,8 @@ uci set 9router-go.main.qoder_cn_oauth_client_id=''
 uci set 9router-go.main.qoder_cn_oauth_client_secret=''
 uci set 9router-go.main.qoder_team_oauth_client_id=''
 uci set 9router-go.main.qoder_team_oauth_client_secret=''
+# only 1 exports NO_INSTALL_CA=1; 0 (default) and any other value export nothing (see MITM root CA)
+uci set 9router-go.main.no_install_ca='0'
 # the gateway's prompt-injection guard, the one option that ships on: 0
 # (not the default) exports INJECTION_GUARD_DISABLED and stops the screening
 # (see Prompt injection guard)
@@ -1214,6 +1216,30 @@ and the LuCI page refuses the same spelling beside the field, so what
 the page stores is what the service exports. A bundle outside the keep
 list is not carried by a "keep settings" flash: list its path in
 `/etc/sysupgrade.conf` if it has to survive one.
+
+## MITM root CA
+
+```sh
+uci set 9router-go.main.no_install_ca='1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway mints its own MITM root CA and saves it under the data
+directory (`EnsureRootCA`, `internal/mitm/cert.go`), then hands the
+certificate to the system trust store: on Linux that is a `sudo cp` into
+`/usr/local/share/ca-certificates/9router-mitm-root.crt` followed by
+`sudo update-ca-certificates`. OpenWrt has neither that directory nor
+`sudo`, so the install fails on every boot and prints a warning the
+operator cannot act on. `no_install_ca '1'` exports `NO_INSTALL_CA=1`
+(`cert.go` compares against the exact "1") and the gateway skips that
+step: it still generates and saves the CA and still serves leaf
+certificates signed by it, so the interception the gateway needs for
+itself keeps working — nothing outside the gateway trusts the CA until
+you install the saved certificate into the client by hand. `0` (the
+default) exports nothing, and any other spelling — `yes`, `true`, an
+empty field — reads as off rather than as an error, so the LuCI page and
+the service agree on what the field stores.
 
 ## Database on a USB mount
 

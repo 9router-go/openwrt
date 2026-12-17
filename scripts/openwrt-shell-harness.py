@@ -4498,6 +4498,66 @@ def main():
              % (r.returncode, r.stderr[-200:],
                 open(zcode_logger).read()[-200:]))
 
+        # 9h. the MITM root CA installer's kill switch reaches procd as
+        # NO_INSTALL_CA, and only when the operator asks for it. The gateway
+        # generates its MITM root CA either way (EnsureRootCA,
+        # mitm/cert.go) and skips only the system trust store step, which on
+        # Linux copies the certificate into /usr/local/share/ca-certificates
+        # and runs update-ca-certificates under sudo — a directory and a
+        # command a router does not have, so the attempt fails every boot and
+        # prints a warning for a step that cannot succeed here. The gateway
+        # compares the variable against the exact "1" (cert.go), so the
+        # export is the literal 1 and the default is on: no export leaves the
+        # install in place. Self-contained recorder, the same shape as the
+        # jailbreak block above.
+
+        def start_no_install_ca(value):
+            captured = os.path.join(tmp, "procd_no_install_ca.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_no_install_ca=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_no_install_ca.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        r = start_no_install_ca("1")
+        case("no_install_ca 1 becomes NO_INSTALL_CA=1",
+             "env NO_INSTALL_CA=1" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("no_install_ca 1 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default and every other spelling export nothing: the gateway
+        # compares against the exact "1", so anything else leaves the install
+        # in place. The read is an arithmetic compare, so this is the same
+        # guard every boolean option in the file carries: a present-but-empty
+        # option is a value, not an absent one, and an empty operand is an
+        # error in ash ("bad number") that takes the branch on the error
+        # status instead of on a value.
+        for flag in ("0", "", "true", "yes", "on", "1 "):
+            r = start_no_install_ca(flag)
+            case("no_install_ca %r exports nothing" % flag,
+                 "NO_INSTALL_CA" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("no_install_ca %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9i. The seven OAuth app override pairs reach procd as
         # <PROVIDER>_OAUTH_CLIENT_ID / <PROVIDER>_OAUTH_CLIENT_SECRET, and
         # only when set: the gateway reads each with os.Getenv
