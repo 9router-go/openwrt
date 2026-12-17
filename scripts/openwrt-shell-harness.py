@@ -1022,6 +1022,24 @@ def main():
              "procd params: %r" % (r.procd,))
         case("empty log_level does not abort start", r.returncode == 0,
              "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # An unknown level must export nothing and say so in logread: the LuCI
+        # field is a ListValue, so only a hand edit can put a value the
+        # gateway never reads into the environment, and the refusal is the
+        # line an operator greps for when the level "did nothing".
+        open(logger_file, "w").close()
+        r = start(0, "20131", log_level='verbose')
+        case("an unknown log_level exports nothing",
+             "env LOG_LEVEL=" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("an unknown log_level names the refused value in the log",
+             "log_level 'verbose' is not a level the gateway has, "
+             "exporting nothing" in
+             (open(logger_file).read() if os.path.exists(logger_file) else ""),
+             "logger: %r" % (open(logger_file).read()
+                             if os.path.exists(logger_file) else None,))
+        case("an unknown log_level does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 4d. LOG_FILE and LOG_FORMAT are opt-in: the default is stdout, which
         # procd pipes into logd, so a config that never asked for a file must
         # not get one. LOG_FORMAT is only passed through when it names a

@@ -547,12 +547,19 @@ local github_copilot_cli_version github_copilot_machine_id
 	procd_set_param env PORT="$port"
 	# The LuCI page and 9router-go.config both ship this option, but the read
 	# was missing: every start exported an empty LOG_LEVEL and the gateway
-	# kept its built-in default, so the setting did nothing. Guarded like
-	# host/jwt_secret above, because an empty LOG_LEVEL in the environment is
-	# not the same contract as an unset one.
-	if [ -n "$log_level" ]; then
-		procd_set_param env LOG_LEVEL="$log_level"
-	fi
+	# kept its built-in default, so the setting did nothing. Empty stays
+	# silent — an empty LOG_LEVEL in the environment is not the same contract
+	# as an unset one — and only a level the gateway has is exported, the
+	# same shape the log_format guard below carries. The LuCI field offers
+	# exactly these four, so a refusal can only come from a hand edit, and
+	# the log line names the value it dropped.
+	case "$log_level" in
+		'') ;;
+		debug|info|warn|error)
+			procd_set_param env LOG_LEVEL="$log_level" ;;
+		*)
+			logger -t "$NAME" "log_level '$log_level' is not a level the gateway has, exporting nothing" ;;
+	esac
 	# Both are opt-in on purpose: the default is stdout, which procd hands to
 	# logd, and an operator who never asked for a file must not get one. LOG_FORMAT
 	# is passed through only when it names a format the gateway has, so a typo
