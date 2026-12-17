@@ -353,6 +353,10 @@ uci set 9router-go.main.force_fallback='0'
 # registers /debug/pprof; '0' exports nothing and the endpoint stays
 # unregistered (see Profiling)
 uci set 9router-go.main.pprof='0'
+# the Qoder model-queue wait in milliseconds; 0 (default) keeps the
+# gateway's own bound, a positive whole number is exported as
+# QODER_MODEL_QUEUE_MAX_WAIT_MS (see Qoder model queue wait)
+uci set 9router-go.main.qoder_model_queue_max_wait_ms='0'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -1460,6 +1464,24 @@ non-loopback `host`, every device on that network can read the profiles.
 A value that is neither `0` nor `1` reads as the default, and the LuCI
 page carries the same flag, so what the page stores is what the service
 exports.
+
+## Qoder model queue wait
+
+```sh
+uci set 9router-go.main.qoder_model_queue_max_wait_ms='45000'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+A Qoder request that finds every model slot busy waits in the queue, and
+the gateway bounds that wait with `QODER_MODEL_QUEUE_MAX_WAIT_MS` — a
+whole number of milliseconds (`qoder_queue.go`). `0` — the default —
+exports nothing and keeps the gateway's own bound; a positive whole
+number is exported as the variable. An empty or non-numeric value reads
+as `0`, so a LuCI field that never wrote the value leaves the default in
+place, and a value past seven digits is refused with a log line — a
+paste error, not a wait — which is why the LuCI page refuses a larger
+number beside the field.
 
 ## Database on a USB mount
 
