@@ -2175,5 +2175,5 @@ reload_service() {
 # what makes an upgrade take effect: `opkg upgrade` only replaces files and the
 # running process keeps the old inode, so postinst restarts the service itself.
 service_triggers() {
-	procd_add_reload_trigger "$NAME"
+	procd_add_reload_trigger "/etc/config/$NAME"
 }

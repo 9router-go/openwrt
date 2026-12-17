@@ -2055,8 +2055,12 @@ def main():
               + '\nservice_triggers\n')
         r = run([sh, path], trigger_env, cwd=tmp)
         triggered = open(trigger_log).read().split()
-        case("service_triggers registers a reload trigger for 9router-go",
-             r.returncode == 0 and triggered == ["9router-go"],
+        # procd_add_reload_trigger takes CONFIG FILE PATHS, so the recorded
+        # argument has to name /etc/config/9router-go — the file `uci commit`
+        # changes — or the trigger fires for nothing and a reload_config after
+        # a commit leaves the gateway on its old port.
+        case("service_triggers registers a reload trigger for the UCI file",
+             r.returncode == 0 and triggered == ["/etc/config/9router-go"],
              "exit %d, triggers: %r" % (r.returncode, triggered))
 
         # Both answers come from the process table, through both entry points a
