@@ -4779,6 +4779,68 @@ def main():
                      "procd params: %r, exit %d, stderr %r"
                      % (r.procd, r.returncode, r.stderr[-200:]))
 
+        # 9h. the force-fallback switch reaches procd as
+        # FORCE_FALLBACK_ON_ALL_UNAVAILABLE in BOTH states, because the
+        # gateway enables the fallback reply only on the spelling "true"
+        # (handlers/chat/force_fallback.go: EqualFold) and treats "false"
+        # the same as an unset variable: every provider unavailable
+        # answers the fallback message only when the variable spells
+        # "true". '1' exports "true" and '0' exports "false", the same
+        # two-way shape AUTO_UPDATE above carries. A value the guard
+        # refuses — present-but-empty included — reads as the default
+        # (false), and the arithmetic read is guarded so a value outside
+        # the boolean set is an option value, not a shell error that
+        # happens to land on the branch. Self-contained recorder, the
+        # same shape as the plain-HTTP block above.
+
+        def start_fb(value):
+            captured = os.path.join(tmp, "procd_fb.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_force_fallback=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_fb.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for value, exported in (("1", "true"), ("0", "false")):
+            r = start_fb(value)
+            case("force_fallback %s becomes "
+                 "FORCE_FALLBACK_ON_ALL_UNAVAILABLE=%s" % (value, exported),
+                 ("env FORCE_FALLBACK_ON_ALL_UNAVAILABLE=%s" % exported)
+                 in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("force_fallback %s does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The default is off, and the ''|*[!01]* guard is what keeps a
+        # present-but-empty or non-boolean option out of the arithmetic
+        # compare below: a value outside the set reads as the default
+        # (false), and the service still starts.
+        for flag in ("", "true", "yes", "on", "1 "):
+            r = start_fb(flag)
+            case("force_fallback %r becomes "
+                 "FORCE_FALLBACK_ON_ALL_UNAVAILABLE=false" % flag,
+                 "env FORCE_FALLBACK_ON_ALL_UNAVAILABLE=false" in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("force_fallback %r leaves stderr clean" % flag,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+
         # 9. 9router-go-feed: the https preflight.
 
         # 9g. the GitHub token the jailbreak importer and the skills search
