@@ -8375,6 +8375,29 @@ def main():
         case("the pid-file paragraph names the launcher without quoting `echo $$`",
              docs is not None and len(paras) == 1 and "echo $$" not in paras[0],
              detail)
+        # 29. the docs gate: the log_level row in docs/OPENWRT.md has to
+        # carry the export rule beside the log_format row that already
+        # states its own — the page's four spellings are exported and
+        # anything else exports nothing — so an operator who hand-sets a
+        # value the page refuses reads in the docs what the service does
+        # with it. Read through text_of: a missing doc must FAIL the
+        # case, not end the run.
+        docs_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "docs", "OPENWRT.md")
+        doc = text_of(docs_path)
+        log_level_row = None
+        for line in (doc or "").splitlines():
+            if "uci set 9router-go.main.log_level=" in line:
+                log_level_row = line
+                break
+        case("the docs log_level row names the export rule",
+             log_level_row is not None
+             and "debug/info/warn/error" in log_level_row
+             and "exports nothing" in log_level_row,
+             "log_level row: %r (docs %s)"
+             % (log_level_row,
+                "read" if doc is not None else "MISSING"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

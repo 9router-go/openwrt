@@ -221,7 +221,7 @@ uci set 9router-go.main.data_dir='/opt/9router'
 # the database can also be moved on its own: DB_PATH names the file, and postinst keeps the directory holding it (see Database on a USB mount)
 uci set 9router-go.main.db_path=''
 uci set 9router-go.main.auto_update='0'
-uci set 9router-go.main.log_level='info'
+uci set 9router-go.main.log_level='info'    # only debug/info/warn/error are exported; anything else exports nothing
 uci set 9router-go.main.log_format='text'   # only text/json are exported; anything else keeps the gateway's own default
 uci set 9router-go.main.log_file=''         # empty = stdout, which procd pipes into logd
 # only a whole number 1..1024 is exported; 0 (default) and any other value export nothing (see JSON body limit)
