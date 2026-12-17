@@ -1712,6 +1712,25 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ "$pprof" -eq 1 ]; then
 		procd_set_param env PPROF_ENABLED="true"
 	fi
+	# The Qoder model queue holds a request until a model slot frees, and
+	# QODER_MODEL_QUEUE_MAX_WAIT_MS bounds that wait in milliseconds
+	# (basechk/internal/proxy/executor/qoder_queue.go:75,302). Zero, empty
+	# and non-numeric all mean "use the gateway default" and export nothing,
+	# the same contract the gateway reads the variable with and the
+	# minimax_headers_timeout_ms export above carries. A value past seven
+	# digits is refused with a log line: it is a paste error, and the -gt
+	# test below must never read a number busybox cannot parse.
+	config_get qoder_model_queue_max_wait_ms main qoder_model_queue_max_wait_ms '0'
+	case "$qoder_model_queue_max_wait_ms" in
+''|*[!0-9]*) qoder_model_queue_max_wait_ms=0 ;;
+	esac
+	if [ "${#qoder_model_queue_max_wait_ms}" -gt 7 ]; then
+		logger -t "$NAME" "qoder_model_queue_max_wait_ms is longer than 7 digits, exporting nothing"
+		qoder_model_queue_max_wait_ms=0
+	fi
+	if [ "$qoder_model_queue_max_wait_ms" -gt 0 ]; then
+		procd_set_param env QODER_MODEL_QUEUE_MAX_WAIT_MS="$qoder_model_queue_max_wait_ms"
+	fi
 	procd_close_instance
 
 	# The probe is a separate script; cron must never invoke $PROG, which is

@@ -1455,4 +1455,13 @@ o = s:option(Flag, "pprof", translate("Expose /debug/pprof profiling"),
 	translate("Register the Go runtime profiling endpoint at /debug/pprof, for diagnosing a wedged gateway. Anyone who can reach the gateway can read its profiles, so keep the bind address on localhost (the default) while this is on. Off — the default — registers nothing."))
 o.default = "0"
 
+o = s:option(Value, "qoder_model_queue_max_wait_ms", translate("Qoder model queue wait (ms)"),
+	translate("How long a Qoder request waits in the model queue for a free slot, in milliseconds. 0 keeps the gateway's own bound."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+-- The init refuses a value past seven digits as a paste error, so the
+-- page must not store one the export then drops; the floor is 1 because
+-- the export drops zero entirely.
+o.validate = numeric_cap(9999999, 1)
+
 return m

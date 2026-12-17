@@ -8177,6 +8177,71 @@ def main():
              and "read as the shipped 5" in block_text
              and "60" in block_text and "cron" in block_text,
              "docs/OPENWRT.md timeout block: %r" % (block_text,))
+
+        # 9j. qoder_model_queue_max_wait_ms reaches procd as
+        # QODER_MODEL_QUEUE_MAX_WAIT_MS, and only for a whole number of
+        # milliseconds: the Qoder lanes hold a queued request until a model
+        # slot frees (qoder_queue.go), so an operator bounds that wait with
+        # it. Zero, empty and non-numeric all mean "use the gateway default"
+        # and export nothing, the same contract every timeout option in this
+        # file carries; a value past seven digits is a paste error refused
+        # before the -gt test reads it. Self-contained recorder, the same
+        # shape as the MiniMax block above.
+
+        def start_qoder(value):
+            captured = os.path.join(tmp, "procd_qoder.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_qoder_model_queue_max_wait_ms=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_qoder.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], dict(env), cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for value in ("", "0"):
+            r = start_qoder(value)
+            case("qoder_model_queue_max_wait_ms %r exports nothing" % value,
+                 "QODER_MODEL_QUEUE_MAX_WAIT_MS" not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("qoder_model_queue_max_wait_ms %r does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_qoder("abc")
+        case("a non-numeric qoder_model_queue_max_wait_ms exports nothing",
+             "QODER_MODEL_QUEUE_MAX_WAIT_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a non-numeric qoder_model_queue_max_wait_ms does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_qoder("45000")
+        case("qoder_model_queue_max_wait_ms 45000 reaches the gateway",
+             "env QODER_MODEL_QUEUE_MAX_WAIT_MS=45000" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("qoder_model_queue_max_wait_ms 45000 does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_qoder("12345678")
+        case("a qoder_model_queue_max_wait_ms past seven digits exports nothing",
+             "QODER_MODEL_QUEUE_MAX_WAIT_MS" not in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("a qoder_model_queue_max_wait_ms past seven digits "
+             "does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
