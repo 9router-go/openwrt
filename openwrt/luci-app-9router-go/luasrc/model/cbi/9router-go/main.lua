@@ -1477,4 +1477,25 @@ o.placeholder = "0"
 -- then drops; the floor is 1 because the export drops zero entirely.
 o.validate = numeric_cap(600000, 1)
 
+-- The two Antigravity project onboarding retries. antigravity_project.go
+-- reads ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS from the environment,
+-- 0 means the gateway's own numbers, and the init script exports each only as
+-- a whole number of at most four digits (attempts) or seven (milliseconds) —
+-- a wider or non-numeric value is dropped back to 0, which exports nothing.
+-- numeric_cap is the same bound, so the page stores only what the service
+-- reads.
+o = s:option(Value, "onboard_max_attempts",
+	translate("Project onboarding attempts (ONBOARD_MAX_ATTEMPTS)"),
+	translate("How many times the gateway retries a failed project onboarding step. 0 keeps the gateway's own number."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+o.validate = numeric_cap(9999)
+
+o = s:option(Value, "onboard_retry_delay_ms",
+	translate("Project onboarding retry delay (ms)"),
+	translate("Milliseconds the gateway waits between project onboarding retries. 0 keeps the gateway's own delay."))
+o.datatype = "uinteger"
+o.placeholder = "0"
+o.validate = numeric_cap(9999999)
+
 return m
