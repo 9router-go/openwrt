@@ -1,5 +1,45 @@
 # Changelog
 
+## [v1.9.20-exp.3] - 2026-12-18
+
+### The reload trigger watches the UCI file, not a bare name
+
+- `service_triggers()` passes `/etc/config/$NAME` to `procd_add_reload_trigger`, so `uci commit 9router-go` followed by `reload_config` — what LuCI's Save & Apply runs — reloads the gateway as the init's comment already promised. The bare `9router-go` argument registered a trigger for a file procd never observes, leaving a port change to wait for a manual restart.
+- The shell harness's reload-trigger case asserts the recorded argument is the absolute UCI file path.
+
+### Backup
+
+- `9router-go-backup save` refuses a second argument with the usage line and exit 1 instead of silently dropping it while writing to the first.
+
+### The watchdog restarts a wedged gateway on an image without logger
+
+- The healthcheck guards its `logger -t` calls (`command -v logger` beside a no-op fallback), so an image whose busybox userland has no logger keeps counting failed probes and restarts the gateway at the threshold instead of dying with exit 127 at the first log line, with the wedge invisible; images that have logger log exactly as before.
+
+### Configuration
+
+- The LuCI page now refuses a `healthcheck_backoff` above 999999 with an error beside the field, instead of storing a value the watchdog then reads as 0: `9router-go-healthcheck` rewrites anything wider than six digits back to 0, so the page only stores backoffs the quiet window actually honours. 0 stays valid — it is the documented default (probe from the next minute).
+
+### Backup
+
+- `9router-go-backup restore` now reads the first 16 bytes of the incoming file and refuses anything whose header is not the SQLite magic, naming the file, so a truncated download or a copy of some other file is no longer moved over the live database while the restore reports success.
+
+### The boolean options read as exact 0 or 1, not as octal
+
+- openwrt/9router-go.init's seven boolean guards (`enabled`, `auto_update`, `healthcheck`, `open_lan`, `trust_proxy`, `trust_cloudflare`, `auth_cookie_secure`) passed the zero-padded spellings through a character case and then read them in `[ ... -eq 1 ]` tests, so `option enabled '00'` stopped a service whose default is on and `option open_lan '01'` turned the LAN rule on; each guard now matches only the exact spellings and every other value takes the option's own default, matching the healthcheck's exact-string compares and postinst's exact-`0` off mapping
+- Four harness cases pin the zero-padded spellings through start_service (enabled, healthcheck, open_lan, trust_proxy), and the docs' Service-control boolean paragraph states the exact-spelling rule
+
+### init
+
+- `log_level` now exports only debug/info/warn/error, the levels the LuCI page offers; any other hand-edited value exports nothing and logs `log_level '<value>' is not a level the gateway has, exporting nothing` instead of reaching the gateway verbatim.
+
+### Configuration
+
+- The log file option now says what a relative value does: the init script refuses any `log_file` that does not begin with `/`, logs the refusal, and keeps the gateway on stdout only, and docs/OPENWRT.md names that rule beside the /tmp preference instead of leaving an operator with no file and no stated reason.
+
+### Configuration
+
+- Add the `onboard_max_attempts` and `onboard_retry_delay_ms` UCI options, both default `0`: the init script exports `ONBOARD_MAX_ATTEMPTS` and `ONBOARD_RETRY_DELAY_MS` only as a positive whole number within a length bound (four digits / seven digits), so the project-onboarding retries the gateway reads from its environment now have a UCI surface (with LuCI fields and docs) where there is no `.env` and no environment file.
+
 ## [v1.9.20-exp.2] - 2026-12-17
 
 ### Configuration
