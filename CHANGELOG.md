@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.9.20-exp.8] - 2026-12-19
+
+### Zcode client-identity overrides reach the service
+
+- `zcode_identity_app_version`, `_platform`, `_release_channel`, `_language`, `_timezone`, `_os_version` export `ZCODE_IDENTITY_APP_VERSION` / `_PLATFORM` / `_RELEASE_CHANNEL` / `_LANGUAGE` / `_TIMEZONE` / `_OS_VERSION` for one line of at most 128 bytes of letters, digits, `.`, `:`, `/`, `_` and `-`, with leading and trailing blanks trimmed; `zcode_identity_session_seed` exports `ZCODE_SESSION_SEED` with the 256-byte bound the seed's role as the session-id HMAC key deserves
+- Empty — the packaged default — exports nothing for all seven, so the gateway keeps its own defaults (`unknown`, the runtime's own `GOOS-GOARCH`, `production`, `en`, `UTC`, `unknown`, `9router-zcode`); a refused value exports nothing and is logged naming the option
+- The LuCI page carries the same rules as `o.validate`, and the seed is a password field whose untouched Save keeps the stored value, because replacing it changes every session id the gateway derives; docs/OPENWRT.md names each variable, its gateway fallback and the refusal behaviour
+
 ## [v1.9.20-exp.7] - 2026-12-19
 
 ### UPDATE_REPO / UPDATE_URL / UPSTREAM_API_BASE as UCI options
