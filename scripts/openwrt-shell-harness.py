@@ -8714,6 +8714,120 @@ def main():
              "log_level row: %r (docs %s)"
              % (log_level_row,
                 "read" if doc is not None else "MISSING"))
+        # 9k. The update channel's three UCI options reach procd as
+        # UPDATE_REPO / UPDATE_URL / UPSTREAM_API_BASE, and only when set: the
+        # gateway reads each from the environment (updater.go: UPDATE_URL with
+        # the packaged version manifest as its fallback, UPDATE_REPO with
+        # luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so
+        # empty - the packaged default - exports nothing and keeps the
+        # gateway's own channel. On a router there is no .env and no
+        # environment file, so a UCI option is the only way to name a fork's
+        # manifest, repo or GitHub API mirror, and a box that never set one had
+        # no way to point the updater at either at all. Self-contained
+        # recorder, the same shape as the azure block above.
+        channel_strings = (
+            ("update_repo", "UPDATE_REPO"),
+            ("update_url", "UPDATE_URL"),
+            ("upstream_api_base", "UPSTREAM_API_BASE"),
+        )
+
+        def start_channel(option, value):
+            captured = os.path.join(tmp, "procd_channel.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_channel.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in channel_strings:
+            # Empty is the packaged default and exports nothing: a set-but-empty
+            # variable is what a LuCI form that cleared its field leaves behind,
+            # and the gateway reads "" and keeps its own channel either way -
+            # the box state every install ships in.
+            r = start_channel(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The manifest URL is a URL that carries a path - the packaged one
+        # names version.json behind a host - so the guard is the scheme plus a
+        # length bound, the same shape the GitHub mirrors above carry.
+        for good in ("https://raw.example.com/9router-go/main/version.json",
+                     "http://127.0.0.1:20130/manifest"):
+            r = start_channel("update_url", good)
+            case("update_url %s becomes UPDATE_URL" % good,
+                 ("env UPDATE_URL=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("update_url %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("raw.example.com/version.json",
+                    "ftp://raw.example.com/version.json",
+                    "https://" + "a" * 600):
+            r = start_channel("update_url", bad)
+            case("update_url %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPDATE_URL" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The API base is a mirror base, not an origin: a proxy in front of
+        # api.github.com carries the upstream path behind its host, so the
+        # scheme plus the bound is the whole guard again.
+        for good in ("https://api.example.com",
+                     "https://ghproxy.net/https://api.github.com"):
+            r = start_channel("upstream_api_base", good)
+            case("upstream_api_base %s becomes UPSTREAM_API_BASE" % good,
+                 ("env UPSTREAM_API_BASE=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("upstream_api_base %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("api.example.com", "HTTPS://api.example.com",
+                    "https://" + "a" * 600):
+            r = start_channel("upstream_api_base", bad)
+            case("upstream_api_base %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPSTREAM_API_BASE" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The repo is one slug the gateway builds the releases URL from, so the
+        # guard is the byte set a slug carries plus a magnitude bound.
+        for good in ("luqman-v1/9router-go", "my-org/my_fork.9"):
+            r = start_channel("update_repo", good)
+            case("update_repo %s becomes UPDATE_REPO" % good,
+                 ("env UPDATE_REPO=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("update_repo %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("luqman-v1/9router-go?tab=readme", "a b", "x" * 129):
+            r = start_channel("update_repo", bad)
+            case("update_repo %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPDATE_REPO" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
         # 9z. the Antigravity project-onboarding retries reach procd as
         # ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS. The gateway reads
         # both from its environment for project onboarding retries

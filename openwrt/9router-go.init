@@ -283,6 +283,7 @@ local github_copilot_cli_version github_copilot_machine_id
 	local qoder_oauth_client_id qoder_oauth_client_secret
 	local qoder_cn_oauth_client_id qoder_cn_oauth_client_secret
 	local qoder_team_oauth_client_id qoder_team_oauth_client_secret
+	local update_repo update_url upstream_api_base
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -1055,6 +1056,71 @@ local github_copilot_cli_version github_copilot_machine_id
 	fi
 	if [ -n "$azure_deployment" ]; then
 		procd_set_param env AZURE_DEPLOYMENT="$azure_deployment"
+	fi
+	# The update channel's three options, exported only when set. The gateway
+	# reads each from the environment (internal/updater/updater.go: UPDATE_URL
+	# with the packaged version manifest as its fallback, UPDATE_REPO with
+	# luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so empty -
+	# the packaged default - exports nothing and keeps the gateway's own
+	# channel. On a router there is no .env and no environment file, so these
+	# are the only way to point the updater at a fork's manifest, a fork's
+	# repo, or a mirror in front of api.github.com.
+	config_get update_repo main update_repo ''
+	# The repo is one slug - 'owner/repo' - the gateway builds
+	# https://api.github.com/repos/<repo>/releases/latest from, so the guard is
+	# the byte set a slug carries plus a magnitude bound: whitespace, a query
+	# string's '?' or any other byte is refused and logged rather than
+	# exported as a repo name the API answers 404 for.
+	if [ -n "$update_repo" ]; then
+		case "$update_repo" in
+			*[!0-9A-Za-z._/-]*)
+				logger -t "$NAME" "update_repo '$update_repo' carries a byte a repo slug may not, exporting nothing"
+				;;
+			*)
+				if [ "${#update_repo}" -gt 128 ]; then
+					logger -t "$NAME" "update_repo is longer than 128 bytes, exporting nothing"
+				else
+					procd_set_param env UPDATE_REPO="$update_repo"
+				fi
+				;;
+		esac
+	fi
+	config_get update_url main update_url ''
+	# The manifest URL carries a path behind its host (the packaged one names
+	# version.json), so the guard is the scheme plus a length bound - the same
+	# shape the GitHub mirrors above carry, one byte set wider for the path.
+	if [ -n "$update_url" ]; then
+		case "$update_url" in
+			http://*|https://*)
+				if [ "${#update_url}" -gt 512 ]; then
+					logger -t "$NAME" "update_url is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env UPDATE_URL="$update_url"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "update_url '$update_url' is not an http(s) manifest URL, exporting nothing"
+				;;
+		esac
+	fi
+	config_get upstream_api_base main upstream_api_base ''
+	# A base URL the gateway appends /repos/<repo>/releases/latest to, so a
+	# proxy in front of api.github.com may carry the upstream path behind its
+	# host: the same scheme plus length bound, refused and logged rather than
+	# handed to the gateway as a base its next hop cannot reach.
+	if [ -n "$upstream_api_base" ]; then
+		case "$upstream_api_base" in
+			http://*|https://*)
+				if [ "${#upstream_api_base}" -gt 512 ]; then
+					logger -t "$NAME" "upstream_api_base is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env UPSTREAM_API_BASE="$upstream_api_base"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "upstream_api_base '$upstream_api_base' is not an http(s) API base URL, exporting nothing"
+				;;
+		esac
 	fi
 	# The jailbreak importer's private-network switch. Importing a
 	# jailbreak repository whose URL resolves inside the router's own

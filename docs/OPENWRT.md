@@ -366,6 +366,15 @@ uci set 9router-go.main.qoder_model_queue_max_wait_ms='0'
 # exported as SEAT_ATTEMPT_BUDGET_MS, 0 (default) keeps the gateway's own
 # budget (see Seat attempt budget)
 uci set 9router-go.main.seat_attempt_budget_ms='0'
+# the update channel's three settings, all default empty: an http(s) URL up to
+# 512 bytes exports UPDATE_URL / UPSTREAM_API_BASE, and an 'owner/repo' slug of
+# up to 128 characters exports UPDATE_REPO; empty (the default) exports nothing
+# and the gateway keeps its own channel, and with auto_update='0' (the
+# default) opkg owns the version and these change nothing the package install
+# (see Update channel)
+uci set 9router-go.main.update_repo=''
+uci set 9router-go.main.update_url=''
+uci set 9router-go.main.upstream_api_base=''
 # the two project onboarding retries, both default 0 (the gateway's own
 # numbers): a whole number exports ONBOARD_MAX_ATTEMPTS (up to four digits)
 # or ONBOARD_RETRY_DELAY_MS (up to seven); anything else exports nothing (see
@@ -1534,6 +1543,47 @@ as `0`, so a LuCI field that never wrote the value leaves the default in
 place, and a value past seven digits is refused with a log line — a
 paste error, not a wait — which is why the LuCI page refuses a larger
 number beside the field.
+
+## Update channel
+
+```sh
+uci set 9router-go.main.update_repo=''            # 'owner/repo' the gateway checks
+uci set 9router-go.main.update_url=''             # version manifest URL
+uci set 9router-go.main.upstream_api_base=''      # base in front of api.github.com
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's updater reads a channel from the environment
+(`internal/updater/updater.go`): `UPDATE_URL` for the version manifest,
+`UPDATE_REPO` for the `owner/repo` the GitHub Releases API is called for, and
+`UPSTREAM_API_BASE` for the base in front of `api.github.com`. Each has its
+own built-in default — the packaged manifest, `luqman-v1/9router-go`, and
+`https://api.github.com` — so an empty option (the default) exports nothing
+and the gateway keeps its own channel. On a router there is no `.env` and no
+environment file, so these three UCI options are the only way to redirect a
+fork's update check, or to point the API base at a mirror that a box can
+actually reach.
+
+The three guard shapes differ because the values do. `update_repo` is one
+`owner/repo` slug the gateway builds
+`https://api.github.com/repos/<repo>/releases/latest` from, so only the bytes
+a slug carries — letters, digits, `.`, `_`, `-` and `/` — and at most 128 of
+them are exported; a value with whitespace or a query string in it exports
+nothing and leaves a log line naming it. `update_url` is a manifest URL that
+carries a path behind its host (the packaged one names `version.json`), and
+`upstream_api_base` is a base a mirror may carry a path behind too, so both
+are exported only when they start `http://` or `https://` and are at most 512
+bytes. The LuCI page validates with the same rules, so a spelling the service
+would drop is refused beside the field instead of being stored.
+
+**These settings do not change what opkg installs.** With `auto_update='0'`
+(the default) the gateway checks for an update on its own schedule but never
+applies it: the package owns the version, and `opkg upgrade` remains the way
+a new one arrives. Set `auto_update='1'` first (see above) when you want the
+channel to matter — and read it as a decision to replace
+`/opt/9router/bin/9router.go` on its own, over a flash write. On a box that
+stays on the package channel, leave all three empty.
 
 ## Project onboarding
 

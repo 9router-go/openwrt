@@ -1083,6 +1083,53 @@ end
 
 secret_field("reserved_api_key", "Reserved API key",
 	"The operator's own client key, exported as 9ROUTER_API_KEY. The gateway refuses to import a second copy of this key — leave this empty to keep the stored one.")
+-- The update channel's three settings, exported as UPDATE_REPO / UPDATE_URL /
+-- UPSTREAM_API_BASE. The gateway reads each from the environment (updater.go:
+-- UPDATE_URL with the packaged version manifest as its fallback, UPDATE_REPO
+-- with luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so an
+-- empty field exports nothing and keeps the gateway's own channel. On a router
+-- there is no .env and no environment file, so these three are the only way
+-- to point the updater at a fork's manifest, a fork's repo, or a mirror in
+-- front of api.github.com. Each field carries the export's own rule as its
+-- validate, so what the page stores is what the service exports.
+local function update_url_field(option, title, description)
+	local o = s:option(Value, option, translate(title), translate(description))
+	o.datatype = "string"
+	o.validate = function(self, value, section)
+		if value == nil or value == "" then
+			-- an empty field leaves the option unset, which the export reads
+			-- as "no override" rather than as a value to refuse
+			return value
+		end
+		if not value:match("^https?://") or #value > 512 then
+			return nil,
+				translate("Must be an http(s) URL up to 512 characters: ")
+				.. value
+		end
+		return value
+	end
+	return o
+end
+
+update_url_field("update_url", "Version manifest URL (UPDATE_URL)",
+	"URL of the version manifest the gateway checks, for example https://raw.example.com/9router-go/main/version.json. Empty keeps the packaged manifest.")
+update_url_field("upstream_api_base", "GitHub API base (UPSTREAM_API_BASE)",
+	"Base URL in front of api.github.com, for example https://ghproxy.net. A path behind the host is allowed. Empty keeps api.github.com.")
+o = s:option(Value, "update_repo", translate("Update repository (UPDATE_REPO)"),
+	translate("The 'owner/repo' slug whose GitHub releases the gateway checks, for example luqman-v1/9router-go. Empty keeps the packaged repository."))
+o.datatype = "string"
+o.placeholder = "luqman-v1/9router-go"
+o.validate = function(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value > 128 or value:match("[^0-9A-Za-z._/-]") then
+		return nil,
+			translate("Must be an 'owner/repo' slug of at most 128 characters: ")
+			.. value
+	end
+	return value
+end
 
 -- The two Kiro executor settings, both empty (the default) exporting
 -- nothing. The executor reads NINEROUTER_KIRO_CREATE_RESPONSE then
