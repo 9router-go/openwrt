@@ -256,6 +256,18 @@ uci set 9router-go.main.github_raw_mirror=''
 uci set 9router-go.main.azure_endpoint=''
 uci set 9router-go.main.azure_api_version=''
 uci set 9router-go.main.azure_deployment=''
+# the seven Zcode client-identity overrides, all default empty: one line of
+# letters, digits, '.', ':', '/', '_' and '-' up to 128 bytes exports the
+# matching ZCODE_* variable (256 bytes for the seed, which keys the HMAC every
+# session id is derived from); empty or a refused value exports nothing and
+# the gateway keeps its own defaults (see Zcode client identity)
+uci set 9router-go.main.zcode_identity_app_version=''
+uci set 9router-go.main.zcode_identity_platform=''
+uci set 9router-go.main.zcode_identity_release_channel=''
+uci set 9router-go.main.zcode_identity_language=''
+uci set 9router-go.main.zcode_identity_timezone=''
+uci set 9router-go.main.zcode_identity_os_version=''
+uci set 9router-go.main.zcode_identity_session_seed=''
 # only an http(s) or socks5 URL up to 512 bytes is exported, as all three of
 # HTTP_PROXY / HTTPS_PROXY / ALL_PROXY, and the bypass list as NO_PROXY; empty
 # (default) exports nothing and the gateway dials providers directly (see Upstream proxy)
@@ -1060,6 +1072,20 @@ real one is a URL nobody can call. The LuCI page carries the same rules, so
 a spelling the service would drop is refused beside the field instead of
 being stored.
 
+## Zcode client identity
+
+```sh
+uci set 9router-go.main.zcode_identity_platform='linux-amd64'
+uci set 9router-go.main.zcode_identity_app_version='1.2.3'
+uci set 9router-go.main.zcode_identity_release_channel='stable'
+uci set 9router-go.main.zcode_identity_language='zh-CN'
+uci set 9router-go.main.zcode_identity_timezone='Asia/Shanghai'
+uci set 9router-go.main.zcode_identity_os_version='OpenWrt_23.05'
+uci set 9router-go.main.zcode_identity_session_seed='a-seed-of-your-own'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 ## Upstream proxy
 
 ```sh
@@ -1068,6 +1094,31 @@ uci set 9router-go.main.upstream_no_proxy='192.168.1.0/24,127.0.0.1'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
+
+The gateway reads the seven Zcode client-identity variables with `zcodeEnvOr`
+— `os.Getenv` plus a `TrimSpace` and a fallback
+(`basechk/internal/proxy/executor/zcode.go`) — and applies its own default
+when a variable is unset: `unknown` for the app version, the runtime's own
+`GOOS-GOARCH` for the platform, `production` for the release channel, `en` for
+the language, `UTC` for the timezone, `unknown` for the os version, and
+`9router-zcode` as the session seed. Six of them are written into the
+start-plan request headers (`zcodeLLMHeaders`: `x-zcode-app-version`,
+`x-platform`, `x-release-channel`, `x-client-language`, `x-client-timezone`,
+`x-os-version`), and the seed keys the HMAC every session id is derived from
+(`zcodeSessionID`). On OpenWrt there is no `.env` and no environment file, so
+these seven UCI options are the only way to name them.
+
+All seven default to empty, which exports nothing and keeps the gateway's own
+values — the state every box ships in, and the one a LuCI form that never
+wrote the field reads the same way. A value is exported only when it is one
+line of at most 128 bytes (256 for the seed, which keys the HMAC) of letters,
+digits, `.`, `:`, `/`, `_` and `-`: these values land in request headers, so a
+newline or any other byte is refused whole, exports nothing, and leaves a line
+in the log naming the option. Leading and trailing blanks are trimmed, the way
+the gateway's own read trims them. The LuCI page carries the same rules, so a
+spelling the service would drop is refused beside the field instead of being
+stored; the seed is a password field and an untouched Save keeps the stored
+one, because replacing it changes every session id the gateway derives.
 
 The gateway's net/http transport dials every upstream call through
 `ProxyFromEnvironment`, and `syncEnvFromViper` mirrors `ALL_PROXY` into the two

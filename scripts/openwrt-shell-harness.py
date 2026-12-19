@@ -4260,6 +4260,61 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+        # 9l. the seven Zcode client-identity overrides reach procd as the
+        # ZCODE_IDENTITY_* variables and ZCODE_SESSION_SEED, and only when the
+        # operator set them. The gateway reads each with zcodeEnvOr — os.Getenv
+        # plus a TrimSpace and a fallback (zcode.go) — so an absent variable is
+        # the packaged default (unknown, the runtime's own GOOS-GOARCH,
+        # production, en, UTC, unknown and 9router-zcode), and an empty option
+        # is not the same contract: "unset" is the state every box ships in,
+        # which is what exporting only when set preserves. The six identity
+        # values land in the start-plan request headers (zcodeLLMHeaders:
+        # x-zcode-app-version, x-platform, x-release-channel, x-client-language,
+        # x-client-timezone, x-os-version) and the seed keys the HMAC every
+        # session id is derived from (zcodeSessionID), so the guard is one line
+        # of header-safe bytes at a bounded length. Self-contained recorder, the
+        # same shape as the blocks above.
+        zcode_identity_vars = (
+            ("zcode_identity_app_version", "ZCODE_IDENTITY_APP_VERSION",
+             "1.2.3", 128),
+            ("zcode_identity_platform", "ZCODE_IDENTITY_PLATFORM",
+             "linux-mipsel", 128),
+            ("zcode_identity_release_channel", "ZCODE_IDENTITY_RELEASE_CHANNEL",
+             "stable", 128),
+            ("zcode_identity_language", "ZCODE_IDENTITY_LANGUAGE",
+             "zh-CN", 128),
+            ("zcode_identity_timezone", "ZCODE_IDENTITY_TIMEZONE",
+             "Asia/Shanghai", 128),
+            ("zcode_identity_os_version", "ZCODE_IDENTITY_OS_VERSION",
+             "OpenWrt_23.05", 128),
+            ("zcode_identity_session_seed", "ZCODE_SESSION_SEED",
+             "9router-zcode-" + "a" * 48, 256),
+        )
+
+        def start_zcode(option, value):
+            captured = os.path.join(tmp, "procd_zcode.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_zcode.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
         # 9m. the four output-mode flags reach procd as RTK_ENABLED /
         # CAVEMAN_ENABLED / PONYTAIL_ENABLED / ADHD_ENABLED. The gateway
         # reads them in params.go: RTK_ENABLED is a tripwire — anything but
@@ -4300,6 +4355,101 @@ def main():
             r = run([sh, path], env, cwd=tmp)
             r.procd = open(captured).read()
             return r
+
+        for option, env_name, value, limit in zcode_identity_vars:
+            # A value an operator would actually set: a version, a
+            # GOOS-GOARCH platform, a release channel, a language tag, an
+            # IANA zone, the os string the box reports and a seed. Each one
+            # reaches procd verbatim, so what the page stores is what the
+            # gateway's zcodeEnvOr reads.
+            r = start_zcode(option, value)
+            case("%s becomes %s" % (option, env_name),
+                 ("env %s=%s" % (env_name, value)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The default: empty exports nothing. An empty variable in the
+            # environment is read the same way as an absent one, but it is
+            # not the same contract — a page that cleared its field leaves
+            # a set-but-empty option behind.
+            r = start_zcode(option, "")
+            case("empty %s exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("empty %s does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The bound: a value past it is a pasted blob, refused whole and
+            # logged naming the option rather than exported as a header
+            # nobody asked for.
+            open(logger_file, "w").close()
+            r = start_zcode(option, "x" * (limit + 1))
+            case("%s past %d bytes exports nothing" % (option, limit),
+                 env_name not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+            case("%s past %d bytes is logged and does not abort start"
+                 % (option, limit),
+                 r.returncode == 0 and r.stderr.strip() == ""
+                 and "exporting nothing" in open(logger_file).read(),
+                 "exit %d, stderr %r, logger %r"
+                 % (r.returncode, r.stderr[-200:],
+                    open(logger_file).read()[-200:]))
+            # A value at the bound is still a real value and is exported.
+            r = start_zcode(option, "x" * limit)
+            case("%s at %d bytes is exported" % (option, limit),
+                 ("env %s=%s" % (env_name, "x" * limit)) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            # A control byte is the one that turns a header value into two:
+            # the identity values are written into the start-plan request
+            # headers, so a value carrying one is refused whole. The case
+            # carries a CR rather than a newline because the shared
+            # config_load stub evals `set` one line at a time, so a value
+            # with a newline in it breaks the stub's own quoting before the
+            # init ever reads it.
+            r = start_zcode(option, "1.2.3\rX-Injected: yes")
+            case("%s carrying a control byte exports nothing" % option,
+                 env_name not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+            # A byte outside the header-safe set (a quote, a semicolon, a
+            # '#') is refused the same way.
+            r = start_zcode(option, "1.2.3; reboot")
+            case("%s carrying a byte outside the set exports nothing"
+                 % option,
+                 env_name not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The blanks around a pasted value are the gateway's to trim
+        # (zcodeEnvOr's TrimSpace), so the export trims them itself and a
+        # value that is nothing but blanks exports nothing at all.
+        r = start_zcode("zcode_identity_timezone", " Asia/Shanghai ")
+        case("a timezone padded with blanks is exported trimmed",
+             "env ZCODE_IDENTITY_TIMEZONE=Asia/Shanghai" in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start_zcode("zcode_identity_timezone", "   ")
+        case("a timezone of only blanks exports nothing",
+             "ZCODE_IDENTITY_TIMEZONE" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
+        # The seed's bound is the longer of the two: it keys the HMAC every
+        # session id is derived from, so a longer seed is a legitimate
+        # choice, and one past 256 bytes is a pasted blob.
+        r = start_zcode("zcode_identity_session_seed", "s" * 200)
+        case("a session seed of 200 bytes is exported",
+             "env ZCODE_SESSION_SEED=" + "s" * 200 in r.procd,
+             "procd params: %r" % (r.procd,))
+        r = start_zcode("zcode_identity_session_seed", "s" * 257)
+        case("a session seed past 256 bytes exports nothing",
+             "ZCODE_SESSION_SEED" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
 
         for option, env_name in output_modes:
             tripwire = env_name == "RTK_ENABLED"

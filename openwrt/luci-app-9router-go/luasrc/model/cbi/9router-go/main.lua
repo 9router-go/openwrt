@@ -595,6 +595,79 @@ o = s:option(Value, "azure_deployment", translate("Azure deployment (AZURE_DEPLO
 o.datatype = "string"
 o.placeholder = "gpt-4"
 o.validate = azure_bounded
+-- The seven Zcode client-identity overrides. The gateway reads each with
+-- zcodeEnvOr — os.Getenv plus a TrimSpace and a fallback (zcode.go) — so an
+-- empty field exports nothing and the gateway keeps its own value, which is
+-- the state a box with no Zcode identity ships in. The values reach the
+-- start-plan request headers (zcodeLLMHeaders), so the page carries the
+-- export's own rule — one line of letters, digits, '.', ':', '/', '_' and
+-- '-', 128 bytes for the six identity fields and 256 for the seed — and
+-- trims the blanks the gateway would trim, so what the page stores is what
+-- the service exports and a refused spelling surfaces beside the field.
+local function zcode_identity_bounded(limit)
+	return function(self, value, section)
+		if value == nil or value == "" then
+			-- an empty field leaves the option unset, which the export
+			-- reads as "no override" rather than as a value to refuse
+			return value
+		end
+		local trimmed = value:gsub("^[ 	]+", ""):gsub("[ 	]+$", "")
+		if trimmed:match("[^0-9A-Za-z.:/_-]") or #trimmed > limit then
+			return nil,
+				translate("One line of at most ") .. limit
+				.. translate(" of letters, digits, '.', ':', '/', '_' and '-': ")
+				.. value
+		end
+		return trimmed
+	end
+end
+
+local zcode_identity_fields = {
+	{ "zcode_identity_app_version", "Zcode app version (ZCODE_IDENTITY_APP_VERSION)",
+		"App version the start-plan gateway sees. Empty keeps the gateway's own value.",
+		"1.2.3" },
+	{ "zcode_identity_platform", "Zcode platform (ZCODE_IDENTITY_PLATFORM)",
+		"Platform the start-plan gateway sees, for example linux-amd64. Empty keeps the runtime's own GOOS-GOARCH.",
+		"linux-amd64" },
+	{ "zcode_identity_release_channel", "Zcode release channel (ZCODE_IDENTITY_RELEASE_CHANNEL)",
+		"Release channel the start-plan gateway sees, for example stable. Empty keeps production.",
+		"stable" },
+	{ "zcode_identity_language", "Zcode language (ZCODE_IDENTITY_LANGUAGE)",
+		"Client language the start-plan gateway sees, for example zh-CN. Empty keeps en.",
+		"zh-CN" },
+	{ "zcode_identity_timezone", "Zcode timezone (ZCODE_IDENTITY_TIMEZONE)",
+		"Client timezone the start-plan gateway sees, for example Asia/Shanghai. Empty keeps UTC.",
+		"Asia/Shanghai" },
+	{ "zcode_identity_os_version", "Zcode os version (ZCODE_IDENTITY_OS_VERSION)",
+		"Os version the start-plan gateway sees, for example OpenWrt_23.05. Empty keeps unknown.",
+		"OpenWrt_23.05" },
+}
+for _, field in ipairs(zcode_identity_fields) do
+	o = s:option(Value, field[1], translate(field[2]), translate(field[3]))
+	o.datatype = "string"
+	o.placeholder = translate(field[4])
+	o.validate = zcode_identity_bounded(128)
+end
+-- The seed keys the HMAC every session id is derived from (zcodeSessionID),
+-- so it is a credential like the secrets above: a password field, with the
+-- same empty-submission guard — an untouched Save keeps the stored seed
+-- instead of blanking it and handing the box the published default.
+o = s:option(Value, "zcode_identity_session_seed",
+	translate("Zcode session seed (ZCODE_SESSION_SEED)"),
+	translate("Seed the session id is derived from. Replacing it changes every session id the gateway derives — leave this empty to keep the stored seed."))
+o.datatype = "string"
+o.password = true
+o.placeholder = translate("kept from install")
+o.validate = zcode_identity_bounded(256)
+o.write = function(self, section, value)
+	local submitted = value
+	if submitted == nil then
+		submitted = self:formvalue(section)
+	end
+	if submitted ~= nil and submitted ~= "" then
+		Value.write(self, section, submitted)
+	end
+end
 -- The jailbreak importer's private-network switch. The gateway refuses a
 -- jailbreak import whose URL resolves inside the router's own networks —
 -- loopback, the LAN, any RFC1918 range — unless JAILBREAK_IMPORT_ALLOW_PRIVATE

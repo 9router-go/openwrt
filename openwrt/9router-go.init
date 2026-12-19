@@ -1057,6 +1057,76 @@ local github_copilot_cli_version github_copilot_machine_id
 	if [ -n "$azure_deployment" ]; then
 		procd_set_param env AZURE_DEPLOYMENT="$azure_deployment"
 	fi
+	# The seven Zcode client-identity overrides
+	# (basechk/internal/proxy/executor/zcode.go). The gateway reads each with
+	# zcodeEnvOr — os.Getenv plus a TrimSpace and a fallback — so an absent
+	# variable is the packaged default (unknown, the runtime's own
+	# GOOS-GOARCH, production, en, UTC, unknown and 9router-zcode) and an
+	# empty option is not the same contract: "unset" is the state every box
+	# ships in, which is what exporting only when set preserves. The six
+	# identity values land in the start-plan request headers (zcodeLLMHeaders:
+	# x-zcode-app-version, x-platform, x-release-channel, x-client-language,
+	# x-client-timezone and x-os-version) and the seed keys the HMAC every
+	# session id is derived from (zcodeSessionID), so each value is exported
+	# only as one line of header-safe bytes — letters, digits, '.', ':', '/',
+	# '_' and '-', so a newline, a quote, a semicolon or a '#' is refused —
+	# at most 128 bytes long, 256 for the seed. A refused value exports
+	# nothing and is logged naming the option, the way base_url, the two
+	# mirrors and the antigravity pair above name theirs.
+	# Read as one literal line per option: the loop below guards and exports
+	# what these hold, and a read spelled any other way is an option name no
+	# grep of the package finds.
+	config_get zcode_identity_app_version main zcode_identity_app_version ''
+	config_get zcode_identity_platform main zcode_identity_platform ''
+	config_get zcode_identity_release_channel main zcode_identity_release_channel ''
+	config_get zcode_identity_language main zcode_identity_language ''
+	config_get zcode_identity_timezone main zcode_identity_timezone ''
+	config_get zcode_identity_os_version main zcode_identity_os_version ''
+	config_get zcode_identity_session_seed main zcode_identity_session_seed ''
+	# Each pair names the option, the variable it exports and that variable's
+	# bound.
+	local zcode_pair zcode_opt zcode_var zcode_limit zcode_value zcode_ok
+	for zcode_pair in \
+		'app_version:ZCODE_IDENTITY_APP_VERSION:128' \
+		'platform:ZCODE_IDENTITY_PLATFORM:128' \
+		'release_channel:ZCODE_IDENTITY_RELEASE_CHANNEL:128' \
+		'language:ZCODE_IDENTITY_LANGUAGE:128' \
+		'timezone:ZCODE_IDENTITY_TIMEZONE:128' \
+		'os_version:ZCODE_IDENTITY_OS_VERSION:128' \
+		'session_seed:ZCODE_SESSION_SEED:256'; do
+		zcode_opt="zcode_identity_${zcode_pair%%:*}"
+		zcode_var="${zcode_pair#*:}"
+		zcode_var="${zcode_var%%:*}"
+		zcode_limit="${zcode_pair##*:}"
+		eval "zcode_value=\$$zcode_opt"
+		# Trim the blanks the gateway would trim itself, so a pasted value
+		# exports what the runtime reads and a value that is nothing but
+		# blanks exports nothing at all.
+		zcode_value="${zcode_value#"${zcode_value%%[! 	]*}"}"
+		zcode_value="${zcode_value%"${zcode_value##*[! 	]}"}"
+		zcode_ok=''
+		if [ -n "$zcode_value" ]; then
+			# One line of header-safe bytes: letters, digits, '.',
+			# ':', '/', '_' and '-' — the bytes a real value carries (an
+			# app version, a GOOS-GOARCH platform, a language tag, an
+			# IANA zone, the os string a router reports) and nothing else,
+			# so a newline, a quote, a semicolon or a '#' never reaches a
+			# request header.
+			case "$zcode_value" in
+				*[!0-9A-Za-z.:/_-]*) ;;
+				*)
+					if [ "${#zcode_value}" -le "$zcode_limit" ]; then
+						zcode_ok=1
+					fi
+					;;
+			esac
+		fi
+		if [ -n "$zcode_ok" ]; then
+			procd_set_param env "$zcode_var=$zcode_value"
+		elif [ -n "$zcode_value" ]; then
+			logger -t "$NAME" "$zcode_opt is not one line of at most $zcode_limit header-safe bytes, exporting nothing"
+		fi
+	done
 	# The update channel's three options, exported only when set. The gateway
 	# reads each from the environment (internal/updater/updater.go: UPDATE_URL
 	# with the packaged version manifest as its fallback, UPDATE_REPO with
