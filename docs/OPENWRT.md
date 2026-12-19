@@ -268,6 +268,11 @@ uci set 9router-go.main.zcode_identity_language=''
 uci set 9router-go.main.zcode_identity_timezone=''
 uci set 9router-go.main.zcode_identity_os_version=''
 uci set 9router-go.main.zcode_identity_session_seed=''
+# only an http(s) or socks5 URL up to 512 bytes is exported, as all three of
+# HTTP_PROXY / HTTPS_PROXY / ALL_PROXY, and the bypass list as NO_PROXY; empty
+# (default) exports nothing and the gateway dials providers directly (see Upstream proxy)
+uci set 9router-go.main.upstream_proxy=''
+uci set 9router-go.main.upstream_no_proxy=''
 # only 1 exports JAILBREAK_IMPORT_ALLOW_PRIVATE=1; 0 (default) and any other value export nothing (see Jailbreak import)
 uci set 9router-go.main.jailbreak_import_allow_private='0'
 
@@ -373,6 +378,15 @@ uci set 9router-go.main.qoder_model_queue_max_wait_ms='0'
 # exported as SEAT_ATTEMPT_BUDGET_MS, 0 (default) keeps the gateway's own
 # budget (see Seat attempt budget)
 uci set 9router-go.main.seat_attempt_budget_ms='0'
+# the update channel's three settings, all default empty: an http(s) URL up to
+# 512 bytes exports UPDATE_URL / UPSTREAM_API_BASE, and an 'owner/repo' slug of
+# up to 128 characters exports UPDATE_REPO; empty (the default) exports nothing
+# and the gateway keeps its own channel, and with auto_update='0' (the
+# default) opkg owns the version and these change nothing the package install
+# (see Update channel)
+uci set 9router-go.main.update_repo=''
+uci set 9router-go.main.update_url=''
+uci set 9router-go.main.upstream_api_base=''
 # the two project onboarding retries, both default 0 (the gateway's own
 # numbers): a whole number exports ONBOARD_MAX_ATTEMPTS (up to four digits)
 # or ONBOARD_RETRY_DELAY_MS (up to seven); anything else exports nothing (see
@@ -1072,6 +1086,15 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
+## Upstream proxy
+
+```sh
+uci set 9router-go.main.upstream_proxy='http://lan:3128'
+uci set 9router-go.main.upstream_no_proxy='192.168.1.0/24,127.0.0.1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 The gateway reads the seven Zcode client-identity variables with `zcodeEnvOr`
 — `os.Getenv` plus a `TrimSpace` and a fallback
 (`basechk/internal/proxy/executor/zcode.go`) — and applies its own default
@@ -1096,6 +1119,28 @@ the gateway's own read trims them. The LuCI page carries the same rules, so a
 spelling the service would drop is refused beside the field instead of being
 stored; the seed is a password field and an untouched Save keeps the stored
 one, because replacing it changes every session id the gateway derives.
+
+The gateway's net/http transport dials every upstream call through
+`ProxyFromEnvironment`, and `syncEnvFromViper` mirrors `ALL_PROXY` into the two
+http(s) variables (`config.go`), so all three point at the same proxy. On
+OpenWrt — where there is no `.env` and no environment file — `upstream_proxy`
+and `upstream_no_proxy` are the only way to reach a provider through a parent
+proxy at all: a provider gateway that blocks everything else, a tunnel, or an
+HTTPS-inspecting image each need it, and its absence leaves the gateway dialing
+providers directly (the packaged default).
+
+`upstream_proxy` is a URL the transport dials, so the export requires an
+`http://`, `https://` or `socks5://` scheme and is bounded at 512 bytes — longer
+than any real proxy address. A scheme-less value (which nothing on this side
+would prefix), another scheme, or a value past the bound exports nothing and
+leaves a log line naming it, rather than reaching the transport as a proxy that
+fails every upstream call. `upstream_no_proxy` is a comma-separated list of the
+hosts reached without the proxy — the router's own LAN first, so a dashboard
+reached over the LAN is never looped through the parent proxy — and its guard
+is the 512-byte length bound alone, because a host list is not a URL. The two
+are independent: a proxy with no bypass list sends every upstream call through
+it, the dashboard and logd included. The LuCI page carries the same rules, so a
+spelling the service would refuse is refused beside the field.
 
 ## Jailbreak import from private networks
 
@@ -1550,6 +1595,47 @@ place, and a value past seven digits is refused with a log line — a
 paste error, not a wait — which is why the LuCI page refuses a larger
 number beside the field.
 
+## Update channel
+
+```sh
+uci set 9router-go.main.update_repo=''            # 'owner/repo' the gateway checks
+uci set 9router-go.main.update_url=''             # version manifest URL
+uci set 9router-go.main.upstream_api_base=''      # base in front of api.github.com
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's updater reads a channel from the environment
+(`internal/updater/updater.go`): `UPDATE_URL` for the version manifest,
+`UPDATE_REPO` for the `owner/repo` the GitHub Releases API is called for, and
+`UPSTREAM_API_BASE` for the base in front of `api.github.com`. Each has its
+own built-in default — the packaged manifest, `luqman-v1/9router-go`, and
+`https://api.github.com` — so an empty option (the default) exports nothing
+and the gateway keeps its own channel. On a router there is no `.env` and no
+environment file, so these three UCI options are the only way to redirect a
+fork's update check, or to point the API base at a mirror that a box can
+actually reach.
+
+The three guard shapes differ because the values do. `update_repo` is one
+`owner/repo` slug the gateway builds
+`https://api.github.com/repos/<repo>/releases/latest` from, so only the bytes
+a slug carries — letters, digits, `.`, `_`, `-` and `/` — and at most 128 of
+them are exported; a value with whitespace or a query string in it exports
+nothing and leaves a log line naming it. `update_url` is a manifest URL that
+carries a path behind its host (the packaged one names `version.json`), and
+`upstream_api_base` is a base a mirror may carry a path behind too, so both
+are exported only when they start `http://` or `https://` and are at most 512
+bytes. The LuCI page validates with the same rules, so a spelling the service
+would drop is refused beside the field instead of being stored.
+
+**These settings do not change what opkg installs.** With `auto_update='0'`
+(the default) the gateway checks for an update on its own schedule but never
+applies it: the package owns the version, and `opkg upgrade` remains the way
+a new one arrives. Set `auto_update='1'` first (see above) when you want the
+channel to matter — and read it as a decision to replace
+`/opt/9router/bin/9router.go` on its own, over a flash write. On a box that
+stays on the package channel, leave all three empty.
+
 ## Project onboarding
 
 ```sh
@@ -1609,6 +1695,40 @@ does not begin with `/` or that carries whitespace, with an error naming the
 expected form, because a relative value is stored and exported verbatim as
 `DB_PATH` for the gateway to resolve against its working directory, and the
 keep set never follows it.
+
+## Output modes
+
+```sh
+uci set 9router-go.main.output_rtk='1'         # default 1: exports RTK_ENABLED
+uci set 9router-go.main.output_caveman='0'     # default 0: exports nothing until 1
+uci set 9router-go.main.output_ponytail='0'    # same
+uci set 9router-go.main.output_adhd='0'        # same
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway shapes its answers with four output modes read from the
+environment (`internal/app/params.go`): `RTK_ENABLED`, `CAVEMAN_ENABLED`,
+`PONYTAIL_ENABLED` and `ADHD_ENABLED`. On OpenWrt, where there is no `.env`
+and no environment file, these four UCI options are the only way to set them.
+
+The four do not read the environment the same way. `RTK_ENABLED` is a
+tripwire — anything but the exact `"false"` is enabled — so it ships on:
+`output_rtk 1` (the packaged default) exports `RTK_ENABLED=true` and
+`output_rtk 0` exports the exact `RTK_ENABLED=false`, because an unset
+variable would be read as on. `CAVEMAN_ENABLED`, `PONYTAIL_ENABLED` and
+`ADHD_ENABLED` are enabled only by the exact `"true"` and ship off, so a `1`
+exports `CAVEMAN_ENABLED=true` and the packaged `0` exports nothing —
+absent is the state every box ships in.
+
+Every one is a boolean with the same guard the other options carry: an empty
+or non-boolean read is the option's own default (`1` for `output_rtk`, `0` for
+the other three), never a shell error, and a LuCI field left blank reads the
+default rather than storing a value. The modes change the shape of the
+gateway's answers, not which provider is reachable, so flipping one has no
+reachability side — but they do change what every API and dashboard response
+looks like, so turn one on because you want that shape, not as a fix for a
+failing request.
 
 ## Backup before a flash
 

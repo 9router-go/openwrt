@@ -283,6 +283,7 @@ local github_copilot_cli_version github_copilot_machine_id
 	local qoder_oauth_client_id qoder_oauth_client_secret
 	local qoder_cn_oauth_client_id qoder_cn_oauth_client_secret
 	local qoder_team_oauth_client_id qoder_team_oauth_client_secret
+	local update_repo update_url upstream_api_base
 
 	config_load "$NAME"
 	config_get_bool enabled main enabled 1
@@ -447,6 +448,30 @@ local github_copilot_cli_version github_copilot_machine_id
 	config_get log_format main log_format 'text'
 	config_get mem_limit main mem_limit '0'
 	config_get nofile_limit main nofile_limit '4096'
+	# The four output-mode flags. The gateway reads them in params.go:
+	# RTK_ENABLED is a tripwire — anything but the exact "false" is enabled,
+	# so it ships on — while CAVEMAN / PONYTAIL / ADHD are enabled only by
+	# the exact "true" and ship off. Each UCI option carries its own default
+	# (1 for output_rtk, 0 for the other three), so an empty or non-boolean
+	# read is that default, and the export block below states it explicitly
+	# rather than leaving RTK to what a missing variable means to the
+	# tripwire. Same arithmetic guard as every boolean above.
+	config_get_bool output_rtk main output_rtk 1
+	case "$output_rtk" in
+		''|*[!01]*) output_rtk=1 ;;
+	esac
+	config_get_bool output_caveman main output_caveman 0
+	case "$output_caveman" in
+		''|*[!01]*) output_caveman=0 ;;
+	esac
+	config_get_bool output_ponytail main output_ponytail 0
+	case "$output_ponytail" in
+		''|*[!01]*) output_ponytail=0 ;;
+	esac
+	config_get_bool output_adhd main output_adhd 0
+	case "$output_adhd" in
+		''|*[!01]*) output_adhd=0 ;;
+	esac
 	# The jailbreak importer's private-network switch. The gateway compares
 	# the variable against the exact "1" (jailbreak_import.go:84), so the
 	# export is the literal 1 and absent is off: no export is the state
@@ -1102,6 +1127,71 @@ local github_copilot_cli_version github_copilot_machine_id
 			logger -t "$NAME" "$zcode_opt is not one line of at most $zcode_limit header-safe bytes, exporting nothing"
 		fi
 	done
+	# The update channel's three options, exported only when set. The gateway
+	# reads each from the environment (internal/updater/updater.go: UPDATE_URL
+	# with the packaged version manifest as its fallback, UPDATE_REPO with
+	# luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so empty -
+	# the packaged default - exports nothing and keeps the gateway's own
+	# channel. On a router there is no .env and no environment file, so these
+	# are the only way to point the updater at a fork's manifest, a fork's
+	# repo, or a mirror in front of api.github.com.
+	config_get update_repo main update_repo ''
+	# The repo is one slug - 'owner/repo' - the gateway builds
+	# https://api.github.com/repos/<repo>/releases/latest from, so the guard is
+	# the byte set a slug carries plus a magnitude bound: whitespace, a query
+	# string's '?' or any other byte is refused and logged rather than
+	# exported as a repo name the API answers 404 for.
+	if [ -n "$update_repo" ]; then
+		case "$update_repo" in
+			*[!0-9A-Za-z._/-]*)
+				logger -t "$NAME" "update_repo '$update_repo' carries a byte a repo slug may not, exporting nothing"
+				;;
+			*)
+				if [ "${#update_repo}" -gt 128 ]; then
+					logger -t "$NAME" "update_repo is longer than 128 bytes, exporting nothing"
+				else
+					procd_set_param env UPDATE_REPO="$update_repo"
+				fi
+				;;
+		esac
+	fi
+	config_get update_url main update_url ''
+	# The manifest URL carries a path behind its host (the packaged one names
+	# version.json), so the guard is the scheme plus a length bound - the same
+	# shape the GitHub mirrors above carry, one byte set wider for the path.
+	if [ -n "$update_url" ]; then
+		case "$update_url" in
+			http://*|https://*)
+				if [ "${#update_url}" -gt 512 ]; then
+					logger -t "$NAME" "update_url is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env UPDATE_URL="$update_url"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "update_url '$update_url' is not an http(s) manifest URL, exporting nothing"
+				;;
+		esac
+	fi
+	config_get upstream_api_base main upstream_api_base ''
+	# A base URL the gateway appends /repos/<repo>/releases/latest to, so a
+	# proxy in front of api.github.com may carry the upstream path behind its
+	# host: the same scheme plus length bound, refused and logged rather than
+	# handed to the gateway as a base its next hop cannot reach.
+	if [ -n "$upstream_api_base" ]; then
+		case "$upstream_api_base" in
+			http://*|https://*)
+				if [ "${#upstream_api_base}" -gt 512 ]; then
+					logger -t "$NAME" "upstream_api_base is longer than 512 bytes, exporting nothing"
+				else
+					procd_set_param env UPSTREAM_API_BASE="$upstream_api_base"
+				fi
+				;;
+			*)
+				logger -t "$NAME" "upstream_api_base '$upstream_api_base' is not an http(s) API base URL, exporting nothing"
+				;;
+		esac
+	fi
 	# The jailbreak importer's private-network switch. Importing a
 	# jailbreak repository whose URL resolves inside the router's own
 	# networks is an SSRF surface: the dashboard hands the import to any
@@ -1643,6 +1733,54 @@ local github_copilot_cli_version github_copilot_machine_id
 			esac
 		fi
 	fi
+	# The upstream proxy and its bypass list. The gateway's net/http
+	# transport dials every provider through ProxyFromEnvironment, and
+	# syncEnvFromViper mirrors ALL_PROXY into the two http(s) variables
+	# (config.go), so a box that can only reach the internet through a
+	# parent proxy — a provider gateway that blocks everything else, a
+	# tunnel, an HTTPS-inspecting image — needs all three to name it. On
+	# OpenWrt there is no .env and no environment file, so these two UCI
+	# options are the only way to say so at all, and their absence leaves
+	# the gateway dialing providers directly.
+	config_get upstream_proxy main upstream_proxy ''
+	# The value is a URL the transport dials, so the scheme is the guard:
+	# http(s) or socks5 followed by bytes a URL carries, which is what a
+	# proxy address is (a host, a port, and for some proxies an inline
+	# credential). A scheme-less value — which nothing on this side would
+	# prefix — or a scheme the transport does not dial exports nothing and
+	# logs naming it, rather than reaching the runtime as a proxy that
+	# fails every upstream call with a parse error.
+	case "$upstream_proxy" in
+		http://*|https://*|socks5://*)
+			if [ "${#upstream_proxy}" -gt 512 ]; then
+				logger -t "$NAME" "upstream_proxy '$upstream_proxy' is longer than 512 bytes, exporting nothing"
+				upstream_proxy=''
+			fi
+			;;
+		'') ;;
+		*)
+			logger -t "$NAME" "upstream_proxy '$upstream_proxy' is not an http(s) or socks5 URL, exporting nothing"
+			upstream_proxy=''
+			;;
+	esac
+	if [ -n "$upstream_proxy" ]; then
+		procd_set_param env HTTP_PROXY="$upstream_proxy"
+		procd_set_param env HTTPS_PROXY="$upstream_proxy"
+		procd_set_param env ALL_PROXY="$upstream_proxy"
+	fi
+	# The bypass list is a host list the transport compares against, not a
+	# URL, so its guard is the length bound alone: a list of hosts and
+	# CIDRs separated by commas, exported verbatim when it fits. Empty
+	# (the default) routes every upstream call through the proxy above
+	# when one is named, and exports nothing.
+	config_get upstream_no_proxy main upstream_no_proxy ''
+	if [ -n "$upstream_no_proxy" ]; then
+		if [ "${#upstream_no_proxy}" -gt 512 ]; then
+			logger -t "$NAME" "upstream_no_proxy '$upstream_no_proxy' is longer than 512 bytes, exporting nothing"
+		else
+			procd_set_param env NO_PROXY="$upstream_no_proxy"
+		fi
+	fi
 	# A soft heap ceiling, not RLIMIT_AS: Go reserves a large virtual address
 	# space up front, so an address-space rlimit kills the process at startup
 	# instead of bounding the heap. GOMEMLIMIT makes the GC work harder as the
@@ -1769,6 +1907,28 @@ local github_copilot_cli_version github_copilot_machine_id
 	# release this package supports (18.06 predates it), and passing an unknown
 	# parameter makes procd.sh complain on every boot.
 	procd_set_param env NINE_ROUTER_PIDFILE="$PIDFILE"
+	# The four output-mode flags reach the gateway as RTK_ENABLED /
+	# CAVEMAN_ENABLED / PONYTAIL_ENABLED / ADHD_ENABLED. RTK is a
+	# tripwire (params.go: RTK_ENABLED != "false"), so its '0' exports
+	# the exact "false": an unset variable is what a shipped box
+	# already has, and "on" is the state the tripwire defaults to. The
+	# other three are enabled only by the exact "true", so '1' exports
+	# "true" and '0' exports nothing — absent is the state every box
+	# ships in. Appended beside the other env exports this block owns.
+	if [ "$output_rtk" -eq 1 ]; then
+		procd_set_param env RTK_ENABLED="true"
+	else
+		procd_set_param env RTK_ENABLED="false"
+	fi
+	if [ "$output_caveman" -eq 1 ]; then
+		procd_set_param env CAVEMAN_ENABLED="true"
+	fi
+	if [ "$output_ponytail" -eq 1 ]; then
+		procd_set_param env PONYTAIL_ENABLED="true"
+	fi
+	if [ "$output_adhd" -eq 1 ]; then
+		procd_set_param env ADHD_ENABLED="true"
+	fi
 	# The prompt-injection guard is armed by default in the gateway
 	# (internal/app/params.go: NoInjectionGuard = INJECTION_GUARD_DISABLED ==
 	# "true"), so this is the one export that fires on the off state: only

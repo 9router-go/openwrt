@@ -493,6 +493,26 @@ o.default = "0"
 o = s:option(Flag, "grok_web_plain_http", translate("Grok web: plain HTTP"),
 	translate("Send grok-web requests as plain HTTP instead of through the stealth transport. Off unless grok-web cannot reach the provider at all."))
 o.default = "0"
+-- The four output-mode flags. The gateway reads RTK_ENABLED as a tripwire
+-- (params.go: RTK_ENABLED != "false"), so it ships on and only its own '0'
+-- exports the exact RTK_ENABLED=false; the other three are enabled only by the
+-- exact "true", so '1' exports CAVEMAN_ENABLED / PONYTAIL_ENABLED /
+-- ADHD_ENABLED and '0' (the packaged default) exports nothing — absent is
+-- off. Output modes change the shape of the gateway's answers, not which
+-- provider is reachable, so every one of them is safe to flip without a
+-- reachability side.
+o = s:option(Flag, "output_rtk", translate("RTK output mode"),
+	translate("The gateway's terse-response mode, on by default. Turning it off exports RTK_ENABLED=false; an empty or non-boolean value reads as the packaged 1."))
+o.default = "1"
+o = s:option(Flag, "output_caveman", translate("Caveman output mode"),
+	translate("Cavestyle answers: short, blunt sentences. Off by default and exports nothing until it reads 1."))
+o.default = "0"
+o = s:option(Flag, "output_ponytail", translate("Ponytail output mode"),
+	translate("Ponytail-style answers: minimal footer per message. Off by default and exports nothing until it reads 1."))
+o.default = "0"
+o = s:option(Flag, "output_adhd", translate("ADHD output mode"),
+	translate("Action-first formatting: the next step leads. Off by default and exports nothing until it reads 1."))
+o.default = "0"
 -- The opencode executor's two stealth switches. The gateway reads each with
 -- os.Getenv(...) == "1" (opencode_stealth.go), so off (the default) exports
 -- nothing and leaves the executor's reference transport in place.
@@ -1136,6 +1156,53 @@ end
 
 secret_field("reserved_api_key", "Reserved API key",
 	"The operator's own client key, exported as 9ROUTER_API_KEY. The gateway refuses to import a second copy of this key — leave this empty to keep the stored one.")
+-- The update channel's three settings, exported as UPDATE_REPO / UPDATE_URL /
+-- UPSTREAM_API_BASE. The gateway reads each from the environment (updater.go:
+-- UPDATE_URL with the packaged version manifest as its fallback, UPDATE_REPO
+-- with luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so an
+-- empty field exports nothing and keeps the gateway's own channel. On a router
+-- there is no .env and no environment file, so these three are the only way
+-- to point the updater at a fork's manifest, a fork's repo, or a mirror in
+-- front of api.github.com. Each field carries the export's own rule as its
+-- validate, so what the page stores is what the service exports.
+local function update_url_field(option, title, description)
+	local o = s:option(Value, option, translate(title), translate(description))
+	o.datatype = "string"
+	o.validate = function(self, value, section)
+		if value == nil or value == "" then
+			-- an empty field leaves the option unset, which the export reads
+			-- as "no override" rather than as a value to refuse
+			return value
+		end
+		if not value:match("^https?://") or #value > 512 then
+			return nil,
+				translate("Must be an http(s) URL up to 512 characters: ")
+				.. value
+		end
+		return value
+	end
+	return o
+end
+
+update_url_field("update_url", "Version manifest URL (UPDATE_URL)",
+	"URL of the version manifest the gateway checks, for example https://raw.example.com/9router-go/main/version.json. Empty keeps the packaged manifest.")
+update_url_field("upstream_api_base", "GitHub API base (UPSTREAM_API_BASE)",
+	"Base URL in front of api.github.com, for example https://ghproxy.net. A path behind the host is allowed. Empty keeps api.github.com.")
+o = s:option(Value, "update_repo", translate("Update repository (UPDATE_REPO)"),
+	translate("The 'owner/repo' slug whose GitHub releases the gateway checks, for example luqman-v1/9router-go. Empty keeps the packaged repository."))
+o.datatype = "string"
+o.placeholder = "luqman-v1/9router-go"
+o.validate = function(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value > 128 or value:match("[^0-9A-Za-z._/-]") then
+		return nil,
+			translate("Must be an 'owner/repo' slug of at most 128 characters: ")
+			.. value
+	end
+	return value
+end
 
 -- The two Kiro executor settings, both empty (the default) exporting
 -- nothing. The executor reads NINEROUTER_KIRO_CREATE_RESPONSE then
@@ -1549,6 +1616,64 @@ o.placeholder = "0"
 -- larger with a log line, so the page must not store a value the export
 -- then drops; the floor is 1 because the export drops zero entirely.
 o.validate = numeric_cap(600000, 1)
+
+-- The upstream proxy and its bypass list. The gateway's net/http transport
+-- dials providers through ProxyFromEnvironment, and syncEnvFromViper mirrors
+-- ALL_PROXY into the two http(s) variables (config.go), so on OpenWrt — no
+-- .env, no environment file — these two fields are the only way to reach a
+-- provider through a parent proxy, a tunnel or an HTTPS-inspecting image.
+-- Empty keeps the gateway dialing providers directly.
+-- What the page stores is what the service exports: the export applies the
+-- same rules here, so a spelling it would refuse is refused beside the field
+-- rather than stored and then dropped with only a logd line.
+local function parse_upstream_proxy(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no proxy" rather than as a value to refuse
+		return submitted
+	end
+	if not submitted:match("^https?://.") and not submitted:match("^socks5://.") then
+		return nil,
+			translate("Upstream proxy must be an http, https or socks5 URL: ")
+			.. submitted
+	end
+	if #submitted > 512 then
+		return nil,
+			translate("Value is longer than 512 bytes: ")
+			.. submitted
+	end
+	return submitted
+end
+
+local function no_proxy_bounded(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value > 512 then
+		return nil,
+			translate("Value is longer than 512 bytes: ")
+			.. value
+	end
+	return value
+end
+
+o = s:option(Value, "upstream_proxy", translate("Upstream proxy"), translate(
+	"URL of the proxy every upstream call is dialed through, exported as HTTP_PROXY, HTTPS_PROXY and ALL_PROXY. Leave empty to let the gateway reach providers directly."))
+o.datatype = "string"
+o.placeholder = "http://lan:3128"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_upstream_proxy(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "upstream_no_proxy", translate("Bypass proxy for"), translate(
+	"Comma-separated hosts the gateway reaches without the proxy, exported as NO_PROXY. List the router's own LAN so a dashboard reached over the LAN is never looped through an upstream proxy."))
+o.datatype = "string"
+o.placeholder = "192.168.1.0/24,127.0.0.1"
+o.validate = no_proxy_bounded
 
 -- The two Antigravity project onboarding retries. antigravity_project.go
 -- reads ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS from the environment,

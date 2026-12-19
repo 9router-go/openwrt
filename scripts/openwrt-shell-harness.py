@@ -1107,6 +1107,100 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+        # 9n. The upstream proxy trio reaches procd as HTTP_PROXY /
+        # HTTPS_PROXY / ALL_PROXY, and the bypass list as NO_PROXY. The
+        # gateway's net/http transport dials providers through
+        # ProxyFromEnvironment, and syncEnvFromViper mirrors ALL_PROXY into
+        # the two http(s) variables so the .env form and the OpenWrt form
+        # agree (config.go). On a router there is no .env and no
+        # environment file, so these UCI options are the only way to reach
+        # a provider through a parent proxy, a tunnel or an
+        # HTTPS-inspecting image — a box that needed one had no way to say
+        # so at all. The value is a URL the transport dials, so the guard
+        # is the scheme (http(s) or socks5) plus the length bound: a
+        # scheme-less value or a non-proxy scheme exports nothing rather
+        # than reaching the transport as a proxy it cannot dial. Empty (the
+        # default) exports nothing and the gateway keeps talking direct.
+        # Self-contained recorder, the same shape as the blocks above.
+
+        def start_proxy(option, value):
+            captured = os.path.join(tmp, "procd_proxy.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_proxy.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        proxy_vars = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+        for value in ("http://lan:3128", "https://proxy.example.com:8080",
+                      "socks5://127.0.0.1:1080"):
+            r = start_proxy("upstream_proxy", value)
+            case("upstream_proxy %s becomes %s" % (value, "/".join(proxy_vars)),
+                 all(("env %s=%s" % (var, value)) in r.procd
+                     for var in proxy_vars),
+                 "procd params: %r" % (r.procd,))
+            case("upstream_proxy %s does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_proxy", "")
+        case("an empty upstream_proxy exports nothing",
+             not any(var in r.procd for var in proxy_vars)
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
+        # The transport dials the value it is given, so a spelling it cannot
+        # dial — a scheme-less one (the export leaves it to the caller to
+        # prefix, which nothing here does), an FTP URL, an uppercase scheme
+        # the transport does not recognise — exports nothing and keeps the
+        # gateway talking direct instead of failing every upstream call.
+        for bad in ("proxy.example.com:3128", "ftp://proxy.example.com",
+                    "HTTP://lan:3128", "socks5h://127.0.0.1:1080",
+                    "http://" + "a" * 600):
+            r = start_proxy("upstream_proxy", bad)
+            case("upstream_proxy %r exports nothing"
+                 % bad[:40] + ("..." if len(bad) > 40 else ""),
+                 not any(var in r.procd for var in proxy_vars)
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The bypass list is a host list, not a URL, so its guard is the
+        # length bound alone: exported verbatim when it fits and refused
+        # whole when it does not.
+        r = start_proxy("upstream_no_proxy", "10.0.0.0/8,127.0.0.1,::1")
+        case("upstream_no_proxy becomes NO_PROXY",
+             "env NO_PROXY=10.0.0.0/8,127.0.0.1,::1" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("upstream_no_proxy does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_no_proxy", "")
+        case("an empty upstream_no_proxy exports nothing",
+             "NO_PROXY" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_no_proxy", "a" * 513)
+        case("an upstream_no_proxy past 512 bytes exports nothing",
+             "NO_PROXY" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
         logged = (open(logger_file).read()
                   if os.path.exists(logger_file) else "")
         # 4d-ter. BASE_URL is the origin the gateway's SSO flows read: with
@@ -4166,7 +4260,6 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
-
         # 9l. the seven Zcode client-identity overrides reach procd as the
         # ZCODE_IDENTITY_* variables and ZCODE_SESSION_SEED, and only when the
         # operator set them. The gateway reads each with zcodeEnvOr — os.Getenv
@@ -4216,6 +4309,47 @@ def main():
             recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
                         + sh_path(captured) + "\"; }\n")
             path = os.path.join(tmp, "start_zcode.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        # 9m. the four output-mode flags reach procd as RTK_ENABLED /
+        # CAVEMAN_ENABLED / PONYTAIL_ENABLED / ADHD_ENABLED. The gateway
+        # reads them in params.go: RTK_ENABLED is a tripwire — anything but
+        # the exact "false" is enabled, so it ships on — while CAVEMAN,
+        # PONYTAIL and ADHD are enabled only by the exact "true" and ship
+        # off. So output_rtk's '0' must export the exact "false" (an unset
+        # variable is the on state the tripwire defaults to), and the other
+        # three's '0' leaves the variable unset: unset is the state every box
+        # ships in for those. Self-contained recorder, the same shape as the
+        # blocks above.
+        output_modes = (
+            ("output_rtk", "RTK_ENABLED"),
+            ("output_caveman", "CAVEMAN_ENABLED"),
+            ("output_ponytail", "PONYTAIL_ENABLED"),
+            ("output_adhd", "ADHD_ENABLED"),
+        )
+
+        def start_mode(option, value):
+            captured = os.path.join(tmp, "procd_mode.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_mode.sh")
             write(path, prelude + recorder + injected + retarget(body)
                   + "\nstart_service\n")
             r = run([sh, path], env, cwd=tmp)
@@ -4316,6 +4450,56 @@ def main():
              and r.returncode == 0 and r.stderr.strip() == "",
              "procd params: %r, exit %d, stderr %r"
              % (r.procd, r.returncode, r.stderr[-200:]))
+
+        for option, env_name in output_modes:
+            tripwire = env_name == "RTK_ENABLED"
+            # '1' is the enabling state for all four: RTK_ENABLED=true is
+            # what the tripwire reads as on, and the exact "true" is what
+            # enables the other three.
+            r = start_mode(option, "1")
+            case("%s 1 becomes %s=true" % (option, env_name),
+                 ("env %s=true" % env_name) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s 1 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # '0' is the disabling state, and the two env shapes are not the
+            # same: the tripwire treats an unset variable as on, so the
+            # export must be the exact "false"; the other three compare
+            # against "true", so unset is off and exporting nothing is the
+            # state a box with the flag off ships in.
+            r = start_mode(option, "0")
+            if tripwire:
+                case("%s 0 becomes %s=false" % (option, env_name),
+                     ("env %s=false" % env_name) in r.procd,
+                     "procd params: %r" % (r.procd,))
+            else:
+                case("%s 0 exports nothing" % option,
+                     env_name not in r.procd,
+                     "procd params: %r" % (r.procd,))
+            case("%s 0 does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+            # The arithmetic guard: a present-but-empty option is a value,
+            # not an absent one, and an empty operand is an error in ash
+            # that takes the branch on the error status instead of on a
+            # value. Each option's own default stands — 1 for the tripwire
+            # (RTK ships on), 0 for the other three.
+            for flag in ("", "true", "yes", "on", "1 "):
+                r = start_mode(option, flag)
+                if tripwire:
+                    case("%s %r reads as its default 1" % (option, flag),
+                         "env RTK_ENABLED=true" in r.procd
+                         and r.returncode == 0,
+                         "procd params: %r" % (r.procd,))
+                else:
+                    case("%s %r exports nothing" % (option, flag),
+                         env_name not in r.procd
+                         and r.returncode == 0,
+                         "procd params: %r" % (r.procd,))
+                case("%s %r leaves stderr clean" % (option, flag),
+                     r.returncode == 0 and r.stderr.strip() == "",
+                     "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9f. the jailbreak importer's private-network switch reaches procd as
         # JAILBREAK_IMPORT_ALLOW_PRIVATE, and only when the operator asks for
         # it. The gateway compares the variable against the exact "1"
@@ -8680,6 +8864,120 @@ def main():
              "log_level row: %r (docs %s)"
              % (log_level_row,
                 "read" if doc is not None else "MISSING"))
+        # 9k. The update channel's three UCI options reach procd as
+        # UPDATE_REPO / UPDATE_URL / UPSTREAM_API_BASE, and only when set: the
+        # gateway reads each from the environment (updater.go: UPDATE_URL with
+        # the packaged version manifest as its fallback, UPDATE_REPO with
+        # luqman-v1/9router-go, UPSTREAM_API_BASE with api.github.com), so
+        # empty - the packaged default - exports nothing and keeps the
+        # gateway's own channel. On a router there is no .env and no
+        # environment file, so a UCI option is the only way to name a fork's
+        # manifest, repo or GitHub API mirror, and a box that never set one had
+        # no way to point the updater at either at all. Self-contained
+        # recorder, the same shape as the azure block above.
+        channel_strings = (
+            ("update_repo", "UPDATE_REPO"),
+            ("update_url", "UPDATE_URL"),
+            ("upstream_api_base", "UPSTREAM_API_BASE"),
+        )
+
+        def start_channel(option, value):
+            captured = os.path.join(tmp, "procd_channel.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_channel.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        for option, env_name in channel_strings:
+            # Empty is the packaged default and exports nothing: a set-but-empty
+            # variable is what a LuCI form that cleared its field leaves behind,
+            # and the gateway reads "" and keeps its own channel either way -
+            # the box state every install ships in.
+            r = start_channel(option, "")
+            case("%s '' exports nothing" % option,
+                 env_name not in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("%s '' does not abort start" % option,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        # The manifest URL is a URL that carries a path - the packaged one
+        # names version.json behind a host - so the guard is the scheme plus a
+        # length bound, the same shape the GitHub mirrors above carry.
+        for good in ("https://raw.example.com/9router-go/main/version.json",
+                     "http://127.0.0.1:20130/manifest"):
+            r = start_channel("update_url", good)
+            case("update_url %s becomes UPDATE_URL" % good,
+                 ("env UPDATE_URL=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("update_url %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("raw.example.com/version.json",
+                    "ftp://raw.example.com/version.json",
+                    "https://" + "a" * 600):
+            r = start_channel("update_url", bad)
+            case("update_url %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPDATE_URL" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The API base is a mirror base, not an origin: a proxy in front of
+        # api.github.com carries the upstream path behind its host, so the
+        # scheme plus the bound is the whole guard again.
+        for good in ("https://api.example.com",
+                     "https://ghproxy.net/https://api.github.com"):
+            r = start_channel("upstream_api_base", good)
+            case("upstream_api_base %s becomes UPSTREAM_API_BASE" % good,
+                 ("env UPSTREAM_API_BASE=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("upstream_api_base %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("api.example.com", "HTTPS://api.example.com",
+                    "https://" + "a" * 600):
+            r = start_channel("upstream_api_base", bad)
+            case("upstream_api_base %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPSTREAM_API_BASE" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The repo is one slug the gateway builds the releases URL from, so the
+        # guard is the byte set a slug carries plus a magnitude bound.
+        for good in ("luqman-v1/9router-go", "my-org/my_fork.9"):
+            r = start_channel("update_repo", good)
+            case("update_repo %s becomes UPDATE_REPO" % good,
+                 ("env UPDATE_REPO=%s" % good) in r.procd,
+                 "procd params: %r" % (r.procd,))
+            case("update_repo %s does not abort start" % good,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        for bad in ("luqman-v1/9router-go?tab=readme", "a b", "x" * 129):
+            r = start_channel("update_repo", bad)
+            case("update_repo %r exports nothing"
+                 % (bad[:40] + ("..." if len(bad) > 40 else ""),),
+                 "UPDATE_REPO" not in r.procd
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
         # 9z. the Antigravity project-onboarding retries reach procd as
         # ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS. The gateway reads
         # both from its environment for project onboarding retries
