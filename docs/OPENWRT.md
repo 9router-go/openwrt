@@ -1559,6 +1559,40 @@ expected form, because a relative value is stored and exported verbatim as
 `DB_PATH` for the gateway to resolve against its working directory, and the
 keep set never follows it.
 
+## Output modes
+
+```sh
+uci set 9router-go.main.output_rtk='1'         # default 1: exports RTK_ENABLED
+uci set 9router-go.main.output_caveman='0'     # default 0: exports nothing until 1
+uci set 9router-go.main.output_ponytail='0'    # same
+uci set 9router-go.main.output_adhd='0'        # same
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway shapes its answers with four output modes read from the
+environment (`internal/app/params.go`): `RTK_ENABLED`, `CAVEMAN_ENABLED`,
+`PONYTAIL_ENABLED` and `ADHD_ENABLED`. On OpenWrt, where there is no `.env`
+and no environment file, these four UCI options are the only way to set them.
+
+The four do not read the environment the same way. `RTK_ENABLED` is a
+tripwire — anything but the exact `"false"` is enabled — so it ships on:
+`output_rtk 1` (the packaged default) exports `RTK_ENABLED=true` and
+`output_rtk 0` exports the exact `RTK_ENABLED=false`, because an unset
+variable would be read as on. `CAVEMAN_ENABLED`, `PONYTAIL_ENABLED` and
+`ADHD_ENABLED` are enabled only by the exact `"true"` and ship off, so a `1`
+exports `CAVEMAN_ENABLED=true` and the packaged `0` exports nothing —
+absent is the state every box ships in.
+
+Every one is a boolean with the same guard the other options carry: an empty
+or non-boolean read is the option's own default (`1` for `output_rtk`, `0` for
+the other three), never a shell error, and a LuCI field left blank reads the
+default rather than storing a value. The modes change the shape of the
+gateway's answers, not which provider is reachable, so flipping one has no
+reachability side — but they do change what every API and dashboard response
+looks like, so turn one on because you want that shape, not as a fix for a
+failing request.
+
 ## Backup before a flash
 
 ```sh

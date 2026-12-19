@@ -447,6 +447,30 @@ local github_copilot_cli_version github_copilot_machine_id
 	config_get log_format main log_format 'text'
 	config_get mem_limit main mem_limit '0'
 	config_get nofile_limit main nofile_limit '4096'
+	# The four output-mode flags. The gateway reads them in params.go:
+	# RTK_ENABLED is a tripwire — anything but the exact "false" is enabled,
+	# so it ships on — while CAVEMAN / PONYTAIL / ADHD are enabled only by
+	# the exact "true" and ship off. Each UCI option carries its own default
+	# (1 for output_rtk, 0 for the other three), so an empty or non-boolean
+	# read is that default, and the export block below states it explicitly
+	# rather than leaving RTK to what a missing variable means to the
+	# tripwire. Same arithmetic guard as every boolean above.
+	config_get_bool output_rtk main output_rtk 1
+	case "$output_rtk" in
+		''|*[!01]*) output_rtk=1 ;;
+	esac
+	config_get_bool output_caveman main output_caveman 0
+	case "$output_caveman" in
+		''|*[!01]*) output_caveman=0 ;;
+	esac
+	config_get_bool output_ponytail main output_ponytail 0
+	case "$output_ponytail" in
+		''|*[!01]*) output_ponytail=0 ;;
+	esac
+	config_get_bool output_adhd main output_adhd 0
+	case "$output_adhd" in
+		''|*[!01]*) output_adhd=0 ;;
+	esac
 	# The jailbreak importer's private-network switch. The gateway compares
 	# the variable against the exact "1" (jailbreak_import.go:84), so the
 	# export is the literal 1 and absent is off: no export is the state
@@ -1699,6 +1723,28 @@ local github_copilot_cli_version github_copilot_machine_id
 	# release this package supports (18.06 predates it), and passing an unknown
 	# parameter makes procd.sh complain on every boot.
 	procd_set_param env NINE_ROUTER_PIDFILE="$PIDFILE"
+	# The four output-mode flags reach the gateway as RTK_ENABLED /
+	# CAVEMAN_ENABLED / PONYTAIL_ENABLED / ADHD_ENABLED. RTK is a
+	# tripwire (params.go: RTK_ENABLED != "false"), so its '0' exports
+	# the exact "false": an unset variable is what a shipped box
+	# already has, and "on" is the state the tripwire defaults to. The
+	# other three are enabled only by the exact "true", so '1' exports
+	# "true" and '0' exports nothing — absent is the state every box
+	# ships in. Appended beside the other env exports this block owns.
+	if [ "$output_rtk" -eq 1 ]; then
+		procd_set_param env RTK_ENABLED="true"
+	else
+		procd_set_param env RTK_ENABLED="false"
+	fi
+	if [ "$output_caveman" -eq 1 ]; then
+		procd_set_param env CAVEMAN_ENABLED="true"
+	fi
+	if [ "$output_ponytail" -eq 1 ]; then
+		procd_set_param env PONYTAIL_ENABLED="true"
+	fi
+	if [ "$output_adhd" -eq 1 ]; then
+		procd_set_param env ADHD_ENABLED="true"
+	fi
 	# The prompt-injection guard is armed by default in the gateway
 	# (internal/app/params.go: NoInjectionGuard = INJECTION_GUARD_DISABLED ==
 	# "true"), so this is the one export that fires on the off state: only
