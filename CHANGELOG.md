@@ -1,5 +1,53 @@
 # Changelog
 
+## [v1.9.20-exp.7] - 2026-12-19
+
+### UPDATE_REPO / UPDATE_URL / UPSTREAM_API_BASE as UCI options
+
+The gateway's updater reads its channel from `UPDATE_URL`, `UPDATE_REPO` and
+`UPSTREAM_API_BASE` (`internal/updater/updater.go`), each with its own built-in
+default. OpenWrt had no way to set any of the three — the init script exported
+none, the UCI defaults carried no option and the LuCI page had no field — so a
+fork's manifest, a fork's repo, or a mirror in front of `api.github.com` was
+unreachable on a box with no `.env`.
+
+`update_repo`, `update_url` and `upstream_api_base` now ship in
+`9router-go.config`, default empty, and `9router-go.init` exports each only
+when set so the gateway's own channel stands while they are empty. The guards
+follow the shape each value needs: `update_repo` is the `owner/repo` slug the
+GitHub Releases URL is built from, so only the bytes a slug carries and at most
+128 of them are exported; `update_url` and `upstream_api_base` are URLs that
+carry a path behind their host, so both are exported only as an `http(s)` value
+up to 512 bytes. A refused value is logged naming the option and never aborts
+the start.
+
+The LuCI page carries the three fields with the export's own rule as each
+field's validate, and `docs/OPENWRT.md` documents the guard and the caveat that
+with `auto_update='0'` (the default) opkg owns the version and these settings
+change nothing the package installs.
+
+### Upstream proxy settings for providers behind a parent proxy
+
+- `upstream_proxy` is exported as `HTTP_PROXY`, `HTTPS_PROXY` and
+  `ALL_PROXY`, and `upstream_no_proxy` as `NO_PROXY`, so a box that can only
+  reach its providers through a parent proxy, a tunnel or an
+  HTTPS-inspecting image can name it — OpenWrt has no `.env` and no
+  environment file, and the init script exported none of the four variables
+  before. Empty (the default) routes nothing through a proxy and the
+  gateway dials providers directly.
+- The proxy is exported only as `http://`, `https://` or `socks5://` URL up
+  to 512 bytes, and the bypass list is bounded at 512 bytes; a refused value
+  is logged naming the option instead of reaching the gateway's transport as
+  a proxy it cannot dial. The LuCI page carries the same rules.
+- The shell harness asserts the exports, the refusals and the bounds for
+  both options.
+
+### Output-mode flags as UCI options
+
+- Add `output_rtk` (default 1), `output_caveman`, `output_ponytail` and `output_adhd` (default 0) to `openwrt/9router-go.config`, each exported by the init script as `RTK_ENABLED` / `CAVEMAN_ENABLED` / `PONYTAIL_ENABLED` / `ADHD_ENABLED`. On OpenWrt, where there is no `.env`, the env exports are the only way to set the four modes `internal/app/params.go` reads.
+- `RTK_ENABLED` is a tripwire (`!= "false"`), so `output_rtk 0` exports the exact `RTK_ENABLED=false` and `1` exports `RTK_ENABLED=true`; the other three are enabled only by the exact `"true"`, so `1` exports the flag and the packaged `0` exports nothing — absent is off.
+- LuCI gains four `Flag` fields and `docs/OPENWRT.md` an "Output modes" section; the harness asserts each option's `1`, `0` and non-boolean spellings through a `procd_set_param` recorder.
+
 ## [v1.9.20-exp.3] - 2026-12-18
 
 ### The reload trigger watches the UCI file, not a bare name
