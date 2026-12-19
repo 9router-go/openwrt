@@ -1497,6 +1497,64 @@ o.placeholder = "0"
 -- then drops; the floor is 1 because the export drops zero entirely.
 o.validate = numeric_cap(600000, 1)
 
+-- The upstream proxy and its bypass list. The gateway's net/http transport
+-- dials providers through ProxyFromEnvironment, and syncEnvFromViper mirrors
+-- ALL_PROXY into the two http(s) variables (config.go), so on OpenWrt — no
+-- .env, no environment file — these two fields are the only way to reach a
+-- provider through a parent proxy, a tunnel or an HTTPS-inspecting image.
+-- Empty keeps the gateway dialing providers directly.
+-- What the page stores is what the service exports: the export applies the
+-- same rules here, so a spelling it would refuse is refused beside the field
+-- rather than stored and then dropped with only a logd line.
+local function parse_upstream_proxy(submitted)
+	if submitted == nil or submitted == "" then
+		-- an empty field leaves the option unset, which the export reads as
+		-- "no proxy" rather than as a value to refuse
+		return submitted
+	end
+	if not submitted:match("^https?://.") and not submitted:match("^socks5://.") then
+		return nil,
+			translate("Upstream proxy must be an http, https or socks5 URL: ")
+			.. submitted
+	end
+	if #submitted > 512 then
+		return nil,
+			translate("Value is longer than 512 bytes: ")
+			.. submitted
+	end
+	return submitted
+end
+
+local function no_proxy_bounded(self, value, section)
+	if value == nil or value == "" then
+		return value
+	end
+	if #value > 512 then
+		return nil,
+			translate("Value is longer than 512 bytes: ")
+			.. value
+	end
+	return value
+end
+
+o = s:option(Value, "upstream_proxy", translate("Upstream proxy"), translate(
+	"URL of the proxy every upstream call is dialed through, exported as HTTP_PROXY, HTTPS_PROXY and ALL_PROXY. Leave empty to let the gateway reach providers directly."))
+o.datatype = "string"
+o.placeholder = "http://lan:3128"
+o.validate = function(self, value, section)
+	local normalized, refused = parse_upstream_proxy(value)
+	if refused then
+		return nil, refused
+	end
+	return normalized or value
+end
+
+o = s:option(Value, "upstream_no_proxy", translate("Bypass proxy for"), translate(
+	"Comma-separated hosts the gateway reaches without the proxy, exported as NO_PROXY. List the router's own LAN so a dashboard reached over the LAN is never looped through an upstream proxy."))
+o.datatype = "string"
+o.placeholder = "192.168.1.0/24,127.0.0.1"
+o.validate = no_proxy_bounded
+
 -- The two Antigravity project onboarding retries. antigravity_project.go
 -- reads ONBOARD_MAX_ATTEMPTS and ONBOARD_RETRY_DELAY_MS from the environment,
 -- 0 means the gateway's own numbers, and the init script exports each only as

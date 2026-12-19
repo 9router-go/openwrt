@@ -256,6 +256,11 @@ uci set 9router-go.main.github_raw_mirror=''
 uci set 9router-go.main.azure_endpoint=''
 uci set 9router-go.main.azure_api_version=''
 uci set 9router-go.main.azure_deployment=''
+# only an http(s) or socks5 URL up to 512 bytes is exported, as all three of
+# HTTP_PROXY / HTTPS_PROXY / ALL_PROXY, and the bypass list as NO_PROXY; empty
+# (default) exports nothing and the gateway dials providers directly (see Upstream proxy)
+uci set 9router-go.main.upstream_proxy=''
+uci set 9router-go.main.upstream_no_proxy=''
 # only 1 exports JAILBREAK_IMPORT_ALLOW_PRIVATE=1; 0 (default) and any other value export nothing (see Jailbreak import)
 uci set 9router-go.main.jailbreak_import_allow_private='0'
 
@@ -1045,6 +1050,37 @@ into the request's query string and path segment, so a value wider than a
 real one is a URL nobody can call. The LuCI page carries the same rules, so
 a spelling the service would drop is refused beside the field instead of
 being stored.
+
+## Upstream proxy
+
+```sh
+uci set 9router-go.main.upstream_proxy='http://lan:3128'
+uci set 9router-go.main.upstream_no_proxy='192.168.1.0/24,127.0.0.1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The gateway's net/http transport dials every upstream call through
+`ProxyFromEnvironment`, and `syncEnvFromViper` mirrors `ALL_PROXY` into the two
+http(s) variables (`config.go`), so all three point at the same proxy. On
+OpenWrt — where there is no `.env` and no environment file — `upstream_proxy`
+and `upstream_no_proxy` are the only way to reach a provider through a parent
+proxy at all: a provider gateway that blocks everything else, a tunnel, or an
+HTTPS-inspecting image each need it, and its absence leaves the gateway dialing
+providers directly (the packaged default).
+
+`upstream_proxy` is a URL the transport dials, so the export requires an
+`http://`, `https://` or `socks5://` scheme and is bounded at 512 bytes — longer
+than any real proxy address. A scheme-less value (which nothing on this side
+would prefix), another scheme, or a value past the bound exports nothing and
+leaves a log line naming it, rather than reaching the transport as a proxy that
+fails every upstream call. `upstream_no_proxy` is a comma-separated list of the
+hosts reached without the proxy — the router's own LAN first, so a dashboard
+reached over the LAN is never looped through the parent proxy — and its guard
+is the 512-byte length bound alone, because a host list is not a URL. The two
+are independent: a proxy with no bypass list sends every upstream call through
+it, the dashboard and logd included. The LuCI page carries the same rules, so a
+spelling the service would refuse is refused beside the field.
 
 ## Jailbreak import from private networks
 

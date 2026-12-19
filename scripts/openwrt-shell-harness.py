@@ -1107,6 +1107,100 @@ def main():
                  and r.returncode == 0 and r.stderr.strip() == "",
                  "procd params: %r, exit %d, stderr %r"
                  % (r.procd, r.returncode, r.stderr[-200:]))
+        # 9n. The upstream proxy trio reaches procd as HTTP_PROXY /
+        # HTTPS_PROXY / ALL_PROXY, and the bypass list as NO_PROXY. The
+        # gateway's net/http transport dials providers through
+        # ProxyFromEnvironment, and syncEnvFromViper mirrors ALL_PROXY into
+        # the two http(s) variables so the .env form and the OpenWrt form
+        # agree (config.go). On a router there is no .env and no
+        # environment file, so these UCI options are the only way to reach
+        # a provider through a parent proxy, a tunnel or an
+        # HTTPS-inspecting image — a box that needed one had no way to say
+        # so at all. The value is a URL the transport dials, so the guard
+        # is the scheme (http(s) or socks5) plus the length bound: a
+        # scheme-less value or a non-proxy scheme exports nothing rather
+        # than reaching the transport as a proxy it cannot dial. Empty (the
+        # default) exports nothing and the gateway keeps talking direct.
+        # Self-contained recorder, the same shape as the blocks above.
+
+        def start_proxy(option, value):
+            captured = os.path.join(tmp, "procd_proxy.log")
+            open(captured, "w").close()
+            injected = (
+                "CFG_enabled=1\n"
+                "CFG_port=20130\n"
+                "CFG_host=''\n"
+                "CFG_data_dir=" + sh_path(data_dir) + "\n"
+                "CFG_auto_update=0\n"
+                "CFG_jwt_secret=''\n"
+                "CFG_log_level=info\n"
+                "CFG_healthcheck=0\n"
+                "CFG_open_lan=0\n"
+                "CFG_" + option + "=" + shquote(value) + "\n"
+            )
+            recorder = ("procd_set_param() { printf '%s\\n' \"$*\" >> \""
+                        + sh_path(captured) + "\"; }\n")
+            path = os.path.join(tmp, "start_proxy.sh")
+            write(path, prelude + recorder + injected + retarget(body)
+                  + "\nstart_service\n")
+            r = run([sh, path], env, cwd=tmp)
+            r.procd = open(captured).read()
+            return r
+
+        proxy_vars = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+        for value in ("http://lan:3128", "https://proxy.example.com:8080",
+                      "socks5://127.0.0.1:1080"):
+            r = start_proxy("upstream_proxy", value)
+            case("upstream_proxy %s becomes %s" % (value, "/".join(proxy_vars)),
+                 all(("env %s=%s" % (var, value)) in r.procd
+                     for var in proxy_vars),
+                 "procd params: %r" % (r.procd,))
+            case("upstream_proxy %s does not abort start" % value,
+                 r.returncode == 0 and r.stderr.strip() == "",
+                 "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_proxy", "")
+        case("an empty upstream_proxy exports nothing",
+             not any(var in r.procd for var in proxy_vars)
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
+        # The transport dials the value it is given, so a spelling it cannot
+        # dial — a scheme-less one (the export leaves it to the caller to
+        # prefix, which nothing here does), an FTP URL, an uppercase scheme
+        # the transport does not recognise — exports nothing and keeps the
+        # gateway talking direct instead of failing every upstream call.
+        for bad in ("proxy.example.com:3128", "ftp://proxy.example.com",
+                    "HTTP://lan:3128", "socks5h://127.0.0.1:1080",
+                    "http://" + "a" * 600):
+            r = start_proxy("upstream_proxy", bad)
+            case("upstream_proxy %r exports nothing"
+                 % bad[:40] + ("..." if len(bad) > 40 else ""),
+                 not any(var in r.procd for var in proxy_vars)
+                 and r.returncode == 0 and r.stderr.strip() == "",
+                 "procd params: %r, exit %d, stderr %r"
+                 % (r.procd, r.returncode, r.stderr[-200:]))
+        # The bypass list is a host list, not a URL, so its guard is the
+        # length bound alone: exported verbatim when it fits and refused
+        # whole when it does not.
+        r = start_proxy("upstream_no_proxy", "10.0.0.0/8,127.0.0.1,::1")
+        case("upstream_no_proxy becomes NO_PROXY",
+             "env NO_PROXY=10.0.0.0/8,127.0.0.1,::1" in r.procd,
+             "procd params: %r" % (r.procd,))
+        case("upstream_no_proxy does not abort start",
+             r.returncode == 0 and r.stderr.strip() == "",
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_no_proxy", "")
+        case("an empty upstream_no_proxy exports nothing",
+             "NO_PROXY" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
+        r = start_proxy("upstream_no_proxy", "a" * 513)
+        case("an upstream_no_proxy past 512 bytes exports nothing",
+             "NO_PROXY" not in r.procd
+             and r.returncode == 0 and r.stderr.strip() == "",
+             "procd params: %r, exit %d, stderr %r"
+             % (r.procd, r.returncode, r.stderr[-200:]))
         logged = (open(logger_file).read()
                   if os.path.exists(logger_file) else "")
         # 4d-ter. BASE_URL is the origin the gateway's SSO flows read: with
