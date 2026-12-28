@@ -9284,6 +9284,24 @@ def main():
              "%s: gate-wording=%r still-claims-runs--V=%r"
              % (doc_rel, gate, "runs `-V`" in doc_text))
 
+    # 9p. AGENTS.md's kiri command comment must name the releases the script
+    # actually boots: the comment said four (18.06/21.02/23.05/24.10) while
+    # the script's VERSIONS default ships six, and the file-map row beside it
+    # already named all six. The command list is where a reader checks what
+    # the suite covers before running it.
+    kiri_versions = re.search(
+        r'^VERSIONS="([^"]+)"',
+        text_of(os.path.join(repo_root, "scripts", "openwrt-kiri-test.sh")) or "",
+        re.M)
+    releases = kiri_versions.group(1).split() if kiri_versions else []
+    shorts = [".".join(v.split(".")[:2]) for v in releases]
+    agents_lines = (text_of(os.path.join(repo_root, "AGENTS.md")) or "").splitlines()
+    kiri_comment = next((l for l in agents_lines
+                         if "openwrt-kiri-test.sh" in l and "via kiri" in l), "")
+    case("AGENTS.md's kiri command comment names every release the script boots",
+         len(shorts) > 0 and all(s in kiri_comment for s in shorts),
+         "comment %r vs VERSIONS %r" % (kiri_comment, releases))
+
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
         print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,

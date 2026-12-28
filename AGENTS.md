@@ -144,7 +144,7 @@ scripts/python scripts/openwrt-shell-harness.py --src openwrt   # no VM, seconds
 scripts/python scripts/openwrt-vm-test.py \
   --image openwrt-18.06.9-x86-64-combined-ext4.img \
   --ipk-dir dist/ipk/x86_64 --version "$VERSION"        # real QEMU boot
-scripts/openwrt-kiri-test.sh                            # 18.06/21.02/23.05/24.10 via kiri
+scripts/openwrt-kiri-test.sh                            # 18.06/19.07/21.02/22.03/23.05/24.10 via kiri
 ```
 
 The VM suite costs ~25 minutes and needs `qemu-system-x86`; run it for anything that touches the service start, the feed lifecycle, the firewall path, or the uninstall path. The shell harness is the fast gate for everything else. `scripts/openwrt-kiri-test.sh` is the local counterpart to the VM suite: real procd as PID 1 in a container, no QEMU, but it needs `kiri` on `PATH` with its Docker context and only covers the x86_64 package.
