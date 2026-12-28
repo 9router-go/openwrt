@@ -375,8 +375,11 @@ LUCI_CTRL_STUB = r'''-- Stub LuCI controller environment: loads the shipped cont
 -- helper with an appended `printf` carrying the status line, so the popen
 -- override answers [helper-output] followed by that line with <rc> as the
 -- status - the exact bytes a real run produces. The pid file answers [pid]
--- when one is given. Those are the whole input the page's badge reads, so
--- they are what the stub varies.
+-- when one is given. LUCI_STUB_PID_EMPTY_FIRST=n makes the first n reads of
+-- the pid file answer empty — the truncate window the init leaves before
+-- procd spawns — so a case can prove the controller re-reads after a start.
+-- Those are the whole input the page's badge reads, so they are what the
+-- stub varies.
 --
 -- module() is the chunk's own call. The stub has already built the module
 -- table and set it as the chunk's environment, so the call is a no-op; on a
@@ -385,6 +388,8 @@ local action = arg[2]
 local rc = tonumber(arg[3]) or 0
 local helper_out = arg[4] or ""
 local pidfile_out = arg[5] or ""
+local pid_empty_first = tonumber(os.getenv("LUCI_STUB_PID_EMPTY_FIRST") or "0")
+local pid_reads = 0
 
 local commands = {}
 local written = ""
@@ -411,6 +416,10 @@ fs.readfile = function(path)
 		return helper_out ~= "" and helper_out or nil
 	end
 	if path == "/var/run/9router-go.pid" then
+		pid_reads = pid_reads + 1
+		if pid_reads <= pid_empty_first then
+			return nil
+		end
 		return pidfile_out ~= "" and (pidfile_out .. "\n") or nil
 	end
 	return nil
@@ -7217,14 +7226,18 @@ def main():
             ctrl_stub = os.path.join(tmp, "luci-ctrl-stub.lua")
             write(ctrl_stub, LUCI_CTRL_STUB, 0o644)
 
-            def ctrl_round(action, rc, helper_out=None, pid=None):
+            def ctrl_round(action, rc, helper_out=None, pid=None,
+                           extra_env=None):
                 # The stub reads its canned values positionally, so both
                 # optional ones are passed in order: an absent helper output
                 # is the empty string, which the stub answers as "no file".
                 argv = [action, str(rc), helper_out or ""]
                 if pid is not None:
                     argv.append(str(pid))
-                r = run([lua, ctrl_stub, ctrl_lua] + argv, dict(env), cwd=tmp)
+                call_env = dict(env)
+                if extra_env:
+                    call_env.update(extra_env)
+                r = run([lua, ctrl_stub, ctrl_lua] + argv, call_env, cwd=tmp)
                 if r.returncode != 0:
                     return {"PARSE": "exit %d: %r" % (
                         r.returncode, (r.stderr or "")[-200:])}
@@ -7270,6 +7283,35 @@ def main():
                  and '"pid":"4242"' in (f.get("BODY") or "")
                  and not f.get("PARSE"),
                  "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # 5f. the truncate window: the init truncates the pid file before
+            # procd spawns the instance and the launcher writes the new pid
+            # only after exec, so the state read immediately after a start
+            # answers the stopped state for a gateway that is coming up — the
+            # page paints it as stopped the moment it was started, and an
+            # operator who clicks Stop after a failed-looking Start stops a
+            # running service. The controller re-reads the state briefly after
+            # a start or restart; the stub answers an empty pid file for the
+            # first read and the live pid afterwards.
+            f = ctrl_round("start", 0, "", "4242",
+                           {"LUCI_STUB_PID_EMPTY_FIRST": "1"})
+            case("a start whose pid file is empty on the first read answers "
+                 "running with the pid the launcher wrote",
+                 '"running":true' in (f.get("BODY") or "")
+                 and '"pid":"4242"' in (f.get("BODY") or "")
+                 and not f.get("PARSE"),
+                 "body=%r parse=%r" % (f.get("BODY"), f.get("PARSE")))
+            # A stop keeps the immediate answer: a gateway that is going down
+            # has no pid to wait for, and the retry must not slow a stop into
+            # a five-second wait.
+            f = ctrl_round("stop", 0, "", "4242",
+                           {"LUCI_STUB_PID_EMPTY_FIRST": "1"})
+            case("a stop answers immediately, without the start retry wait",
+                 '"pid":null' in (f.get("BODY") or "")
+                 and "sleep" not in (f.get("CMDS") or "")
+                 and not f.get("PARSE"),
+                 "body=%r cmds=%r parse=%r" % (
+                     f.get("BODY"), (f.get("CMDS") or "")[:200],
+                     f.get("PARSE")))
 
         # The backup button's answer. run_backup maps the helper's exit
         # status to ok:, and the helper's lock refusal is a deliberate exit

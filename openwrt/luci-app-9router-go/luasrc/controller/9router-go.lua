@@ -145,10 +145,22 @@ function service_action()
 	local rc = os.execute("/etc/init.d/9router-go " .. action .. " >/dev/null 2>&1")
 	local ok = (rc == 0 or rc == true)
 
-	-- The init script returns before procd has finished spawning, so the pid
-	-- file may still be from the previous process. Reporting the state read a
-	-- moment later is honest: the page re-reads it on the next render anyway.
+	-- The init script returns before procd has finished spawning: it truncates
+	-- the pid file before the instance starts, and the launcher writes the new
+	-- pid only after exec, so the first read after a start or restart lands in
+	-- the truncate window and answers the stopped state for a gateway that is
+	-- coming up. Retry briefly for the pid the launcher is about to write; a
+	-- start the init script refused has no launcher coming, and a stop keeps
+	-- the immediate answer, because a stopped gateway has no pid to wait for.
 	local running, pid = read_state()
+	if ok and action ~= "stop" then
+		local waited = 0
+		while not running and waited < 5 do
+			os.execute("sleep 1")
+			waited = waited + 1
+			running, pid = read_state()
+		end
+	end
 
 	local body
 	if pid then
