@@ -29,6 +29,15 @@ if [ -n "$NINE_ROUTER_PIDFILE" ]; then
 	# This shell becomes the gateway through exec, so its pid is the pid that
 	# will hold the listening socket.
 	printf '%s\n' "$$" > "$NINE_ROUTER_PIDFILE" 2>/dev/null
+	# A failed exec — a truncated or wrong-architecture runtime copy, the
+	# failure postinst's own gate catches — leaves the shell exiting with the
+	# pid file naming a process that never became the gateway, and every
+	# liveness reader (the init's status, the LuCI badge, the backup helper)
+	# answers kill -0 on it as running. A successful exec replaces this shell
+	# and the trap never fires, so the failed exec is the only path that
+	# cleans up; the guard removes the file only while it still names this
+	# pid, never one a later process has rewritten.
+	trap '[ "$(cat "$NINE_ROUTER_PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$NINE_ROUTER_PIDFILE"' EXIT
 fi
 
 runtime="$DATA_DIR/bin/9router-go"

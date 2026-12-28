@@ -8293,13 +8293,17 @@ def main():
         # the launcher's uci at the noisy stub before the file is written.
         wrapper_text = retarget(wrapper_text)
         wrapper_text = wrapper_text.replace(sh_path(uci), sh_path(wr_uci))
+        # The stub execs the selected binary rather than exiting: a real exec
+        # replaces the shell, so the launcher's EXIT trap — pid-file cleanup
+        # after a failed exec — never fires on the hand-off. An `exit 0` here
+        # would fire the trap and delete the pid file the next case asserts.
         write(wrapper_path,
               "#!/bin/sh\n"
               "exec_record() {\n"
               '    wr_bin="$1"; shift\n'
               "    printf '%s|%s|%s\\n' \"$wr_bin\" \"$DATA_DIR\" \"$*\" >> "
               + sh_path(exec_log) + "\n"
-              "    exit 0\n"
+              "    exec \"$wr_bin\" \"$@\"\n"
               "}\n"
               + wrapper_text, 0o755)
 
@@ -8360,6 +8364,93 @@ def main():
         case("a CLI run writes no pidfile when the init script named none",
              not os.path.exists(wr_pidfile),
              "pidfile exists: %r" % (os.path.exists(wr_pidfile),))
+        # 25c. A failed exec leaves the pid file naming a process that never
+        # became the gateway: the launcher writes the pid file and then execs,
+        # and when the exec fails — a truncated or wrong-architecture runtime
+        # copy, the failure postinst's own gate catches — the shell exits with
+        # the pid file behind it, and every liveness reader (the init's
+        # status, the LuCI badge, the backup helper) answers kill -0 on it as
+        # running. The wrapper now sets an EXIT trap after the pid-file write
+        # that removes the file only while it still names this pid; a
+        # successful exec replaces the shell and the trap never fires, so the
+        # failed exec is the only path that cleans up. Whether the trap runs
+        # when exec fails is shell semantics: busybox ash — the shell OpenWrt
+        # runs the launcher under — runs it, bash does not, so the case probes
+        # the available shells with the semantics under test and runs the real
+        # wrapper under the first that fires, saying SKIP where none does.
+        wr591_pidfile = os.path.join(wr_dir, "execfail.pid")
+        wr591_data = os.path.join(wr_dir, "execfail-data")
+        wr591_bin = os.path.join(wr591_data, "bin")
+        os.makedirs(wr591_bin, exist_ok=True)
+        wr591_pkgbin = os.path.join(wr_dir, "execfail-pkgbin")
+        wr591_text = open(os.path.join(src, "9router-go.wrapper")).read()
+        wr591_text = wr591_text.replace(
+            "PKG_BIN=/usr/libexec/9router-go/9router-go",
+            "PKG_BIN=%s" % sh_path(wr591_pkgbin))
+        wr591_path = os.path.join(wr_dir, "execfail.wrapper")
+        write(wr591_path, wr591_text, 0o755)
+
+        def wr591_probe():
+            # A probe writes a pid file, sets the same guarded EXIT trap the
+            # launcher sets, and execs a binary that does not exist. The
+            # shell that leaves the pid file removed is the one the
+            # launcher's trap can be observed under.
+            probe = os.path.join(wr_dir, "execfail-probe.sh")
+            write(probe,
+                  "trap '[ \"$(cat %s 2>/dev/null)\" = \"$$\" ] && rm -f %s' EXIT\n"
+                  "printf '%%s\\n' \"$$\" > %s\n"
+                  "exec /nonexistent-execfail-probe\n"
+                  % (sh_path(wr591_pidfile), sh_path(wr591_pidfile),
+                     sh_path(wr591_pidfile)), 0o755)
+            cands = []
+            bb = shutil.which("busybox")
+            if bb:
+                cands.append([bb, "sh"])
+            cands.append([sh])
+            dash = shutil.which("dash")
+            if dash and os.path.realpath(dash) != os.path.realpath(sh):
+                cands.append([dash])
+            for cand in cands:
+                if os.path.exists(wr591_pidfile):
+                    os.remove(wr591_pidfile)
+                run(cand + [probe], env, cwd=wr_dir)
+                if not os.path.exists(wr591_pidfile):
+                    return cand
+            return None
+
+        wr591_shell = wr591_probe()
+        if wr591_shell is None:
+            print("SKIP: no available shell runs its EXIT trap on a failed "
+                  "exec (wrapper exec-failure cleanup cases)")
+        else:
+            # The runtime copy exists but lost its exec bit — the shape an
+            # update gone wrong leaves — so the launcher falls through to the
+            # package binary, and this pkgbin does not exist: the exec the
+            # wrapper ends in is the one that fails.
+            write(os.path.join(wr591_bin, "9router-go"),
+                  "#!/bin/sh\nexit 0\n", 0o644)
+            wr591_env = dict(env)
+            wr591_env["DATA_DIR"] = sh_path(wr591_data)
+            wr591_env["NINE_ROUTER_PIDFILE"] = sh_path(wr591_pidfile)
+            if os.path.exists(wr591_pidfile):
+                os.remove(wr591_pidfile)
+            r = run(wr591_shell + [wr591_path, "version"], wr591_env,
+                    cwd=wr_dir)
+            case("a failed exec removes the pid file it wrote",
+                 r.returncode != 0 and not os.path.exists(wr591_pidfile),
+                 "exit %d, pidfile %r, stderr %r" % (
+                     r.returncode, text_of(wr591_pidfile), r.stderr[-200:]))
+            # The successful exec path is the guard: the trap must not fire
+            # when the shell is replaced, or a running gateway would lose its
+            # pid file. The runtime copy regains its exec bit.
+            os.chmod(os.path.join(wr591_bin, "9router-go"), 0o755)
+            r = run(wr591_shell + [wr591_path, "version"], wr591_env,
+                    cwd=wr_dir)
+            case("a successful exec keeps the pid file the launcher wrote",
+                 r.returncode == 0 and os.path.exists(wr591_pidfile)
+                 and (text_of(wr591_pidfile) or "").strip().isdigit(),
+                 "exit %d, pidfile %r" % (
+                     r.returncode, text_of(wr591_pidfile)))
         # The keep list is the other half: /etc/9router-go itself and
         # /opt/9router/bin are deliberately not in it, and the four paths that
         # are have to be exactly those.
