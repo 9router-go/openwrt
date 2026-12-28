@@ -1,0 +1,4 @@
+### fix(luci): re-read the state after a start, not the truncate window (#709)
+
+- The LuCI controller no longer answers a start or restart from a single pid-file read: the init truncates the pid file before procd spawns and the launcher writes the new pid only after exec, so the first read landed in the truncate window and every Start answered `running:false, pid:null`. The state is re-read in a bounded loop (up to 5 x `sleep 1`) until the launcher's pid shows up; a refused start and a stop keep the immediate answer.
+- The controller stub learned `LUCI_STUB_PID_EMPTY_FIRST` (first n pid-file reads answer empty) and new case 5f drives the real shipped controller text through it, plus a guard pinning that a stop does not wait.
