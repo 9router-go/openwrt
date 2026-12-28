@@ -16,6 +16,7 @@ that installs them on a real 18.06.9 and 23.05.5 image.
 | `.github/workflows/openwrt-vm-test.yml` | runs both suites on every pull request |
 | `.github/workflows/build-ipk.yml` | builds every architecture and uploads the packages as an artifact |
 | `.github/workflows/release.yml` | on a `v*` tag, calls the build and attaches the packages to the release |
+| `.github/workflows/gateway-release.yml` | on a `gateway-release` repository dispatch from the gateway, replays `./scripts/release.sh` (bump, fold, commit, tag, push) and dispatches `release.yml` for that tag |
 | `.github/workflows/watch-upstream.yml` | daily: one issue while the newest stable (`version.json`) or experimental (`VERSION`) release is not packaged yet; never bumps or tags |
 | `scripts/openwrt-kiri-test.sh` | installs the built packages on 18.06.9, 19.07.10, 21.02.7, 22.03.7, 23.05.6 and 24.10.8 through kiri (the same set as `OPENWRT_VERSIONS`) |
 | `docs/OPENWRT.md` | packaging layout, install paths, and the support matrix |

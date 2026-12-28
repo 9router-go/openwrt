@@ -9218,6 +9218,21 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # 9q. The README's "What is here" table must name every workflow the repo
+    # ships: it listed four of five, so a reader of the table learned the repo
+    # has no automatic release path while gateway-release.yml cuts every
+    # release tag the gateway dispatches. The row names the dispatch trigger
+    # and the replayed release.sh path, the two facts the table gives for the
+    # other workflows. Placed here, away from the end-of-file docs gates, so
+    # concurrent harness cases never share a hunk.
+    repo_root = os.path.dirname(src)
+    wf_dir = os.path.join(repo_root, ".github", "workflows")
+    readme_text = text_of(os.path.join(repo_root, "README.md")) or ""
+    missing = [f for f in sorted(os.listdir(wf_dir))
+               if f.endswith(".yml") and f not in readme_text]
+    case("the README table names every workflow file",
+         not missing, "missing from README: %r" % (missing,))
+
     # The docs gate for the healthcheck_backoff magnitude bound. The script
     # clamps a value wider than six digits to 0, and the threshold and timeout
     # rows each name their bound beside the option, but the backoff row, its
