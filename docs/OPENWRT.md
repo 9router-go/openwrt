@@ -1998,10 +1998,12 @@ After `make ipk-all` the packages land in `dist/ipk/<release>/x86_64/`, so pass
 `--ipk-dir dist/ipk/<release>/x86_64` instead — the command above matches the
 output of a plain `make ipk`.
 
-`scripts/python` is the interpreter picker: it runs `-V` on `$PYTHON`,
-`python3`, `python` and `py` and uses the first that actually executes,
-because on Windows `python3` and `python` on PATH can be Microsoft Store
-stubs that exit non-zero without running anything.
+`scripts/python` is the interpreter picker: it runs a Python-3 version gate
+(`sys.version_info >= (3, 8)`) on `$PYTHON`, `python3`, `python` and `py` and
+uses the first candidate that passes, because on Windows `python3` and
+`python` on PATH can be Microsoft Store stubs that exit non-zero without
+running anything, and a Python 2 answers a plain `-V` probe yet dies on the
+suites' own syntax. When none of the four passes it exits 127 naming them.
 
 Two names pick the gateway release and they are not the same variable:
 `VERSION=<release> make ipk` selects the release whose binaries `make ipk-bins`

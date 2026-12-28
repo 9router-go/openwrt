@@ -9086,6 +9086,23 @@ def main():
          "docs paragraph at %s:%s reads %r"
          % (docs_path, logpara_i, logpara_text[:200]))
 
+    # 9o. The docs must describe the launcher's real Python-3 probe, not the
+    # `-V` probe it replaced. scripts/python runs a version gate
+    # (`sys.version_info >= (3, 8)`) on each candidate, so a Python 2 that
+    # answers -V is refused and a Store stub that exits non-zero is skipped
+    # (#340). Both doc files used to claim the launcher "runs -V", describing
+    # the probe that accepted the Python 2 both suites die on.
+    repo_root = os.path.dirname(src)
+    for doc_rel in (os.path.join("docs", "OPENWRT.md"), "README.md"):
+        doc_path = os.path.join(repo_root, doc_rel)
+        doc_text = text_of(doc_path) or ""
+        gate = ("version_info" in doc_text) or ("a Python 3" in doc_text)
+        case("the docs describe the launcher's Python-3 version gate, not -V (%s)"
+             % doc_rel,
+             gate and "runs `-V`" not in doc_text,
+             "%s: gate-wording=%r still-claims-runs--V=%r"
+             % (doc_rel, gate, "runs `-V`" in doc_text))
+
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
         print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,

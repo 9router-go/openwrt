@@ -43,8 +43,9 @@ scripts/openwrt-kiri-test.sh --help
 
 `scripts/python` picks a Python that actually runs. On Windows `python3` and
 `python` on PATH may be Microsoft Store stubs, which exit non-zero without
-executing anything; the launcher runs `-V` on each candidate first and uses the
-first one that answers, or exits 127 with a clear message.
+executing anything; the launcher runs a Python-3 version gate
+(`sys.version_info >= (3, 8)`) on each candidate and uses the first that
+passes, or exits 127 naming the four candidates.
 
 Both Python suites run offline except for the two official OpenWrt images the
 VM suite boots. The kiri suite needs `kiri` on `PATH` and pulls the rootfs
