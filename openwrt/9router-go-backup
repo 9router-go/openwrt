@@ -59,6 +59,14 @@ START_WAIT_MAX=5
 # reads the same options this way (`|| echo 1`) and has a harness case for it.
 data_dir=$(uci -q get 9router-go.main.data_dir 2>/dev/null || echo /opt/9router)
 data_dir=${data_dir:-/opt/9router}
+# A trailing slash is not part of the path: postinst strips every trailing
+# slash before recording the keep pair, so this helper strips the same way.
+# Otherwise the db and uploads paths it prints and archives carry a doubled
+# slash (<dir>//db/data.sqlite) that the keep set's stripped record does not.
+# The length guard keeps a lone '/' from being stripped to the empty string.
+while [ "${#data_dir}" -gt 1 ] && [ "${data_dir%/}" != "$data_dir" ]; do
+	data_dir="${data_dir%/}"
+done
 db="$data_dir/db/data.sqlite"
 
 service_running() {

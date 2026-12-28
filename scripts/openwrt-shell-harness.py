@@ -3775,6 +3775,54 @@ def main():
              not os.path.isdir(lock_dir),
              "lock left: %s" % (os.path.isdir(lock_dir),))
         shutil.rmtree(lock_dir, ignore_errors=True)
+        # 8l. data_dir with a trailing slash: postinst strips every trailing
+        # slash before recording the keep pair, but the helper read the option
+        # verbatim, so the db it copied from was <dir>//db/data.sqlite and the
+        # uploads path it archived was <dir>//uploads — both printed in the
+        # refusal and the WAL/media lines, neither matching the stripped keep
+        # pair. The helper now strips the same way. One run per shape: the db
+        # absent (the refusal names the path) and the db, WAL and uploads
+        # present (the WAL line and the media refusal name it; tar is stubbed
+        # to fail so the media branch prints the path it could not archive).
+        slash_dir = os.path.join(tmp, "data-slash")
+        os.makedirs(slash_dir, exist_ok=True)
+        saved_rows = text_of(db) or ""
+        write(db, "main.data_dir=%s/\n" % sh_path(slash_dir), 0o644)
+        env_slash = dict(helper_env)
+        env_slash["INITD_STATUS_OUT"] = "not running"
+        slash_out_a = os.path.join(state_dir, "backup", "slash-a.sqlite")
+        r = run([sh, bk_path, "save", slash_out_a], env_slash, cwd=tmp)
+        case("a trailing-slash data_dir refuses at the stripped db path",
+             r.returncode != 0 and "no database at" in r.stderr
+             and "//" not in r.stderr
+             and (sh_path(slash_dir) + "/db/data.sqlite") in r.stderr,
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-300:]))
+        os.makedirs(os.path.join(slash_dir, "db"), exist_ok=True)
+        write(os.path.join(slash_dir, "db", "data.sqlite"),
+              "checkpointed\n", 0o644)
+        write(os.path.join(slash_dir, "db", "data.sqlite-wal"),
+              "frames\n", 0o644)
+        os.makedirs(os.path.join(slash_dir, "uploads"), exist_ok=True)
+        write(os.path.join(slash_dir, "uploads", "logo.png"), "media\n", 0o644)
+        fail_tar_dir = os.path.join(tmp, "tar-fail-bin")
+        os.makedirs(fail_tar_dir, exist_ok=True)
+        write(os.path.join(fail_tar_dir, "tar"), "#!/bin/sh\nexit 1\n", 0o755)
+        env_slash_b = dict(env_slash)
+        env_slash_b["PATH"] = (fail_tar_dir + os.pathsep
+                               + env_slash.get("PATH", ""))
+        slash_out_b = os.path.join(state_dir, "backup", "slash-b.sqlite")
+        r = run([sh, bk_path, "save", slash_out_b], env_slash_b, cwd=tmp)
+        case("a trailing-slash data_dir carries the WAL and refuses the media "
+             "at the stripped paths",
+             r.returncode == 0
+             and (sh_path(slash_dir) + "/db/data.sqlite-wal") in r.stdout
+             and (sh_path(slash_dir) + "/uploads") in r.stderr
+             and "//" not in r.stdout + r.stderr
+             and os.path.exists(slash_out_b)
+             and os.path.exists(slash_out_b + "-wal"),
+             "exit %d, stdout %r, stderr %r" % (
+                 r.returncode, r.stdout[-300:], r.stderr[-300:]))
+        write(db, saved_rows, 0o644)
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is
