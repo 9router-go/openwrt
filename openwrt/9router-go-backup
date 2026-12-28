@@ -130,6 +130,17 @@ do_save() {
 		exit 1
 	fi
 	out="${1:-$DEFAULT_FILE}"
+	# The rotation's own name: do_prune walks $BACKUP_DIR/$SCHEDULED_STAMP,
+	# so a copy written under a stamp-shaped name inside $BACKUP_DIR occupies
+	# a backup_keep slot and is deleted on the next scheduled run. The
+	# docs' "never pruned" promise covers every manual target, so refuse the
+	# collision by name instead of writing a copy the rotation eats.
+	case "$out" in
+	"$BACKUP_DIR"/$SCHEDULED_STAMP)
+		echo "9router-go-backup: refusing to save to $out: that name is the scheduled rotation's (data-<stamp>.sqlite); the next prune would delete it" >&2
+		exit 1
+		;;
+	esac
 	copy_state "$out"
 }
 
