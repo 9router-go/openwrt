@@ -1,5 +1,37 @@
 # Changelog
 
+## [v1.9.23-exp.1] - 2026-12-29
+
+### chore(docs): add the gateway-release workflow row to the README table (#713)
+
+- The README's "What is here" table omitted `.github/workflows/gateway-release.yml`, the workflow that cuts every release tag the gateway dispatches; the table now names the dispatch trigger and the replayed `./scripts/release.sh` path.
+- New harness case 9q greps the README for every `.yml` under `.github/workflows` so the table cannot fall behind the workflow directory again.
+
+### chore(docs): name all six kiri releases in the AGENTS.md command comment (#712)
+
+- AGENTS.md's kiri command comment named four releases while `scripts/openwrt-kiri-test.sh` boots six; the comment now names the same six releases the script's `VERSIONS` default carries.
+- New harness case 9p greps the comment against the script's `VERSIONS` default so the two cannot drift apart again.
+
+### fix(backup): refuse a manual save into the rotation under a stamp-shaped name (#711)
+
+- `9router-go-backup save` now refuses a target matching `$BACKUP_DIR/$SCHEDULED_STAMP` with a message naming the collision, so an operator's manual copy under a `data-<YYYYMMDD-HHMM>.sqlite` name is no longer written into the rotation's own glob and deleted by the next scheduled prune.
+- New harness case 8m asserts the refusal and that the default manual save still works; docs/OPENWRT.md's "never pruned" sentence names the refusal.
+
+### fix(wrapper): remove the pid file a failed exec leaves behind (#710)
+
+- A failed exec — a truncated or wrong-architecture runtime copy, the failure postinst's own gate catches — left the pid file naming a process that never became the gateway, and every liveness reader answered `kill -0` on it as running. The launcher now sets an EXIT trap after the pid-file write that removes the file only while it still names this pid; a successful exec replaces the shell and the trap never fires.
+- The harness case 25 exec stub now execs the selected binary instead of `exit 0` (a real exec replaces the shell, so the trap dies with it), and new case 25c runs the real wrapper under a shell probe — busybox, `sh`, then `dash`, first one that runs EXIT traps on a failed exec — with a guard pinning that a successful exec keeps the pid file.
+
+### fix(luci): re-read the state after a start, not the truncate window (#709)
+
+- The LuCI controller no longer answers a start or restart from a single pid-file read: the init truncates the pid file before procd spawns and the launcher writes the new pid only after exec, so the first read landed in the truncate window and every Start answered `running:false, pid:null`. The state is re-read in a bounded loop (up to 5 x `sleep 1`) until the launcher's pid shows up; a refused start and a stop keep the immediate answer.
+- The controller stub learned `LUCI_STUB_PID_EMPTY_FIRST` (first n pid-file reads answer empty) and new case 5f drives the real shipped controller text through it, plus a guard pinning that a stop does not wait.
+
+### fix(backup): strip a trailing slash from data_dir like postinst does (#708)
+
+- `9router-go-backup` now runs the same length-guarded trailing-slash strip loop postinst carries before it builds the db and uploads paths, so `option data_dir '/opt/9router/'` no longer yields `<dir>//db/data.sqlite` and `<dir>//uploads` paths that disagree with the stripped keep pair postinst records.
+- New harness case 8l runs the retargeted helper against a trailing-slash `data_dir` both with and without the database present and asserts no doubled slash reaches the refusal, WAL, or media-archive lines.
+
 ## [v1.9.22] - 2026-12-28
 
 ### The docs describe the launcher's real Python-3 probe

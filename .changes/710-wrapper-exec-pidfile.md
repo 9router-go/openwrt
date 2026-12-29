@@ -1,4 +1,0 @@
-### fix(wrapper): remove the pid file a failed exec leaves behind (#710)
-
-- A failed exec — a truncated or wrong-architecture runtime copy, the failure postinst's own gate catches — left the pid file naming a process that never became the gateway, and every liveness reader answered `kill -0` on it as running. The launcher now sets an EXIT trap after the pid-file write that removes the file only while it still names this pid; a successful exec replaces the shell and the trap never fires.
-- The harness case 25 exec stub now execs the selected binary instead of `exit 0` (a real exec replaces the shell, so the trap dies with it), and new case 25c runs the real wrapper under a shell probe — busybox, `sh`, then `dash`, first one that runs EXIT traps on a failed exec — with a guard pinning that a successful exec keeps the pid file.
