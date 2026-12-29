@@ -1810,7 +1810,10 @@ weekly), compares before writing, and `prerm` removes it. Each run writes
 carrying the `-wal` and the uploads archive exactly like `save` does — and then
 prunes to the newest `backup_keep` copies. `9router-go-backup prune` does the
 pruning on its own, and `restore` reads any timestamped copy. The manual
-`save <file>` target is never pruned.
+`save <file>` target is never pruned — and a `save` whose target matches the
+rotation's stamp shape inside the backup directory is refused outright,
+because that name is the scheduled copy's own and the next prune would delete
+it.
 
 The schedule is off by default because a router's flash is finite: one database
 copy per day is a few hundred kilobytes, which is why `backup_keep` exists. The

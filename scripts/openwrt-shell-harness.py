@@ -3832,6 +3832,28 @@ def main():
              "exit %d, stdout %r, stderr %r" % (
                  r.returncode, r.stdout[-300:], r.stderr[-300:]))
         write(db, saved_rows, 0o644)
+        # 8m. A manual save under a stamp-shaped name inside $BACKUP_DIR is
+        # the rotation's own name: do_prune walks $BACKUP_DIR/$SCHEDULED_STAMP,
+        # so the copy the save wrote occupied a backup_keep slot and was
+        # deleted on the next scheduled run — the docs' "never pruned" promise
+        # was false for exactly the target an operator reaches for when
+        # copying the scheduled name by hand. The save now refuses the
+        # collision by name instead of writing a copy the rotation eats.
+        stamp_target = os.path.join(backup_dir, "data-20260101-0300.sqlite")
+        r = run([sh, bk_path, "save", stamp_target], helper_env, cwd=tmp)
+        case("a manual save under a stamp-shaped name is refused, not written",
+             r.returncode != 0
+             and "data-20260101-0300.sqlite" in r.stderr
+             and "rotation" in r.stderr
+             and not os.path.exists(stamp_target),
+             "exit %d, stderr %r, exists %r"
+             % (r.returncode, r.stderr[-300:], os.path.exists(stamp_target)))
+        # The refusal is for the collision, not for stamp-shaped names in
+        # general: the default manual target beside the rotation still saves.
+        r = run([sh, bk_path, "save", out], helper_env, cwd=tmp)
+        case("the default manual save still works after the refusal",
+             r.returncode == 0 and os.path.exists(out),
+             "exit %d, stderr %r" % (r.returncode, r.stderr[-200:]))
         # 9. the dashboard password reaches procd as INITIAL_PASSWORD, and an
         # empty one exports nothing. The gateway has no built-in password: with
         # none set, a fresh install refuses a remote login until the password is
