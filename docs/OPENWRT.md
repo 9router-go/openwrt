@@ -993,6 +993,20 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
+The gateway reads `ANTIGRAVITY_OAUTH_CLIENT_ID` and
+`ANTIGRAVITY_OAUTH_CLIENT_SECRET` with `os.Getenv`
+(`internal/handlers/oauth/antigravity.go`) and keeps the OAuth app it ships
+with while either variable is empty or absent. Both options default to empty,
+which exports nothing, so the packaged app stands until you point antigravity
+at an app of your own — both are read together as one pair, and setting only
+one still swaps that half.
+
+No OAuth app credential is anywhere near 256 bytes long, so that is the bound
+the service carries: a longer value is refused whole, exports nothing, and is
+logged naming the option. The client id names the app and is not a secret; the
+secret is the credential, and it sits in `/etc/config/9router-go` in plain
+text — set it from the shell, not over a channel that logs commands.
+
 ## GitHub Copilot profile
 
 ```sh
@@ -1033,20 +1047,6 @@ uci set 9router-go.main.azure_deployment='gpt-4'
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
-
-The gateway reads `ANTIGRAVITY_OAUTH_CLIENT_ID` and
-`ANTIGRAVITY_OAUTH_CLIENT_SECRET` with `os.Getenv`
-(`internal/handlers/oauth/antigravity.go`) and keeps the OAuth app it ships
-with while either variable is empty or absent. Both options default to empty,
-which exports nothing, so the packaged app stands until you point antigravity
-at an app of your own — both are read together as one pair, and setting only
-one still swaps that half.
-
-No OAuth app credential is anywhere near 256 bytes long, so that is the bound
-the service carries: a longer value is refused whole, exports nothing, and is
-logged naming the option. The client id names the app and is not a secret; the
-secret is the credential, and it sits in `/etc/config/9router-go` in plain
-text — set it from the shell, not over a channel that logs commands.
 
 The gateway reads the three Azure OpenAI settings from the environment
 (`provider_azure.go`: `AZURE_ENDPOINT`, `AZURE_API_VERSION`,
@@ -1146,6 +1146,23 @@ spelling the service would refuse is refused beside the field.
 
 ```sh
 uci set 9router-go.main.jailbreak_import_allow_private='1'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The jailbreak importer fetches the repository URL you give the dashboard,
+and it refuses a host that resolves inside the router's own networks —
+loopback, the LAN, any RFC1918 range — because the dashboard hands every
+authenticated admin that fetch, and a private address is a service no WAN
+client can reach. `jailbreak_import_allow_private` is the switch for an
+operator whose jailbreak repository lives on their own network: `1`
+exports `JAILBREAK_IMPORT_ALLOW_PRIVATE=1`
+(`jailbreak_import.go:84` reads the exact "1"), `0` (the default) exports
+nothing, and any other spelling — `yes`, `true`, an empty field — reads as
+off rather than as an error. Turning it on widens what an authenticated
+admin page can reach, so leave it off on a router whose dashboard is
+exposed beyond the LAN.
+
 ## OAuth app overrides
 
 ```sh
@@ -1165,6 +1182,35 @@ uci set 9router-go.main.qoder_team_oauth_client_id='<client id>'
 uci set 9router-go.main.qoder_team_oauth_client_secret='<client secret>'
 ```
 
+The gateway reads each pair as `<PROVIDER>_OAUTH_CLIENT_ID` /
+`<PROVIDER>_OAUTH_CLIENT_SECRET` with `os.Getenv`
+(`internal/providers/oauth.go`: codex, github, gemini-cli, xai, qoder,
+qoder-cn, qoder-team) and keeps the app it ships with while the variable is
+empty or absent. On OpenWrt, where there is no `.env` and no environment
+file, these fourteen UCI options are the only way to point a provider at an
+OAuth app of your own.
+
+The app each pair overrides, so you can tell an override from the default:
+codex ships `app_EMoamEEZ73f0CkXaXp7hrann` with no secret, github ships
+`Iv1.b507a08c87ecfe98` with no secret, gemini-cli ships its own
+`681255809395-….apps.googleusercontent.com` id and secret, and xai ships its
+own UUID id with no secret. qoder, qoder-cn and qoder-team ship no app at
+all — the gateway reads their variables with an empty fallback — so these
+fourteen options are the only place on OpenWrt an app for any of the seven
+providers can be named.
+
+Each pair defaults to empty, which exports nothing and keeps the packaged
+app: an empty option and an absent one are the same state to the gateway,
+so a LuCI form that never wrote the field reads the same way. Both halves
+are read independently, so setting only the id still swaps that half. No
+OAuth app credential is anywhere near 256 bytes long, so that is the bound
+the service carries: a longer value is refused whole, exports nothing, and
+is logged naming the option. The client id names the app and is not a
+secret; the secret is the credential, and it sits in
+`/etc/config/9router-go` in plain text — set it from the shell, not over a
+channel that logs commands. The LuCI page carries the same bound beside each
+field.
+
 ## Desktop app paths
 
 ```sh
@@ -1173,19 +1219,6 @@ uci set 9router-go.main.autoclaw_snapshot='/mnt/sda1/9router/state/autoclaw-cred
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
-
-The jailbreak importer fetches the repository URL you give the dashboard,
-and it refuses a host that resolves inside the router's own networks —
-loopback, the LAN, any RFC1918 range — because the dashboard hands every
-authenticated admin that fetch, and a private address is a service no WAN
-client can reach. `jailbreak_import_allow_private` is the switch for an
-operator whose jailbreak repository lives on their own network: `1`
-exports `JAILBREAK_IMPORT_ALLOW_PRIVATE=1`
-(`jailbreak_import.go:84` reads the exact "1"), `0` (the default) exports
-nothing, and any other spelling — `yes`, `true`, an empty field — reads as
-off rather than as an error. Turning it on widens what an authenticated
-admin page can reach, so leave it off on a router whose dashboard is
-exposed beyond the LAN.
 
 ## CodeBuddy and Cline OAuth apps
 
@@ -1196,14 +1229,6 @@ uci set 9router-go.main.codebuddy_intl_oauth_client_id='<client id>'
 uci set 9router-go.main.codebuddy_intl_oauth_client_secret='<client secret>'
 uci set 9router-go.main.cline_oauth_client_id='<client id>'
 uci set 9router-go.main.cline_oauth_client_secret='<client secret>'
-```
-
-## GitHub token
-
-```sh
-uci set 9router-go.main.github_token='ghp_…'
-uci commit 9router-go
-/etc/init.d/9router-go restart
 ```
 
 The gateway reads each pair with `envOr` (`internal/providers/oauth.go`:
@@ -1225,6 +1250,14 @@ secrets; the secrets are the credentials, and they sit in
 channel that logs commands. The LuCI page carries the same rules, so a
 spelling the service would drop is refused beside the field instead of being
 stored.
+
+## GitHub token
+
+```sh
+uci set 9router-go.main.github_token='ghp_…'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
 
 The dashboard's jailbreak importer and its skills search both read
 `api.github.com` with a bearer token taken from `GITHUB_TOKEN`
@@ -1255,15 +1288,6 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
-## Kiro
-
-```sh
-uci set 9router-go.main.kiro_create_response='auto'
-uci set 9router-go.main.kiro_integrity_gate='off'
-uci commit 9router-go
-/etc/init.d/9router-go restart
-```
-
 The gateway's CLI-tools page reads `ANTHROPIC_BASE_URL` and `NINEROUTER_URL`
 to report whether a tool is configured to use the gateway
 (`claudeHas9Router`, `internal/handlers/media/clitools.go` in the gateway:
@@ -1282,34 +1306,39 @@ pasted value with whitespace, a query string or any other byte exports
 nothing and leaves a line in the log naming it, rather than being written
 into a client config. A URL longer than 256 bytes is refused on the same
 rule: it is a paste, not a loopback address.
-The gateway reads each pair as `<PROVIDER>_OAUTH_CLIENT_ID` /
-`<PROVIDER>_OAUTH_CLIENT_SECRET` with `os.Getenv`
-(`internal/providers/oauth.go`: codex, github, gemini-cli, xai, qoder,
-qoder-cn, qoder-team) and keeps the app it ships with while the variable is
-empty or absent. On OpenWrt, where there is no `.env` and no environment
-file, these fourteen UCI options are the only way to point a provider at an
-OAuth app of your own.
 
-The app each pair overrides, so you can tell an override from the default:
-codex ships `app_EMoamEEZ73f0CkXaXp7hrann` with no secret, github ships
-`Iv1.b507a08c87ecfe98` with no secret, gemini-cli ships its own
-`681255809395-….apps.googleusercontent.com` id and secret, and xai ships its
-own UUID id with no secret. qoder, qoder-cn and qoder-team ship no app at
-all — the gateway reads their variables with an empty fallback — so these
-fourteen options are the only place on OpenWrt an app for any of the seven
-providers can be named.
+## Kiro
 
-Each pair defaults to empty, which exports nothing and keeps the packaged
-app: an empty option and an absent one are the same state to the gateway,
-so a LuCI form that never wrote the field reads the same way. Both halves
-are read independently, so setting only the id still swaps that half. No
-OAuth app credential is anywhere near 256 bytes long, so that is the bound
-the service carries: a longer value is refused whole, exports nothing, and
-is logged naming the option. The client id names the app and is not a
-secret; the secret is the credential, and it sits in
-`/etc/config/9router-go` in plain text — set it from the shell, not over a
-channel that logs commands. The LuCI page carries the same bound beside each
-field.
+```sh
+uci set 9router-go.main.kiro_create_response='auto'
+uci set 9router-go.main.kiro_integrity_gate='off'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
+The Kiro executor reads two variables from the environment, and on OpenWrt
+— where there is no `.env` and no environment file — these two UCI options
+are the only way to name them.
+
+`KIRO_CREATE_RESPONSE` decides how the executor speaks the CreateResponse
+API. It is read after `NINEROUTER_KIRO_CREATE_RESPONSE`
+(`kiro_createresponse.go`) and takes `auto` (the executor's own default),
+`always` or `off`; every other spelling is mapped back to `auto` by the
+executor itself. Empty — the default — exports nothing and keeps `auto`,
+and the init script exports only the three mode words above: a value the
+executor would silently read as its default is refused here rather than
+exported as a variable that looks chosen and means the default. The LuCI
+field is a list of exactly those three spellings.
+
+`KIRO_INTEGRITY_GATE` decides whether a Kiro turn is buffered to the end
+before its tool calls are emitted (`kiro_normalize.go`). The gate exists
+because Kiro fragments one tool call across frames, so the arguments are
+only complete at end of stream; buffering costs the whole turn's latency
+before the client sees a tool call. The gate is on by default, so
+`kiro_integrity_gate` is a disable switch: empty exports nothing and keeps
+it on, and the init script exports only the executor's own off words —
+`off`, `0`, `false`, `no` and `disabled`, all of which the executor reads
+the same way. The LuCI field lists those spellings.
 
 ## Antigravity Code
 
@@ -1421,14 +1450,6 @@ uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
 
-## Extra CA bundle
-
-```sh
-uci set 9router-go.main.extra_ca_certs='/etc/9router-go/extra-ca.pem'
-uci commit 9router-go
-/etc/init.d/9router-go restart
-```
-
 The ZCode device-code login calls the z.ai endpoints, and the plan lane
 sends a bearer token with every request. Two UCI options carry both from
 the router instead of a dashboard connection: the flow reads
@@ -1460,6 +1481,15 @@ only by magnitude: no plan JWT is anywhere near 256 bytes, a pasted blob
 that long is a config error, and the refusal is logged naming the option.
 The LuCI page stores both with the same rules, so what the page accepts is
 what the service exports.
+
+## Extra CA bundle
+
+```sh
+uci set 9router-go.main.extra_ca_certs='/etc/9router-go/extra-ca.pem'
+uci commit 9router-go
+/etc/init.d/9router-go restart
+```
+
 The gateway loads an extra CA bundle beside the system roots when
 `NODE_EXTRA_CA_CERTS` names one (`proxy/gzip_request.go`,
 `freebuff_identity.go`): the variable is a plain present/absent switch,
@@ -1528,32 +1558,6 @@ nothing, so a LuCI field that never wrote the value leaves the default in
 place. A value above the gateway's 30-minute ceiling clamps there rather
 than failing, which is why the init passes the number through — and why the
 LuCI page refuses a larger number beside the field.
-
-## Kiro
-
-The Kiro executor reads two variables from the environment, and on OpenWrt
-— where there is no `.env` and no environment file — these two UCI options
-are the only way to name them.
-
-`KIRO_CREATE_RESPONSE` decides how the executor speaks the CreateResponse
-API. It is read after `NINEROUTER_KIRO_CREATE_RESPONSE`
-(`kiro_createresponse.go`) and takes `auto` (the executor's own default),
-`always` or `off`; every other spelling is mapped back to `auto` by the
-executor itself. Empty — the default — exports nothing and keeps `auto`,
-and the init script exports only the three mode words above: a value the
-executor would silently read as its default is refused here rather than
-exported as a variable that looks chosen and means the default. The LuCI
-field is a list of exactly those three spellings.
-
-`KIRO_INTEGRITY_GATE` decides whether a Kiro turn is buffered to the end
-before its tool calls are emitted (`kiro_normalize.go`). The gate exists
-because Kiro fragments one tool call across frames, so the arguments are
-only complete at end of stream; buffering costs the whole turn's latency
-before the client sees a tool call. The gate is on by default, so
-`kiro_integrity_gate` is a disable switch: empty exports nothing and keeps
-it on, and the init script exports only the executor's own off words —
-`off`, `0`, `false`, `no` and `disabled`, all of which the executor reads
-the same way. The LuCI field lists those spellings.
 
 ## Profiling
 

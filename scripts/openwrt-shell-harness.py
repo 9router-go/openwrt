@@ -9391,6 +9391,49 @@ def main():
          and "into `/opt/9router/bin/`" not in tun_text,
          "tunnels paragraph at %s:%s reads %r"
          % (docs_path, tun_i, tun_text[:200]))
+    # 9v. Every option section must carry its own prose. Several blocks
+    # were shuffled at some point and the prose of one option now sits
+    # under another option's heading — the Azure section describes the
+    # Antigravity pair, the Desktop-paths heading sits over the
+    # jailbreak text, the GitHub-token heading over the CodeBuddy text,
+    # the first Kiro heading over the loopback-URL and seven-OAuth-pairs
+    # texts while the real Kiro body hides under a second Kiro heading,
+    # and the Extra-CA heading over the ZCode-plan text. An operator
+    # reading any of those sections implements the wrong option, and
+    # the Jailbreak block lost its commit/restart lines to the shuffle
+    # entirely.
+    def section_of(heading):
+        s_i = next((i for i, line in enumerate(docs_lines)
+                    if line.rstrip() == heading), None)
+        s_end = next((i for i in range(s_i + 1, len(docs_lines))
+                      if docs_lines[i].startswith("## ")),
+                     len(docs_lines)) if s_i is not None else None
+        return "\n".join(docs_lines[s_i:s_end]) if s_i is not None else ""
+    reunited = [
+        ("## Antigravity OAuth app", "ANTIGRAVITY_OAUTH_CLIENT_ID", True),
+        ("## Azure OpenAI", "ANTIGRAVITY_OAUTH_CLIENT_ID", False),
+        ("## Jailbreak import from private networks",
+         "jailbreak_import_allow_private` is the switch", True),
+        ("## Jailbreak import from private networks", "uci commit 9router-go", True),
+        ("## Desktop app paths", "JAILBREAK_IMPORT_ALLOW_PRIVATE", False),
+        ("## CodeBuddy and Cline OAuth apps", "envOr", True),
+        ("## GitHub token", "CODEBUDDY_CN_OAUTH_CLIENT_ID", False),
+        ("## Loopback URL for CLI tools", "ANTHROPIC_BASE_URL", True),
+        ("## OAuth app overrides", "<PROVIDER>_OAUTH_CLIENT_ID", True),
+        ("## Kiro", "KIRO_CREATE_RESPONSE", True),
+        ("## ZCode plan", "ZCODE_OAUTH_ORIGIN", True),
+        ("## Extra CA bundle", "ZCODE_PLAN_JWT", False),
+    ]
+    for heading, needle, want in reunited:
+        sect = section_of(heading)
+        ok = (needle in sect) if want else (sect != "" and needle not in sect)
+        case("the %s section %s %s" % (heading[3:], "documents" if want else "does not carry", needle),
+             ok,
+             "%s: %s" % (heading, "present" if needle in sect else "absent"))
+    case("docs/OPENWRT.md carries exactly one Kiro section",
+         sum(1 for line in docs_lines if line.rstrip() == "## Kiro") == 1,
+         "Kiro headings: %d"
+         % sum(1 for line in docs_lines if line.rstrip() == "## Kiro"))
 
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
