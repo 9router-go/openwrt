@@ -30,6 +30,7 @@ jobs:
   verify:
     name: Verify the version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
@@ -92,6 +93,7 @@ jobs:
     name: Publish the release
     needs: [verify, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
