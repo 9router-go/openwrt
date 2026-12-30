@@ -9339,6 +9339,44 @@ def main():
          len(shorts) > 0 and all(s in kiri_comment for s in shorts),
          "comment %r vs VERSIONS %r" % (kiri_comment, releases))
 
+    # 9p. release.yml's two runner jobs are bounded like every other
+    # workflow's: gateway-release names 20, watch-upstream 5 and vm-test 45,
+    # while release.yml's verify and publish named nothing, so a hung publish
+    # burned runner time up to GitHub's 360-minute default. The build job is
+    # a reusable-workflow call (`uses:`), which the workflow schema refuses
+    # timeout-minutes on, so the gate covers every job that runs steps.
+    wf_path = os.path.join(repo_root, ".github", "workflows", "release.yml")
+    wf_lines = (text_of(wf_path) or "").splitlines()
+    jobs_i = next((i for i, l in enumerate(wf_lines) if l == "jobs:"), None)
+    blocks = {}
+    order = []
+    cur = None
+    for l in (wf_lines[jobs_i + 1:] if jobs_i is not None else []):
+        m = re.match(r"^  ([A-Za-z0-9_-]+):$", l)
+        if m:
+            cur = m.group(1)
+            blocks[cur] = []
+            order.append(cur)
+        elif cur is not None and (l.startswith("    ") or l.strip() == ""):
+            blocks[cur].append(l)
+        elif cur is not None and l and not l.startswith(" "):
+            cur = None
+
+    def job_bound(name):
+        m = re.search(r"timeout-minutes: *(\d+)",
+                      "\n".join(blocks.get(name, [])))
+        return m.group(1) if m else None
+
+    runners = [j for j in order
+               if "runs-on:" in "\n".join(blocks.get(j, []))]
+    case("release.yml's runner jobs name timeout-minutes",
+         bool(runners) and all(job_bound(j) is not None for j in runners),
+         "runner jobs %r, bounds %r"
+         % (runners, {j: job_bound(j) for j in runners}))
+    case("release.yml bounds verify at 10 and publish at 20",
+         job_bound("verify") == "10" and job_bound("publish") == "20",
+         "verify=%r publish=%r" % (job_bound("verify"), job_bound("publish")))
+
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
         print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,
