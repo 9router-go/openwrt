@@ -1865,9 +1865,10 @@ service can never disagree.
 ## Tunnels
 
 - **Cloudflare**: works with no extra package. The gateway downloads
-  `cloudflared` into `/opt/9router/bin/` on first enable. Keep `/opt` writable
-  and reachable; a firmware upgrade that wipes overlay storage drops the binary
-  and it is downloaded again on the next start.
+  `cloudflared` into the data directory's `bin/` (`$data_dir/bin`; the
+  default is `/opt/9router`) on first enable. Keep the data directory
+  writable and reachable; a firmware upgrade that wipes overlay storage
+  drops the binary and it is downloaded again on the next start.
 - **Tailscale**: install the OpenWrt `tailscale` package
   (`opkg install tailscale`) and bring the daemon up
   (`tailscale up --authkey=...`). The gateway shells out to the `tailscale`
