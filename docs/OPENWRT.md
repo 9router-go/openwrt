@@ -1637,7 +1637,7 @@ would drop is refused beside the field instead of being stored.
 applies it: the package owns the version, and `opkg upgrade` remains the way
 a new one arrives. Set `auto_update='1'` first (see above) when you want the
 channel to matter — and read it as a decision to replace
-`/opt/9router/bin/9router.go` on its own, over a flash write. On a box that
+`/opt/9router/bin/9router-go` on its own, over a flash write. On a box that
 stays on the package channel, leave all three empty.
 
 ## Project onboarding
