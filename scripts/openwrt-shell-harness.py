@@ -7787,6 +7787,150 @@ def main():
                      "exit %d, stdout=%r" % (
                          r.returncode, (r.stdout or "")[-300:]))
 
+        # 9q. The one-shot release fetches ride a retry, the way
+        # build-ipk.yml's module cache does. upstream-release-check.sh's two
+        # `gh api` calls died on the first 5xx (killing the watcher), and the
+        # bare `curl -fsSL` fetches in the Makefile, gateway-release.yml,
+        # upstream-release-check.sh and openwrt-kiri-test.sh died the same
+        # way. The script is driven here with stubbed gh and curl that fail
+        # once and then answer, so the run completes on the retry; a stub
+        # that never answers still fails loudly.
+        up_bin = shutil.which("bash")
+        if not up_bin:
+            print("SKIP: no bash on PATH (upstream-release-check cases)")
+        else:
+            scripts_dir = os.path.dirname(os.path.abspath(__file__))
+            repo_root = os.path.dirname(scripts_dir)
+            up_src = os.path.join(scripts_dir, "upstream-release-check.sh")
+            up_tree = os.path.join(tmp, "upstream-tree")
+            os.makedirs(os.path.join(up_tree, "scripts"), exist_ok=True)
+            shutil.copy2(up_src, os.path.join(up_tree, "scripts",
+                                              "upstream-release-check.sh"))
+            up_script = os.path.join(up_tree, "scripts",
+                                     "upstream-release-check.sh")
+            write(os.path.join(up_tree, "VERSION"), "1.9.18\n", 0o644)
+            write(os.path.join(up_tree, "version.json"),
+                  '{\n  "latestVersion": "1.9.17"\n}\n', 0o644)
+            up_bin_dir = os.path.join(tmp, "bin-upstream")
+            os.makedirs(up_bin_dir, exist_ok=True)
+            gh_state = os.path.join(tmp, "gh_stub_state")
+            curl_state = os.path.join(tmp, "curl_stub_state")
+            write(os.path.join(up_bin_dir, "gh"),
+                  "#!/bin/sh\n"
+                  'state="' + sh_path(gh_state) + '"\n'
+                  'mode=$(cat "$state" 2>/dev/null || echo ok)\n'
+                  'case "$1 $2" in\n'
+                  '  "api repos/"*)\n'
+                  '    n=$(( $(cat "$state.count" 2>/dev/null || echo 0) + 1 ))\n'
+                  '    echo "$n" > "$state.count"\n'
+                  '    if [ "$mode" = always-fail ]; then exit 1; fi\n'
+                  '    if [ "$mode" = fail-once ] && [ "$n" -eq 1 ]; then exit 1; fi\n'
+                  '    case "$*" in\n'
+                  '      *releases?per_page=100*)\n'
+                  "        printf '%s' '[{\"tag_name\":\"v1.9.19\",\"draft\":false,\"prerelease\":false},"
+                  "{\"tag_name\":\"v1.9.20-exp.1\",\"draft\":false,\"prerelease\":true}]'\n"
+                  '        ;;\n'
+                  '      *releases/tags/v1.9.19*|*releases/tags/v1.9.20-exp.1*)\n'
+                  "        printf '%s' '{\"assets\":[{\"name\":\"9router-go-linux-amd64\","
+                  "\"browser_download_url\":\"https://assets.invalid/9router-go-linux-amd64\"},"
+                  "{\"name\":\"9router-go-linux-arm64\","
+                  "\"browser_download_url\":\"https://assets.invalid/9router-go-linux-arm64\"}]}'\n"
+                  '        ;;\n'
+                  '    esac\n'
+                  '    ;;\n'
+                  '  "repo view"*|*"repo view"*)\n'
+                  '    echo "9router-go/openwrt"\n'
+                  '    ;;\n'
+                  '  *) : ;;\n'
+                  'esac\n',
+                  0o755)
+            write(os.path.join(up_bin_dir, "curl"),
+                  "#!/bin/sh\n"
+                  'state="' + sh_path(curl_state) + '"\n'
+                  'mode=$(cat "$state" 2>/dev/null || echo ok)\n'
+                  'n=$(( $(cat "$state.count" 2>/dev/null || echo 0) + 1 ))\n'
+                  'echo "$n" > "$state.count"\n'
+                  'if [ "$mode" = always-fail ]; then exit 7; fi\n'
+                  'if [ "$mode" = fail-once ] && [ "$n" -eq 1 ]; then exit 7; fi\n'
+                  'out=""\n'
+                  'prev=""\n'
+                  'for a in "$@"; do\n'
+                  '  if [ "$prev" = -o ]; then out="$a"; fi\n'
+                  '  prev="$a"\n'
+                  'done\n'
+                  'case "$*" in\n'
+                  '  *arm64*)\n'
+                  "    printf '\\177ELF\\002\\001\\001\\000\\000\\000\\000\\000\\000\\000\\000\\000\\002\\000\\267\\000' > \"$out\"\n"
+                  '    ;;\n'
+                  '  *)\n'
+                  "    printf '\\177ELF\\002\\001\\001\\000\\000\\000\\000\\000\\000\\000\\000\\000\\002\\000\\076\\000' > \"$out\"\n"
+                  '    ;;\n'
+                  'esac\n',
+                  0o755)
+            up_env = dict(os.environ)
+            up_env["PATH"] = up_bin_dir + os.pathsep + up_env["PATH"]
+
+            def upstream_run(gh_mode, curl_mode):
+                write(gh_state, gh_mode, 0o644)
+                write(curl_state, curl_mode, 0o644)
+                for state in (gh_state, curl_state):
+                    if os.path.exists(state + ".count"):
+                        os.remove(state + ".count")
+                return run([up_bin, up_script, "--dry-run", "--tag", "1.9.19",
+                            "--tag-exp", "1.9.20-exp.1",
+                            "--upstream", "luqman-v1/9router-go"],
+                           up_env, cwd=tmp)
+
+            r = upstream_run("fail-once", "fail-once")
+            case("upstream-release-check completes when the first gh api and curl fail once",
+                 r.returncode == 0
+                 and ("stable:       upstream v1.9.19, version.json 1.9.17"
+                      " -> behind") in (r.stdout or "")
+                 and ("experimental: upstream v1.9.20-exp.1, VERSION 1.9.18"
+                      " -> behind") in (r.stdout or "")
+                 and "would open an issue" in (r.stdout or ""),
+                 "exit %d, stdout=%r, stderr=%r"
+                 % (r.returncode, (r.stdout or "")[-300:], (r.stderr or "")[-300:]))
+            r = upstream_run("always-fail", "ok")
+            case("upstream-release-check still fails loudly when gh api never answers",
+                 r.returncode != 0
+                 and "could not list releases" in (r.stderr or ""),
+                 "exit %d, stderr=%r" % (r.returncode, (r.stderr or "")[-300:]))
+            # The other fetch sites are text-gated: the retry flag rides each
+            # one, and the script's two gh api calls each get the loop.
+            makefile_text = text_of(os.path.join(repo_root, "Makefile")) or ""
+            case("the Makefile's three release fetches ride a retry",
+                 makefile_text.count(
+                     "curl -fsSL --retry 3 --retry-delay 2") == 3,
+                 "found %d retried fetches"
+                 % makefile_text.count("curl -fsSL --retry 3 --retry-delay 2"))
+            gateway_text = (text_of(os.path.join(
+                repo_root, ".github", "workflows",
+                "gateway-release.yml")) or "")
+            case("gateway-release.yml's release probe rides a retry",
+                 gateway_text.count(
+                     "curl -fsSL --retry 3 --retry-delay 2") == 1,
+                 "found %d retried fetches"
+                 % gateway_text.count("curl -fsSL --retry 3 --retry-delay 2"))
+            upstream_text = text_of(up_src) or ""
+            case("upstream-release-check.sh's range fetch rides a retry",
+                 "curl -fsSL --retry 3 --retry-delay 2 -r 0-19"
+                 in upstream_text,
+                 "fetch line: %r"
+                 % next((l for l in upstream_text.splitlines()
+                         if "curl -fsSL" in l), ""))
+            case("upstream-release-check.sh's two gh api calls ride a retry loop",
+                 upstream_text.count("for attempt in 1 2 3") == 2,
+                 "found %d retry loops"
+                 % upstream_text.count("for attempt in 1 2 3"))
+            kiri_text = (text_of(os.path.join(
+                repo_root, "scripts", "openwrt-kiri-test.sh")) or "")
+            case("openwrt-kiri-test.sh's image import rides a retry",
+                 'curl -fsSL --retry 3 --retry-delay 2 "$url"' in kiri_text,
+                 "import line: %r"
+                 % next((l for l in kiri_text.splitlines()
+                         if "curl -fsSL" in l), ""))
+
     # 11. the enabled gate returns 0 before the firewall reconcile, so a
         # disabled service still commits the 9router-go-allow-lan rule: it
         # survives every boot and only prerm or an explicit open_lan=0 start

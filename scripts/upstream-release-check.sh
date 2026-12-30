@@ -110,8 +110,19 @@ PACKAGED="$(tr -d ' \r\n' <"$PACKAGED_FILE")"
 # `releases?per_page=100` is ordered by creation, not by version, and upstream
 # keeps old lines around; the newest per channel is the highest version among
 # the matching tags, so sort -V decides instead of list order.
-RELEASES_JSON="$(gh api "repos/$UPSTREAM_REPO/releases?per_page=100")" ||
-	die "could not list releases of $UPSTREAM_REPO"
+# One 5xx must not kill the watcher, so the two one-shot `gh api` reads retry
+# the way build-ipk.yml's module cache does: three attempts, two seconds apart.
+RELEASES_JSON=""
+for attempt in 1 2 3; do
+	if RELEASES_JSON="$(gh api "repos/$UPSTREAM_REPO/releases?per_page=100")"; then
+		break
+	fi
+	if [ "$attempt" -eq 3 ]; then
+		die "could not list releases of $UPSTREAM_REPO"
+	fi
+	echo "  gh api failed (attempt $attempt); retrying in 2s" >&2
+	sleep 2
+done
 
 newest_version() {
 	local prerelease="$1"
@@ -150,10 +161,18 @@ is_newer() {
 # linux-amd64 downloads cleanly and still fails `make ipk-bins`.
 assets_ok() {
 	local version="$1" json tmp name url magic class machine want_machine lo hi
-	json="$(gh api "repos/$UPSTREAM_REPO/releases/tags/v$version")" || {
-		echo "  v$version: release not readable"
-		return 1
-	}
+	json=""
+	for attempt in 1 2 3; do
+		if json="$(gh api "repos/$UPSTREAM_REPO/releases/tags/v$version")"; then
+			break
+		fi
+		if [ "$attempt" -eq 3 ]; then
+			echo "  v$version: release not readable"
+			return 1
+		fi
+		echo "  v$version: gh api failed (attempt $attempt); retrying in 2s" >&2
+		sleep 2
+	done
 	tmp="$(mktemp)"
 	for name in 9router-go-linux-amd64 9router-go-linux-arm64; do
 		url="$(printf '%s' "$json" |
@@ -166,7 +185,7 @@ assets_ok() {
 		# Twenty bytes, not five: e_ident is 16, e_type sits at 16 and
 		# e_machine at 18, and the machine pair is what the class check
 		# never looks at.
-		if ! curl -fsSL -r 0-19 -o "$tmp" "$url"; then
+		if ! curl -fsSL --retry 3 --retry-delay 2 -r 0-19 -o "$tmp" "$url"; then
 			echo "  v$version: could not read the first bytes of $name"
 			rm -f "$tmp"
 			return 1

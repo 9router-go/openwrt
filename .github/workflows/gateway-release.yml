@@ -159,7 +159,7 @@ jobs:
           set -euo pipefail
           TAG="${{ steps.resolve.outputs.tag }}"
           API="https://api.github.com/repos/luqman-v1/9router-go/releases/tags/$TAG"
-          JSON="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API")" || {
+          JSON="$(curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" "$API")" || {
             echo "::error::no luqman-v1/9router-go release tagged $TAG"
             exit 1
           }

@@ -118,7 +118,7 @@ image_for() {
 	fi
 	local url="https://archive.openwrt.org/releases/$v/targets/x86/64/openwrt-$v-x86-64-generic-rootfs.tar.gz"
 	echo "  importing $url" >&2
-	if ! curl -fsSL "$url" | "$DOCKER" --context "$KIRI_CONTEXT" import - "$local_img" >/dev/null; then
+	if ! curl -fsSL --retry 3 --retry-delay 2 "$url" | "$DOCKER" --context "$KIRI_CONTEXT" import - "$local_img" >/dev/null; then
 		return 1
 	fi
 	printf '%s' "$local_img"

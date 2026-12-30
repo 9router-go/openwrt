@@ -192,7 +192,7 @@ ipk-bins:
 	done; \
 	mkdir -p "$(IPK_BIN_DIR)"; \
 	sums=$(IPK_BIN_DIR)/SHA256SUMS.txt; \
-	curl -fsSL -o "$$sums" \
+	curl -fsSL --retry 3 --retry-delay 2 -o "$$sums" \
 		"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/SHA256SUMS.txt" \
 		|| { echo "failed to download SHA256SUMS.txt for v$(VERSION) from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
 	for pair in $(IPK_ARCHES); do \
@@ -206,7 +206,7 @@ ipk-bins:
 		else \
 			mkdir -p "$(IPK_BIN_DIR)" "$$(dirname "$$out")"; \
 			echo "fetch  $$target  ($$go, $(VERSION))"; \
-			curl -fsSL -o "$$out" \
+			curl -fsSL --retry 3 --retry-delay 2 -o "$$out" \
 				"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
 				|| { echo "failed to download v$(VERSION) for $$go from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
 			chmod +x "$$out"; \
@@ -215,7 +215,7 @@ ipk-bins:
 			if ! scripts/verify-release-checksums.sh "$$sums" "9router-go-$$go" "$$out"; then \
 				echo "refetch $$target: the cached copy is from another release or the download was truncated" >&2; \
 				rm -f "$$out"; \
-				curl -fsSL -o "$$out" \
+				curl -fsSL --retry 3 --retry-delay 2 -o "$$out" \
 					"$(9ROUTER_GO_REPO)/releases/download/v$(VERSION)/9router-go-$$go" \
 					|| { echo "failed to download v$(VERSION) for $$go from $(9ROUTER_GO_REPO)" >&2; exit 1; }; \
 				chmod +x "$$out"; \
