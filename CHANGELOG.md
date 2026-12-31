@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.9.23-exp.2] - 2026-12-31
+
+### chore(ci): bound release.yml's verify and publish jobs like every other workflow (#714)
+
+- release.yml's verify and publish jobs named no timeout-minutes, so a hung publish burned runner time up to GitHub's 360-minute default; verify is bounded at 10, publish at 20, matching the sibling workflows' budgets.
+- Harness case 9p lints release.yml: every runs-on job must name timeout-minutes (the reusable-workflow call job is exempt — the schema refuses the key there) and pins the two bounds.
+
 ## [v1.9.23-exp.1] - 2026-12-29
 
 ### chore(docs): add the gateway-release workflow row to the README table (#713)
