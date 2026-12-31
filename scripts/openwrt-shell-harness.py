@@ -9434,6 +9434,20 @@ def main():
          sum(1 for line in docs_lines if line.rstrip() == "## Kiro") == 1,
          "Kiro headings: %d"
          % sum(1 for line in docs_lines if line.rstrip() == "## Kiro"))
+    # 9s. The update-channel section must name the runtime copy the
+    # wrapper and postinst both ship — `9router-go`. The `9router.go`
+    # spelling names no file the package installs, so an operator
+    # greping for it edits nothing while believing the channel is off.
+    upd_i = next((i for i, line in enumerate(docs_lines)
+                  if "decision to replace" in line), None)
+    upd_text = "\n".join(docs_lines[upd_i:upd_i + 3]) if upd_i is not None else ""
+    case("the update-channel paragraph names the runtime copy 9router-go",
+         upd_i is not None and "9router-go" in upd_text,
+         "update-channel paragraph at %s:%s reads %r"
+         % (docs_path, upd_i, upd_text[:200]))
+    case("docs/OPENWRT.md never spells the runtime binary 9router.go",
+         "9router.go" not in "\n".join(docs_lines),
+         "the wrong spelling still appears in docs/OPENWRT.md")
 
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
