@@ -9376,6 +9376,21 @@ def main():
     case("release.yml bounds verify at 10 and publish at 20",
          job_bound("verify") == "10" and job_bound("publish") == "20",
          "verify=%r publish=%r" % (job_bound("verify"), job_bound("publish")))
+    # 9r. The Tunnels section must describe where cloudflared lands the
+    # way every consumer resolves it: the launcher (9router-go.wrapper),
+    # postinst and prerm all read $data_dir/bin, and the docs' own
+    # convention is to say "the data directory" with the default spelled
+    # once — a hardcoded /opt/9router/bin/ describes only the default
+    # box and goes stale the moment data_dir moves.
+    tun_i = next((i for i, line in enumerate(docs_lines)
+                  if "`cloudflared` into" in line), None)
+    tun_text = "\n".join(docs_lines[tun_i:tun_i + 5]) if tun_i is not None else ""
+    case("the Tunnels cloudflared paragraph names the data directory, not a hardcoded /opt/9router",
+         tun_i is not None
+         and "data_dir" in tun_text
+         and "into `/opt/9router/bin/`" not in tun_text,
+         "tunnels paragraph at %s:%s reads %r"
+         % (docs_path, tun_i, tun_text[:200]))
 
     failed = [c for c in cases if not c[1]]
     for name, ok, detail in cases:
