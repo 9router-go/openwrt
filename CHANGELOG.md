@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.9.23-exp.3] - 2027-01-02
+
+### docs(OPENWRT): spell the update-channel binary 9router-go (#717)
+
+- the update-channel section told an operator that auto_update replaces /opt/9router/bin/9router.go — a file the package never installs; the runtime copy is 9router-go in the launcher and postinst, and the sentence now names it.
+
+### docs(OPENWRT): reunite each option section with its own prose (#716)
+
+- several option sections carried another option's prose after an earlier shuffle: the Azure heading sat over the Antigravity pair text, Desktop app paths over the jailbreak text, GitHub token over the CodeBuddy text, the first Kiro heading over the loopback-URL and seven-OAuth-pairs texts, and Extra CA bundle over the ZCode-plan text; each block now lives under the heading that names it.
+- the Jailbreak block lost its uci commit/restart lines and fence to the same shuffle; restored, and the duplicate ## Kiro heading is gone with its body reunited under the section's own block.
+
+### docs(OPENWRT): name the Tunnels cloudflared location $data_dir/bin (#715)
+
+- the Tunnels section stated the cloudflared download location as the hardcoded default /opt/9router/bin/ while the launcher, postinst and prerm all resolve $data_dir/bin; the sentence now names the data directory's bin/ with the default spelled once, and "Keep /opt writable" follows the data_dir the box actually uses.
+
 ## [v1.9.23-exp.2] - 2026-12-31
 
 ### chore(ci): bound release.yml's verify and publish jobs like every other workflow (#714)

@@ -1,4 +1,0 @@
-### docs(OPENWRT): reunite each option section with its own prose (#716)
-
-- several option sections carried another option's prose after an earlier shuffle: the Azure heading sat over the Antigravity pair text, Desktop app paths over the jailbreak text, GitHub token over the CodeBuddy text, the first Kiro heading over the loopback-URL and seven-OAuth-pairs texts, and Extra CA bundle over the ZCode-plan text; each block now lives under the heading that names it.
-- the Jailbreak block lost its uci commit/restart lines and fence to the same shuffle; restored, and the duplicate ## Kiro heading is gone with its body reunited under the section's own block.
